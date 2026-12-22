@@ -29,8 +29,8 @@ The tool was first called photo-album-picker. The data folder, the login file, t
 | `lightroom/AlbumFilms.lrplugin` | The other half, which runs inside Lightroom Classic and does the job |
 | `src/export.ts`, `src/import.ts` | Album folders out; marks and places in |
 | `src/finish.ts` | Ends a trip: moves its originals to the Bin. The archive is the data folder itself: decisions, small pictures, film previews |
-| `src/server.ts`, `src/web/` | The pages. The address holds the page and the trip, such as `#albums/3`. Themes holds what could become an album, Albums what you picked |
-| `src/jobs.ts` | Runs a step for the pages, as the same Terminal command in its own process |
+| `src/server.ts`, `src/web/` | The pages. The address holds the page, the trip and the album, such as `#films/3/12`. `standing()` in `app.js` works out each album's step and whose turn it is, and `passed()` which steps have something in them. Set-up pages (`read`, `look`, `places`, `mark`, `ideas`) are once per trip and use the same side panel. `#home/3` opens whatever waits for the owner |
+| `src/jobs.ts` | Runs a step for the pages, as the same Terminal command in its own process. The server has two: one for everything, and one only for copying albums out, so that never waits for Lightroom |
 | `src/update.ts` | Keeps the running copy on the newest `main`, and restarts it. Off unless `git config albums.autoupdate true` was run in that copy. The owner's copy has it on, so merging to `main` puts code on their Mac within minutes |
 | `src/login.ts` | Starts the pages at login, through a LaunchAgent. It only writes or removes that file, and never touches the running copy |
 | `src/plans.ts` | What a step would do, in words, for Terminal and the pages; what to do next |
@@ -83,7 +83,7 @@ Not yet known: how well marks from one trip carry over to another.
 ## Changing things
 
 - **Look at every visual change before signing it off.** Take screenshots of the running page and open each one: at the top, just after scrolling starts, part-way and at the bottom; at about 1,530 pixels wide (the owner's window), narrower and wider; at the smallest, middle and largest photo sizes. Look for overlaps, cut-off text and hidden controls. Measuring positions in a script is not looking. An outline once went live running behind the pinned controls: the script passed, and nobody had opened the screenshot of the top of the page.
-- `test/pages.test.ts` checks the films pages for overlaps in a real browser. It is skipped without Playwright. Add new pinned or floating parts to it.
+- `test/pages.test.ts` checks the films pages for overlaps in a real browser. It is skipped without Playwright. It also goes through every album step with the side panel open and hidden. Add new pinned or floating parts to it. The page is a CSS container, so sizes inside it follow the room beside the panel (`@container page`), not the window.
 - Run `npm run typecheck` and `npm test`. The numbered cases in `test/picker.test.ts` and `test/pipeline.test.ts` are the agreed behaviour of the picker.
 - After any change to the plug-in, raise `VERSION` in both `Start.lua` and `src/stages/films.ts`. The app copies the new files over, but Lightroom has to be reopened to load them, and the version is how the app knows.
 - Editing a prompt, picture size or answer shape changes the cache key, so those calls run again on the next use.

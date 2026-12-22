@@ -26,6 +26,11 @@ export function copiedOut(p: AlbumPlan, run: Run): boolean {
   return !!m?.complete && m.album === p.id && m.trip === run.name && m.files.length === want.length && want.every((w) => m.files.some((f) => f.file === w.to && f.from === w.fingerprint) && statSync(join(p.dir, w.to), { throwIfNoEntry: false })?.size === w.bytes);
 }
 
+/** Whether each album is in its folder: not yet, as it stands now, or as it stood before you changed it. Worked out from the folder, never stored. */
+export async function copies(db: Db, run: Run, home: string): Promise<Map<number, { dir: string; state: 'none' | 'old' | 'done' }>> {
+  return new Map((await planExport(db, run, home)).map((p) => { const m = readManifest(p.dir); return [p.id, { dir: p.dir, state: !m ? 'none' : copiedOut(p, run) && m.film === p.film ? 'done' : 'old' }]; }));
+}
+
 export async function planExport(db: Db, run: Run, home: string): Promise<AlbumPlan[]> {
   const albums = db.prepare("SELECT a.id, a.title, a.film, p.detail FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? AND a.status = 'picked' ORDER BY a.id").all(run.id) as { id: number; title: string; film: string; detail: string }[];
   const plans: AlbumPlan[] = [], used = new Set<string>();

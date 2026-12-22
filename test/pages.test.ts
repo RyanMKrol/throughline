@@ -47,6 +47,16 @@ test('films pages: nothing covers anything else, at any width, size or place on 
       wrong.push(...found.map((f) => `${name}, ${width} wide, size ${size}, scrolled ${place}: ${f}`));
     }
   }
+  // The frame around every page: the side panel, the album's five steps, and the panel folded away.
+  const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  await page.goto(at); await page.evaluate("localStorage.setItem('panel', 'on')");
+  for (const panel of ['on', 'off']) for (const name of ['album', 'films', 'whole', 'edit', 'posted', 'places', 'finish']) for (const width of [390, 820, 1000, 1530, 2200]) {
+    await page.setViewportSize({ width, height: 900 }); await page.evaluate(`localStorage.setItem('panel', '${panel}')`); await page.goto(`${at}#${name}/${run}/${proposal}`); await page.reload(); await page.waitForSelector('main > :not(.quiet)');
+    if (width < 900 && panel === 'on') { await page.locator('#unfold').click(); await page.waitForSelector('#side a'); }
+    assert.equal(await page.locator("#side").isVisible(), panel === "on", `${name} at ${width}`);
+    for (const place of [0, 1]) wrong.push(...(await page.evaluate(`(${CHECK})([0, ${place}, ${width < 900 && panel === 'on'}])`) as string[]).map((f) => `${name}, ${width} wide, panel ${panel}, scrolled ${place}: ${f}`));
+  }
+  await page.evaluate("localStorage.setItem('panel', 'on')"); await page.reload();
   assert.deepEqual(wrong, []);
 
   // Space shows every photo without its film, and moves nothing. It still works after a click on a button, but a button reached with Tab keeps its own Space.
@@ -72,24 +82,26 @@ test('films pages: nothing covers anything else, at any width, size or place on 
 });
 
 /** Runs in the page. A control is fine when the thing on top at its middle and near its corners is the control itself. */
-const CHECK = `async ([size, place]) => {
+const CHECK = `async ([size, place, over]) => {
   const s = document.getElementById('size'); if (s) { s.value = size; s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('change')); }
   scrollTo(0, place > 0 && place <= 1 ? (document.documentElement.scrollHeight - innerHeight) * place : place);
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const out = [], box = (x) => x.getBoundingClientRect(), name = (x) => x.id || x.innerText?.split('\\n')[0] || x.className, meet = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
   const seen = (x) => x.checkVisibility() && (!x.closest('details:not([open])') || x.matches('summary'));
-  for (const x of document.querySelectorAll('#top a, .tools :is(button, a, select, input, #kept), .outline.over summary, .outline button, .heads button')) {
+  for (const x of document.querySelectorAll(over ? '#side :is(a, button)' : '#side :is(a, button), #top :is(a, button), .tools :is(button, a, select, input, #kept), .outline.over summary, .outline button, .heads button')) {
     if (!seen(x)) continue;
     const r = box(x);
+    if (x.closest('#side') && r.bottom > innerHeight) continue; // the panel scrolls
+    if (x.scrollWidth > x.clientWidth + 1 && !x.matches('select')) out.push(name(x) + ' has text cut off');
     if (r.left < 0 || r.right > innerWidth) out.push(name(x) + ' is cut off');
     if (r.top < innerHeight) for (const [px, py] of [[.5, .5], [.1, .2], [.9, .2], [.1, .8], [.9, .8]]) {
       const hit = document.elementFromPoint(r.left + r.width * px, r.top + r.height * py);
       if (!x.contains(hit)) { out.push(name(x) + ' is covered by ' + (hit ? name(hit) : 'nothing')); break; }
     }
   }
-  const side = document.querySelector('.outline'), tools = box(document.querySelector('.tools'));
+  const side = document.querySelector('.outline'), bar = document.querySelector('.tools'), tools = bar && box(bar);
   if (side) for (const x of [document.querySelector('.tools'), ...document.querySelectorAll('main > p, main > h1' + (side.classList.contains('over') ? '' : ', .filmwall figure, .filmwall h2'))]) if (meet(box(side), box(x))) out.push('the outline overlaps ' + name(x));
-  for (const x of document.querySelectorAll('main > p, main > h1, .filmwall, .whole')) if (place === 0 && meet(tools, box(x))) out.push('the controls overlap ' + name(x));
+  for (const x of document.querySelectorAll('main > p, main > h1, .filmwall, .whole')) if (tools && place === 0 && meet(tools, box(x))) out.push('the controls overlap ' + name(x));
   if (document.documentElement.scrollWidth > innerWidth) out.push('the page is wider than the window');
   return out;
 }`;

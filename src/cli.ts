@@ -99,23 +99,26 @@ async function main(): Promise<void> {
   }
   if (!['serve', 'look', 'suggest', 'gather', 'steer', 'films', 'export', 'finish', 'import'].includes(command)) throw new Error(`There is no command called "${command}". Run it with --help to see them all.`);
   if (command === 'serve') {
-    const log = new Log('serve'), jobs = new Jobs(log), seen = { change: 0 }, server = await serve(db, log, config.port, jobs, seen);
+    const log = new Log('serve'), jobs = new Jobs(log), copying = new Jobs(log), seen = { change: 0 }, server = await serve(db, log, config.port, jobs, seen, copying);
     say('', `Open http://localhost:${(server.address() as { port: number }).port}`, 'Press Ctrl+C to stop.', `Logs: ${log.dir}`);
     for (const s of ['SIGINT', 'SIGTERM'] as const) process.once(s, () => { log.end('stopped'); process.exit(0); });
-    keepUpdated(log, () => !jobs.busy && Date.now() - seen.change > 20_000, () => log.end('done', { why: 'restarting with a new version' }));
+    keepUpdated(log, () => !jobs.busy && !copying.busy && Date.now() - seen.change > 20_000, () => log.end('done', { why: 'restarting with a new version' }));
     return;
   }
   const r = getRun(db, o.trip);
+  const albumNamed = () => {
+    const albums = db.prepare('SELECT p.id, p.title, a.film FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? ORDER BY a.id').all(r.id) as { id: number; title: string; film: string }[];
+    const a = albums.find((x) => String(x.id) === o.album || x.title.toLowerCase() === o.album?.toLowerCase());
+    if (!a) throw new Error(`Say which album with --album. ${albums.length ? `You have: ${albums.map((x) => x.title).join(', ')}` : 'You have none yet.'}`);
+    return a;
+  };
   if (command === 'import') {
     const answers = readAnswers(JSON.parse(readFileSync(needs('file'), 'utf8')));
     if (!o.go) return plan(`Would load ${n(Object.keys(answers.marks).length, 'mark')} and ${n(answers.places.length, 'place')} into ${r.name}. Existing marks on the same photos are replaced, and so are its outings.`);
     return logged('import', (log) => log.stage('import', async () => { const x = importAnswers(db, r.id, answers); log.event('imported', x); }));
   }
   if (command === 'films') {
-    const albums = db.prepare('SELECT p.id, p.title, a.film FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? ORDER BY a.id').all(r.id) as { id: number; title: string; film: string }[];
-    const a = albums.find((x) => String(x.id) === o.album || x.title.toLowerCase() === o.album?.toLowerCase());
-    if (!a) throw new Error(`Say which album with --album. ${albums.length ? `You have: ${albums.map((x) => x.title).join(', ')}` : 'You have none yet.'}`);
-    const only = o.whole ? o.films?.split(',') ?? wholeLooks(db, a.id, a.film) : undefined;
+    const a = albumNamed(), only = o.whole ? o.films?.split(',') ?? wholeLooks(db, a.id, a.film) : undefined;
     if (!o.go) { const p = await planFilmPreviews(db, r, a.id, only); return plan(...p.lines, ...(p.problem ? [p.problem] : [])); }
     return logged('films', (log) => films(db, log, r.id, a.id, undefined, only));
   }
@@ -126,7 +129,7 @@ async function main(): Promise<void> {
     return logged('finish', (log) => finishTrip(db, log, r.id, !!o['albums-too']));
   }
   if (command === 'export') {
-    const { home, albums, lines, problem } = await planCopies(db, r, o.to);
+    const { home, albums, lines, problem } = await planCopies(db, r, o.to, o.album ? albumNamed().id : undefined);
     if (problem) return say(problem);
     if (!o.go) return plan(...lines);
     return logged('export', async (log) => {

@@ -69,7 +69,7 @@ export async function planFinish(db: Db, run: Run): Promise<Plan & { files: File
       : queued ? `${queued.title} is waiting for film previews, which need the originals. Let them finish, or take it out of the queue first.`
       : shared ? `${shared.name} uses some of the same photos. Finish that trip first.`
       : noPicture ? `${n(noPicture, 'photo')} would have no picture left here. Read the photos again first.`
-      : waiting.length ? `${waiting.map((p) => p.title).join(', ')}: not copied out, or changed since. Use "Copy them to a folder" first, so your chosen photos aren't lost.` : undefined,
+      : waiting.length ? `${waiting.map((p) => p.title).join(', ')}: not copied out, or changed since. Copy each one in its "Edit in Lightroom" step first, so your chosen photos aren't lost.` : undefined,
   };
 }
 
