@@ -126,7 +126,7 @@ test('films: one that Lightroom refuses or ignores is reported, and the others a
 test('films: photos Lightroom will not clear stay, and the previews are kept', { skip }, async () => {
   await quit(); db.exec('DELETE FROM film_render; DELETE FROM film_base'); const was = config.lightroom.clearMs; Object.assign(config.lightroom, { clearMs: 300 });
   await films(db, log, run, proposal, lightroom({ FAKE_KEEP: '1' })); Object.assign(config.lightroom, { clearMs: was });
-  assert.equal(previews().made, 9); assert.equal(readdirSync(join(config.lightroom.folder, 'photos')).length, 3);
+  assert.equal(previews().made, 9); assert.equal(readdirSync(join(config.lightroom.folder, 'photos')).length, 6);
 });
 
 test('films: does not start without enough disk space', async () => {

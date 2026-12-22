@@ -12,8 +12,9 @@ local function newPhoto(path)
 	ids = ids + 1
 	local p = { path = path, s = s, localIdentifier = ids }
 	function p:getDevelopSettings() local c = {} for k, v in pairs(self.s) do c[k] = v end return c end
-	function p:applyDevelopSettings(x)
+	function p:applyDevelopSettings(x, _, now)
 		assert(_G.writing, "needs write access")
+		if x.AutoTone then assert(now, "Auto would leave the values at 0"); x = { Exposure2012 = 0.4, Highlights2012 = -20, Shadows2012 = 15, Contrast2012 = 9, Vibrance = 12 } end
 		for k, v in pairs(x) do if not (k == "Look" and v.Name == os.getenv("FAKE_REFUSE")) then self.s[k] = v end end
 	end
 	function p:buildSmartPreview() if os.getenv("FAKE_QUIT") then os.exit(0) end if os.getenv("FAKE_BAD") and self.path:find(os.getenv("FAKE_BAD"), 1, true) then error("cannot read this photo") end if os.getenv("FAKE_NO_SMALL") then return "failed" end local f = io.open(catalogPath .. ".smart", "w"); f:write("small"); f:close(); self.smart = catalogPath .. ".smart"; return "created" end
@@ -39,14 +40,9 @@ function catalog:getTargetPhoto() return selected end
 local sdk = {
 	LrApplication = { activeCatalog = function() return catalog end },
 	LrApplicationView = { switchToModule = function(m) module = m end, showView = function(v) view = v end, getCurrentModuleName = function() return module end },
-	LrDevelopController = { setAutoTone = function()
-		assert(module == "develop", "Auto works only in Develop")
-		local s = selected.s
-		s.Exposure2012, s.Highlights2012, s.Shadows2012, s.Contrast2012, s.Vibrance = 0.4, -20, 15, 9, 12
-	end },
 	LrSelection = { removeFromCatalog = function()
 		if os.getenv("FAKE_KEEP") then return end
-		assert(module == "library" and view == "grid", "would remove only one photo")
+		assert(module == "library" and view == "grid" and there(picked[1].path), "would remove only one photo")
 		for _, p in ipairs(picked) do photos[p.path] = nil; ghosts[#ghosts + 1] = { localIdentifier = p.localIdentifier, getRawMetadata = function() return nil end } end
 		selected, picked = nil, {}; contents()
 	end },
@@ -77,7 +73,7 @@ local sdk = {
 				local n = 0; for c in (photo.s.Look.UUID or ""):gmatch(".") do n = (n * 31 + c:byte()) % 200 end
 				if os.getenv("FAKE_SAME") and photo.s.Look.UUID then n = 90 end
 				if photo.s.Look.Name == os.getenv("FAKE_IGNORE") then n = 0 end
-				assert(os.getenv("FAKE_NO_SMALL") or photo.path:match("%-small%.dng$"), "the full file was used")
+				assert(os.getenv("FAKE_NO_SMALL") or photo.path:match("%-small%.dng$") or (photo.smart and not there(photo.path)), "the full file was used")
 				assert(photo.s.Contrast2012 == 0 and photo.s.Vibrance == 0, "Auto's contrast was kept")
 				f = io.open(to, "w"); f:write(('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><rect width="60" height="40" fill="rgb(%d,%d,90)"/></svg>'):format(n, photo.s.Exposure2012 * 100)); f:close()
 				coroutine.yield(0.05) -- It stays here for a moment, as Lightroom's do. The app must leave it alone until it is moved.

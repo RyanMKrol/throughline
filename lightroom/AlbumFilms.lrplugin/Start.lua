@@ -6,7 +6,6 @@ Deleting job.lua stops it. See src/stages/films.ts for the other half. ]]
 
 local LrApplication = import 'LrApplication'
 local LrApplicationView = import 'LrApplicationView'
-local LrDevelopController = import 'LrDevelopController'
 local LrExportSession = import 'LrExportSession'
 local LrFileUtils = import 'LrFileUtils'
 local LrPathUtils = import 'LrPathUtils'
@@ -33,8 +32,7 @@ local function readJob(path)
 	if not LrFileUtils.exists(path) then return nil end
 	local make = loadstring(LrFileUtils.readFile(path) or "")
 	if not make then return nil end
-	if setfenv then setfenv(make, {}) end -- the job is only data
-	return make()
+	return make() -- the app writes it, and lua() in films.ts makes sure it is only data
 end
 
 local function change(catalog, name, what)
@@ -74,43 +72,20 @@ local function values(photo)
 	for _, k in ipairs(KEEP) do out[k] = s[k] or 0 end
 	return out
 end
-local function same(a, b) for _, k in ipairs(KEEP) do if a[k] ~= b[k] then return false end end return true end
 
--- Presses Auto once and reads what it chose. Auto only works on the photo open in Develop, and takes a moment.
-local function auto(catalog, photo)
-	LrApplicationView.switchToModule("develop")
-	catalog:setSelectedPhotos(photo, { photo })
-	for _ = 1, 60 do if LrApplicationView.getCurrentModuleName() == "develop" and catalog:getTargetPhoto() == photo then break end LrTasks.sleep(0.5) end
-	LrTasks.sleep(2)
-	local before, last, still = values(photo), nil, 0
-	LrDevelopController.setAutoTone()
-	for _ = 1, 40 do
-		LrTasks.sleep(0.5)
-		local now = values(photo)
-		still = (last and same(now, last) and not same(now, before)) and still + 1 or 0
-		last = now
-		if still >= 2 then return now end
-	end
-	return last -- Auto left it alone
-end
-
--- A full camera file takes seconds to draw for every film. Lightroom's own Smart Preview is the same raw
--- picture at 2560 pixels, so the films go on a copy of that. If it can't be made, the full file does the job.
-local function smaller(catalog, photo, path)
-	local to = LrPathUtils.removeExtension(path) .. "-small.dng"
-	local there = catalog:findPhotoByPath(to)
-	if there and LrFileUtils.exists(to) then return there end
+-- Lightroom's own Smart Preview: the same raw picture at 2560 pixels. A full camera file takes seconds to draw for every
+-- film, so the films go on a copy of this. With the Library showing it takes about a second, and in Develop about five.
+local function smaller(photo, to)
 	photo:buildSmartPreview()
 	local info
-	for _ = 1, 60 do
+	for _ = 1, 120 do
 		info = photo:getRawMetadata("smartPreviewInfo")
 		if info and info.smartPreviewPath then break end
-		LrTasks.sleep(0.5)
+		LrTasks.sleep(0.25)
 	end
 	assert(info and info.smartPreviewPath, "Lightroom made no Smart Preview")
-	if not LrFileUtils.exists(to) then assert(LrFileUtils.copy(info.smartPreviewPath, to), "could not copy the Smart Preview") end
-	change(catalog, "Add a small copy", function() there = there or catalog:addPhoto(to) end)
-	return assert(there or catalog:findPhotoByPath(to), "Lightroom could not open the small copy")
+	if LrFileUtils.exists(to) then LrFileUtils.delete(to) end
+	assert(LrFileUtils.copy(info.smartPreviewPath, to), "could not copy the Smart Preview")
 end
 
 -- Takes the app's own copies out of this catalog. The app deletes the files afterwards.
@@ -152,40 +127,60 @@ local function clear(catalog, folder)
 	error("Lightroom did not clear the photos. It may be asking you something")
 end
 
--- The photos of a job as Lightroom has them, taking in the ones it doesn't have yet.
-local function open(catalog, job)
-	local photos = {}
-	for i, p in ipairs(job.photos) do
-		local photo = catalog:findPhotoByPath(p.path)
-		if not photo then
-			change(catalog, "Add a photo for film previews", function() photo = catalog:addPhoto(p.path) end)
-			photo = photo or catalog:findPhotoByPath(p.path)
-		end
-		photos[i] = assert(photo, "Lightroom could not open " .. p.path)
+-- A photo of a job as Lightroom has it, taking it in first if need be.
+local function open(catalog, p)
+	local photo = catalog:findPhotoByPath(p.path)
+	if not photo then
+		change(catalog, "Add a photo for film previews", function() photo = catalog:addPhoto(p.path) end)
+		photo = photo or catalog:findPhotoByPath(p.path)
 	end
-	return photos
+	return assert(photo, "Lightroom could not open " .. p.path)
 end
 
 -- The slow part, done once for each photo: Auto's brightness, a small raw copy, and a picture without a film.
 -- ready.txt is written last, and tells the app that the photo is done.
 local function ready(catalog, job, stopped)
-	local photos = open(catalog, job)
-	for i, p in ipairs(job.photos) do
+	LrApplicationView.switchToModule("library") -- everything here is several times slower in Develop
+	local fine = {}
+	local function to(p, name) return LrPathUtils.child(LrPathUtils.child(job.out, p.id), name) end
+	local function bad(p, why) write(to(p, "ready.err"), tostring(why)) end
+	for _, p in ipairs(job.photos) do
 		if stopped() then return end
-		local folder = LrPathUtils.child(job.out, p.id)
-		LrFileUtils.createAllDirectories(folder)
+		LrFileUtils.createAllDirectories(LrPathUtils.child(job.out, p.id))
 		local ok, why = LrTasks.pcall(function()
-			local base = p.base or auto(catalog, photos[i])
-			local small = smaller(catalog, photos[i], p.path)
+			local photo = open(catalog, p)
+			if not p.base then
+				-- The last "true" makes Lightroom work the values out now. Without it they stay at 0.
+				change(catalog, "Auto", function() photo:applyDevelopSettings({ AutoTone = true }, "Auto", true) end)
+				p.base = values(photo)
+				for _, k in ipairs(KEEP) do assert(p.base[k] > -1000, "Lightroom's Auto gave no brightness") end
+			end
+			smaller(photo, LrPathUtils.removeExtension(p.path) .. "-small.dng")
 			-- Without a film: back to the camera's own starting profile, with the brightness changes.
-			local start, lines = { Look = {}, ConvertToGrayscale = false }, {}
-			for _, k in ipairs(KEEP) do start[k] = base[k]; lines[#lines + 1] = k .. "=" .. tostring(base[k]) end
+			local start = { Look = {}, ConvertToGrayscale = false }
+			for _, k in ipairs(KEEP) do start[k] = p.base[k] end
 			for _, k in ipairs(CLEAR) do start[k] = 0 end
-			change(catalog, "Set the brightness", function() small:applyDevelopSettings(start, "Brightness only") end)
-			pictures({ small }, job, { LrPathUtils.child(folder, "base.jpg") }, function(_, err) assert(not err, err) end)
-			write(LrPathUtils.child(folder, "ready.txt"), table.concat(lines, "\n") .. "\n")
+			change(catalog, "Brightness only", function() photo:applyDevelopSettings(start, "Brightness only") end)
+			fine[#fine + 1] = { p = p, photo = photo }
 		end)
-		if not ok then write(LrPathUtils.child(folder, "ready.err"), tostring(why)) end
+		if not ok then bad(p, why) end
+	end
+	if #fine == 0 then return end
+	-- With the full files out of reach, Lightroom draws from its Smart Previews, which is four times as fast and looks the same.
+	-- They go back afterwards, because it can't be sure to clear a photo whose file is missing.
+	local photos, names = {}, {}
+	for i, f in ipairs(fine) do photos[i] = f.photo; names[i] = to(f.p, "base.jpg"); LrFileUtils.move(f.p.path, f.p.path .. ".away") end
+	local told = {}
+	local ok, why = LrTasks.pcall(pictures, photos, job, names, function(i, err)
+		told[i] = true
+		if err then return bad(fine[i].p, err) end
+		local lines = {}
+		for _, k in ipairs(KEEP) do lines[#lines + 1] = k .. "=" .. tostring(fine[i].p.base[k]) end
+		write(to(fine[i].p, "ready.txt"), table.concat(lines, "\n") .. "\n")
+	end)
+	for i, f in ipairs(fine) do
+		if LrFileUtils.exists(f.p.path .. ".away") then LrFileUtils.move(f.p.path .. ".away", f.p.path) end
+		if not ok and not told[i] then bad(f.p, why) end
 	end
 end
 
@@ -193,8 +188,9 @@ end
 local function run(catalog, job, stopped)
 	-- Away from Develop, so Lightroom isn't also redrawing every change on screen.
 	LrApplicationView.switchToModule("library")
-	local photos, folder = open(catalog, job), {}
+	local photos, folder = {}, {}
 	for i, p in ipairs(job.photos) do
+		photos[i] = open(catalog, p)
 		folder[i] = LrPathUtils.child(job.out, p.id)
 		LrFileUtils.createAllDirectories(folder[i])
 		for _, k in ipairs(CLEAR) do p.base[k] = 0 end

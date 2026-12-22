@@ -14,7 +14,7 @@ export async function ready(db: Db, log: Log, runId: number, lr: Lightroom = cla
   if (short) throw new Error(short);
   await withLightroom(log, lr, (send) => log.stage('get the photos ready', async (progress) => {
     for (;;) {
-      const { left } = readyOrder(db, runId), batch: FilmPhoto[] = [];
+      const { left } = readyOrder(db, runId), batch: FilmPhoto[] = [], began = Date.now();
       for (const r of left) {
         if (batch.length === config.lightroom.batch) break;
         if (gone.has(r.photo)) continue;
@@ -25,6 +25,7 @@ export async function ready(db: Db, log: Log, runId: number, lr: Lightroom = cla
       await makeReady(db, log, lr, send, batch, (done) => progress(total - left.length + done, total));
       // Hundreds of photos would pile up in its catalog otherwise. Trouble here isn't worth stopping for: the next one clears these too.
       await clearUp().catch((e: Error) => log.event('not-cleared', { why: e.message }));
+      if (batch.length === config.lightroom.batch) db.prepare("INSERT INTO meta (key, value) VALUES ('ready-secs', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String((Date.now() - began) / 1000 / batch.length));
     }
   }));
   if (gone.size) throw new Error(`${gone.size} of the originals are missing. If you moved them, read the photos again.`);

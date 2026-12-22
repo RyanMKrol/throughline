@@ -187,7 +187,7 @@ export async function makeReady(db: Db, log: Log, lr: Lightroom, send: Send, pho
   const failed = new Map<string, string>(); let done = 0;
   await mkdir(paths.raw(), { recursive: true });
   for (let i = 0; i < photos.length; i += config.lightroom.batch) {
-    const part = photos.slice(i, i + config.lightroom.batch), id = `${Date.now()}r${i}`, began = Date.now(), left = new Set(part.map((p) => p.photo));
+    const part = photos.slice(i, i + config.lightroom.batch), id = `${Date.now()}r${i}`, left = new Set(part.map((p) => p.photo));
     await place(db, part);
     await send(id, { ready: true, photos: part.map((p) => ({ id: p.photo, path: copyOf(p), base: p.base })) });
     await watch(lr, id, async () => (await Promise.all([...left].map(async (p) => (await readdir(join(at.out(), p)).catch(() => [])).filter((f) => /^ready\.(txt|err)$/.test(f)).map((f) => `${p}/${f}`)))).flat(), async (f) => {
@@ -204,9 +204,6 @@ export async function makeReady(db: Db, log: Log, lr: Lightroom, send: Send, pho
       left.delete(photo); await rm(from, { recursive: true, force: true }); progress(++done);
     }, () => left.size > 0 && `${left.size} photos`);
     if (failed.size === done && done >= 3) throw new Error(`None of the first ${done} photos could be made ready: ${[...failed.values()][0]}`);
-    // The full-size copies are only needed until here.
-    for (const p of part) await rm(copyOf(p), { force: true });
-    if (part.length === config.lightroom.batch) db.prepare("INSERT INTO meta (key, value) VALUES ('ready-secs', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String((Date.now() - began) / 1000 / part.length));
   }
   return new Set(failed.keys());
 }
@@ -235,7 +232,7 @@ export async function clearUp(id = `${Date.now()}c`): Promise<void> {
   }
   for (const f of await readdir(at.photos())) if (OURS.test(f)) await rm(join(at.photos(), f), { force: true });
 }
-const OURS = /^[0-9a-f]{32}(-small\.dng|\.\w+)(\.part)?$/;
+const OURS = /^[0-9a-f]{32}(-small\.dng|\.\w+)(\.part|\.away)?$/;
 
 /** Takes in each picture as Lightroom finishes it, so stopping halfway keeps the rest. */
 async function collect(db: Db, lr: Lightroom, plan: FilmPlan, job: string, total: number, progress: (done: number, total: number) => void): Promise<void> {
