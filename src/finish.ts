@@ -53,6 +53,7 @@ export async function planFinish(db: Db, run: Run): Promise<Plan & { files: File
   const { files, others } = await originals(db, run), k = await kept(db, run), home = (stagesDone(run).export as { home?: string } | undefined)?.home ?? exportHome(run);
   const plans = await planExport(db, run, home), waiting = plans.filter((p) => !copiedOut(p, run)), bytes = files.reduce((s, f) => s + f.bytes, 0), whole = wholeFolder(run.folder, others);
   const shared = db.prepare("SELECT r.name FROM run r WHERE r.id != ? AND json_extract(r.stages, '$.finish') IS NULL AND EXISTS (SELECT 1 FROM run_shot a JOIN run_shot b ON b.shot_id = a.shot_id WHERE a.run_id = r.id AND b.run_id = ?)").get(run.id, run.id) as { name: string } | undefined;
+  const queued = db.prepare("SELECT p.title FROM film_queue q JOIN proposal p ON p.id = q.proposal_id JOIN album a ON a.proposal_id = p.id WHERE p.run_id = ? AND q.problem = ''").get(run.id) as { title: string } | undefined;
   const noPicture = k.photos.length - k.previews;
   return {
     files, others, albums: plans.filter((p) => !waiting.includes(p)).map((p) => p.dir), photos: k.photos,
@@ -65,6 +66,7 @@ export async function planFinish(db: Db, run: Run): Promise<Plan & { files: File
       'After this, the trip can\'t make new film previews or album copies, because those need the originals.',
     ],
     problem: stagesDone(run).finish ? 'This trip is already finished.'
+      : queued ? `${queued.title} is waiting for film previews, which need the originals. Let them finish, or take it out of the queue first.`
       : shared ? `${shared.name} uses some of the same photos. Finish that trip first.`
       : noPicture ? `${n(noPicture, 'photo')} would have no picture left here. Read the photos again first.`
       : waiting.length ? `${waiting.map((p) => p.title).join(', ')}: not copied out, or changed since. Use "Copy them to a folder" first, so your chosen photos aren't lost.` : undefined,

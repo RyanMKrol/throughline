@@ -41,18 +41,17 @@ export function filmState(db: Db, proposal: number, chosen: number[], shots: Map
     return { shot, photo, base: base ? JSON.parse(base.base) as Record<string, number> : null, done: rows.filter((r) => !r.problem).map((r) => r.look_id), failed: rows.filter((r) => r.problem).map((r) => r.look_id) };
   });
   const made = photos.reduce((n, p) => n + p.done.length, 0), tried = made + photos.reduce((n, p) => n + p.failed.length, 0), all = photos.length * looks.length;
-  return { photos, made, all, status: !made ? 'none' as const : tried < all ? 'some' as const : 'ready' as const, kept: (db.prepare('SELECT look_id FROM film_kept WHERE proposal_id = ?').all(proposal) as { look_id: string }[]).map((r) => r.look_id) };
+  return { photos, suggested: contrasting(chosen.flatMap((s) => shots.get(s) ?? []), config.lightroom.photos), made, all, status: !made ? 'none' as const : tried < all ? 'some' as const : 'ready' as const, kept: (db.prepare('SELECT look_id FROM film_kept WHERE proposal_id = ?').all(proposal) as { look_id: string }[]).map((r) => r.look_id) };
 }
 
-/** Uses another of the album's photos in one of the three places. */
-export function setFilmPhoto(db: Db, proposal: number, chosen: number[], shots: Map<number, Shot>, out: number, into: number): void {
-  if (!chosen.includes(into)) throw new Refused('That photo is not in this album.');
-  const now = filmShots(db, proposal, chosen, shots);
-  if (!now.includes(out)) throw new Refused('The photos for the previews changed. Try again.');
-  if (now.includes(into)) throw new Refused('That photo is already one of the three.');
+/** Shows the films on these photos of the album. Previews are kept by photo, so only a new photo's are missing. */
+export function setFilmPhotos(db: Db, proposal: number, chosen: number[], want: number[]): void {
+  const n = Math.min(config.lightroom.photos, chosen.length);
+  if (want.some((s) => !chosen.includes(s))) throw new Refused('One of those photos is not in this album.');
+  if (want.length !== n || new Set(want).size !== n) throw new Refused(`Choose ${n} different photos.`);
   db.transaction(() => {
     db.prepare('DELETE FROM film_photo WHERE proposal_id = ?').run(proposal);
-    now.map((s) => (s === out ? into : s)).forEach((s, i) => db.prepare('INSERT INTO film_photo (proposal_id, shot_id, position) VALUES (?,?,?)').run(proposal, s, i));
+    want.forEach((s, i) => db.prepare('INSERT INTO film_photo (proposal_id, shot_id, position) VALUES (?,?,?)').run(proposal, s, i));
   })();
 }
 

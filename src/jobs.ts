@@ -5,7 +5,7 @@ import { Refused } from './picker.ts';
 import type { Step } from './plans.ts';
 
 export interface Job {
-  step: Step; trip: number | null; name: string; folder: string | null; album?: number; albumsToo?: boolean; // album is the theme's number
+  step: Step; trip: number | null; name: string; folder: string | null; album?: number; title?: string; albumsToo?: boolean; // album is the theme's number, title its title
   state: 'running' | 'done' | 'paused' | 'stopped' | 'interrupted';
   stage: string; done: number; total: number; started: string; error: string; logs: string;
 }
@@ -17,14 +17,17 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
  */
 export class Jobs {
   current: Job | null = null;
+  /** The one before it. When one follows straight after another, this is how the pages learn how it ended. */
+  last: Job | null = null;
   private child: ChildProcess | null = null;
   /** Called after a step ends, once another could start. */
   onEnd: (job: Job) => void = () => {};
   constructor(private log: Log) {}
 
-  start(what: { step: Step; trip: number | null; name: string; folder?: string; album?: number; albumsToo?: boolean }): Job {
+  start(what: { step: Step; trip: number | null; name: string; folder?: string; album?: number; title?: string; albumsToo?: boolean }): Job {
     if (this.child) throw new Refused(`Wait for ${this.current!.name} to finish first, or stop it.`);
     const args = what.step === 'prepare' ? ['prepare', what.folder!, `--name=${what.name}`] : [what.step, `--trip=${what.trip}`, ...(what.album ? [`--album=${what.album}`] : []), ...(what.step === 'finish' ? ['--sure'] : []), ...(what.albumsToo ? ['--albums-too'] : [])];
+    this.last = this.current;
     const job: Job = this.current = { ...what, folder: what.folder ?? null, state: 'running', stage: 'starting', done: 0, total: 0, started: new Date().toISOString(), error: '', logs: '' };
     const child = this.child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', ...args, '--go'], { cwd: ROOT, env: { ...process.env, ALBUMS_FROM_PAGE: '1' }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], detached: true });
     this.log.event('job-start', { step: what.step, trip: what.name, pid: child.pid });

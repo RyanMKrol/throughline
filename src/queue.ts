@@ -1,0 +1,61 @@
+import { getRun, runShots, type Db } from './db.ts';
+import type { Job, Jobs } from './jobs.ts';
+import { filmShots, setFilmPhotos } from './previews.ts';
+import { Refused } from './refused.ts';
+
+export interface Queued { album: number; title: string; trip: number; problem: string; logs: string } // album is the theme's number
+
+/** Makes film previews for one album after another. Lightroom can only do one at a time. */
+export class FilmQueue {
+  /** Why Lightroom could not be opened. That would stop every album, so the queue waits instead of failing them all. */
+  held = '';
+  private stopping = false;
+  constructor(private db: Db, private jobs: Jobs) {}
+
+  /** What is in the queue. An album you have since removed is left out. */
+  list(): Queued[] {
+    return this.db.prepare('SELECT q.proposal_id album, p.title, p.run_id trip, q.problem, q.logs FROM film_queue q JOIN proposal p ON p.id = q.proposal_id JOIN album a ON a.proposal_id = p.id ORDER BY q.id').all() as Queued[];
+  }
+  get state() { return { items: this.list(), held: this.held }; }
+
+  /** Puts an album at the end, with the three photos it has now: adding to the album later doesn't change them. Asking again after a problem tries again. */
+  add(trip: number, album: number, chosen: number[]): void {
+    this.db.transaction(() => {
+      setFilmPhotos(this.db, album, chosen, filmShots(this.db, album, chosen, new Map(runShots(this.db, trip).map((s) => [s.id, s]))));
+      this.db.prepare("DELETE FROM film_queue WHERE proposal_id = ? AND problem <> ''").run(album);
+      this.db.prepare('INSERT OR IGNORE INTO film_queue (proposal_id) VALUES (?)').run(album);
+    })();
+    this.go();
+  }
+  remove(album: number): void {
+    if (this.making(album)) throw new Refused('Its previews are being made. Stop them instead.');
+    this.db.prepare('DELETE FROM film_queue WHERE proposal_id = ?').run(album);
+  }
+  making(album: number): boolean { const j = this.jobs.current; return this.jobs.busy && j?.step === 'films' && j.album === album; }
+
+  /** Tries again after Lightroom could not be opened. */
+  go(): void { this.held = ''; this.next(); }
+
+  /** Starts the first album that is waiting, unless a step is running. It is called whenever one ends. */
+  next(): void {
+    if (this.jobs.busy || this.held) return;
+    const q = this.list().find((x) => !x.problem);
+    if (q) this.jobs.start({ step: 'films', trip: q.trip, name: getRun(this.db, String(q.trip)).name, album: q.album, title: q.title });
+  }
+
+  /** Stops the step that is running. After film previews the queue carries on, unless all of it is to stop. */
+  stop(all: boolean): void {
+    this.stopping = this.jobs.busy && this.jobs.current?.step === 'films';
+    if (all && this.jobs.busy) this.db.prepare("DELETE FROM film_queue WHERE problem = '' AND proposal_id <> ?").run(this.jobs.current?.album ?? 0);
+    this.jobs.stop();
+  }
+
+  /** Takes an album off once its previews end, or says why they stopped. */
+  ended(job: Job): void {
+    if (job.step !== 'films') return;
+    const stopped = this.stopping; this.stopping = false;
+    if (job.state === 'done' || stopped) this.db.prepare('DELETE FROM film_queue WHERE proposal_id = ?').run(job.album);
+    else if (job.stage === 'open Lightroom') this.held = job.error || 'Lightroom could not be opened.';
+    else this.db.prepare('UPDATE film_queue SET problem = ?, logs = ? WHERE proposal_id = ?').run(job.error || 'It stopped before it finished.', job.logs, job.album);
+  }
+}

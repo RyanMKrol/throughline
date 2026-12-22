@@ -129,4 +129,13 @@ CREATE TABLE IF NOT EXISTS film_photo (
   PRIMARY KEY (proposal_id, shot_id)
 );
 CREATE TABLE IF NOT EXISTS film_kept (proposal_id INTEGER NOT NULL REFERENCES proposal(id), look_id TEXT NOT NULL, PRIMARY KEY (proposal_id, look_id));
+-- Albums waiting for their film previews, first come first served. The one being made stays here until it ends, so a restart picks it up again.
+-- problem says why an album stopped. It then waits for you, and the ones behind it carry on.
+CREATE TABLE IF NOT EXISTS film_queue (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  proposal_id INTEGER NOT NULL REFERENCES proposal(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'three',   -- every film on three photos
+  problem TEXT NOT NULL DEFAULT '', logs TEXT NOT NULL DEFAULT '',
+  UNIQUE (proposal_id, kind)
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
