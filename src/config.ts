@@ -74,7 +74,7 @@ export const config = {
     px: 1620, // long edge of a preview
     openMs: 180_000, // how long Lightroom may take to open and answer
     batch: 8, // photos sent to Lightroom at a time, so a stop loses little and what you ask for can cut in soon
-    photoSecs: 4, // getting one photo ready, until this Mac has done enough to know better
+    photoSecs: 6, // getting one photo ready, until this Mac has done enough to know better
     rawBytes: 1.2e6, // about what a photo's small raw copy takes
     stallMs: 180_000, // no new picture for this long means something is wrong
     pollMs: 1_000,
