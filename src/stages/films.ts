@@ -10,7 +10,7 @@ import { runShots, type Db } from '../db.ts';
 import { fingerprint, RAW, writeAtomic } from '../images.ts';
 import type { Log } from '../log.ts';
 import { findLooks, saveLooks, type Look } from '../looks.ts';
-import { catalogPath, filmPath, filmState } from '../previews.ts';
+import { catalogPath, filmPath, filmState, wholeState } from '../previews.ts';
 import { Refused } from '../refused.ts';
 
 /** How the app reaches Lightroom, so tests can stand in for it. */
@@ -53,16 +53,18 @@ export function lua(v: unknown): string {
 
 export interface FilmPlan { proposal: number; title: string; looks: Look[]; photos: { photo: string; path: string; name: string; bytes: number; base: Record<string, number> | null; picture: boolean; todo: string[] }[]; problem?: string }
 
-export async function planFilms(db: Db, runId: number, proposal: number, looks?: Look[]): Promise<FilmPlan> {
+/** Every film on the album's three photos or, when some films are named, just those on all of its photos. */
+export async function planFilms(db: Db, runId: number, proposal: number, only?: string[]): Promise<FilmPlan> {
   const a = db.prepare('SELECT a.id, p.title FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.id = ? AND p.run_id = ?').get(proposal, runId) as { id: number; title: string } | undefined;
   if (!a) throw new Refused('That album is no longer picked.');
-  const found = looks ?? await findLooks();
-  if (found.length) saveLooks(db, found);
+  const all = await findLooks(), found = only ? all.filter((l) => only.includes(l.id)) : all;
+  if (all.length) saveLooks(db, all);
   const chosen = (db.prepare('SELECT shot_id FROM album_shot WHERE album_id = ? ORDER BY position').all(a.id) as { shot_id: number }[]).map((r) => r.shot_id);
   const shots = new Map(runShots(db, runId).map((s) => [s.id, s])), plan: FilmPlan = { proposal, title: a.title, looks: found, photos: [] };
   if (!chosen.length) return { ...plan, problem: 'Choose some photos for this album first.' };
+  if (all.length && !found.length) return { ...plan, problem: only!.length ? 'Those films are no longer in your pack.' : 'Shortlist some films first.' };
   if (!found.length) return { ...plan, problem: `No RNI film profiles were found on this Mac. Looked in ${config.lightroom.packFolders.join(', ')}.` };
-  for (const p of filmState(db, proposal, chosen, shots).photos) {
+  for (const p of only ? wholeState(db, chosen, shots, found.map((l) => l.id)).photos : filmState(db, proposal, chosen, shots).photos) {
     const files = db.prepare('SELECT path, bytes FROM photo_file WHERE photo_id = ? ORDER BY path').all(p.photo) as { path: string; bytes: number }[];
     const f = files.find((x) => RAW.has(extname(x.path).toLowerCase())) ?? files[0], name = shots.get(p.shot)!.name;
     if (!f || !existsSync(f.path)) return { ...plan, problem: `${f?.path ?? name} is missing. If you moved it, read the photos again.` };
@@ -84,13 +86,14 @@ const reason = (s: string) => s.replace(/^.*?\.lua:\d+: /s, '').trim();
 const small = (jpeg: Buffer) => sharp(jpeg).resize(48, 48, { fit: 'fill' }).removeAlpha().raw().toBuffer();
 export function unchanged(a: Buffer, b: Buffer): boolean { let d = 0; for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]); return d / a.length < 0.4; }
 
-/** Has Lightroom put every film in the pack on the album's three photos. Claude is not used. */
-export async function films(db: Db, log: Log, runId: number, proposal: number, lr: Lightroom = classic): Promise<void> {
-  const plan = await log.stage('read the film pack', () => planFilms(db, runId, proposal));
+/** Has Lightroom put every film in the pack on the album's three photos, or the films named on all of them. Claude is not used. */
+export async function films(db: Db, log: Log, runId: number, proposal: number, lr: Lightroom = classic, only?: string[]): Promise<void> {
+  const plan = await log.stage('read the film pack', () => planFilms(db, runId, proposal, only));
   if (plan.problem) throw new Error(plan.problem);
   const total = toMake(plan);
   log.event('films-found', { films: plan.looks.length, photos: plan.photos.map((p) => p.name), toMake: total });
   if (!total && plan.photos.every((p) => !p.picture)) return;
+  plan.photos = plan.photos.filter((p) => p.todo.length || p.picture); // the others need nothing from Lightroom
 
   await log.stage('copy the photos', async () => {
     await mkdir(at.photos(), { recursive: true });
@@ -105,6 +108,7 @@ export async function films(db: Db, log: Log, runId: number, proposal: number, l
   });
 
   const id = `${Date.now()}`, used = plan.looks.filter((l) => plan.photos.some((p) => p.todo.includes(l.id))), number = new Map(used.map((l, i) => [l.id, i + 1]));
+  const send = (id: string, photos: FilmPlan['photos']) => writeAtomic(at.job(), `return ${lua({ id, out: at.out(), px: config.lightroom.px, looks: used.map((l) => ({ id: l.id, settings: l.settings })), photos: photos.map((p) => ({ id: p.photo, path: copyOf(p), base: p.base, picture: p.picture, looks: Object.fromEntries(p.todo.map((t) => [`n${number.get(t)}`, true])) })) })}\n`);
   // The plug-in stops as soon as the job is gone, however this ends.
   const cancel = () => rmSync(at.job(), { force: true });
   process.once('exit', cancel);
@@ -123,8 +127,15 @@ export async function films(db: Db, log: Log, runId: number, proposal: number, l
       while (pairs(await readFile(at.alive(), 'utf8').catch(() => 'state=working')).state === 'working') { if (Date.now() > free) throw new Error(`${config.lightroom.app} is still busy with other film previews. Try again once it has finished.`); await wait(config.lightroom.pollMs); }
     });
     await rm(at.out(), { recursive: true, force: true }); await mkdir(at.out(), { recursive: true });
-    await writeAtomic(at.job(), `return ${lua({ id, out: at.out(), px: config.lightroom.px, looks: used.map((l) => ({ id: l.id, settings: l.settings })), photos: plan.photos.map((p) => ({ id: p.photo, path: copyOf(p), base: p.base, picture: p.picture, looks: Object.fromEntries(p.todo.map((t) => [`n${number.get(t)}`, true])) })) })}\n`);
-    await log.stage('put the films on the photos', (progress) => collect(db, plan, id, total, progress));
+    await log.stage('put the films on the photos', async (progress) => {
+      let before = 0;
+      for (let i = 0; i < plan.photos.length; i += config.lightroom.batch) {
+        const part = { ...plan, photos: plan.photos.slice(i, i + config.lightroom.batch) }, name = `${id}-${i}`;
+        await send(name, part.photos);
+        await collect(db, part, name, toMake(part), (done) => progress(before + done, total));
+        before += toMake(part);
+      }
+    });
     // The previews are safe by now, so trouble here is noted and doesn't spoil the run. The next run clears what is left.
     await log.stage('clear the photos from Lightroom', () => clearUp(`${id}c`)).catch((e: Error) => log.event('not-cleared', { why: e.message }));
   } finally { cancel(); process.removeListener('exit', cancel); await rm(at.out(), { recursive: true, force: true }); }
@@ -187,5 +198,5 @@ async function collect(db: Db, plan: FilmPlan, job: string, total: number, progr
   }
   // Without a film's own colour table, Lightroom shows only its sliders and says nothing. Many films then come out exactly the same.
   for (const [k, same] of alike) if (same.length >= 3) for (const look of same) { save(k.split(' ')[0], look, 'Lightroom showed several films as the same picture'); await rm(filmPath(k.split(' ')[0], look), { force: true }); }
-  if (total >= 20) db.prepare("INSERT INTO meta (key, value) VALUES ('film-secs', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String((Date.now() - began) / 1000 / total));
+  if (total >= 100) db.prepare("INSERT INTO meta (key, value) VALUES ('film-secs', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String((Date.now() - began) / 1000 / total));
 }

@@ -39,8 +39,9 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   const server = await serve(db, log, 0), browser = await chromium.launch(), page = await browser.newPage();
   done = async () => { await browser.close(); server.closeAllConnections(); server.close(); };
   const wrong: string[] = []; page.on('pageerror', (e: Error) => wrong.push(e.message));
-  for (const name of ['films', 'shortlist']) for (const width of [1000, 1530, 2200]) for (const size of [25, 60, 100]) {
-    await page.setViewportSize({ width, height: 900 }); await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/#${name}/${run}/${proposal}`); await page.waitForSelector('[data-look]');
+  for (const name of ['films', 'shortlist', 'whole', 'side by side']) for (const width of [1000, 1530, 2200]) for (const size of name === 'films' || name === 'shortlist' ? [25, 60, 100] : [0]) {
+    await page.setViewportSize({ width, height: 900 }); await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/#${name === 'side by side' ? 'whole' : name}/${run}/${proposal}`); await page.waitForSelector(size ? '[data-look]' : '.whole');
+    if (!size) await page.getByRole('button', { name: name === 'whole' ? 'One film' : 'Side by side' }).click();
     for (const place of [0, 90, 0.5, 1]) {
       const found: string[] = await page.evaluate(`(${CHECK})([${size}, ${place}])`);
       wrong.push(...found.map((f) => `${name}, ${width} wide, size ${size}, scrolled ${place}: ${f}`));
@@ -59,16 +60,25 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   await page.locator('.offswitch').click(); assert.equal(await off(), false);
   await page.keyboard.press('Tab'); await page.locator('[data-look="Slide1"] figcaption button').first().focus(); await page.keyboard.press('Space'); await page.locator('#kept', { hasText: '4 on your' }).waitFor(); assert.equal(await off(), false);
   await page.locator('[data-look="Slide1"] .shots').click(); await page.keyboard.press('Space'); assert.equal(await off(), true); assert.equal(await page.locator('#big').evaluate((d: any) => d.open), true);
+
+  // Changing the film of the whole album stays on the same photo, and so does opening it large and closing it.
+  await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/#whole/${run}/${proposal}`); await page.reload(); await page.getByRole('button', { name: 'One film' }).click();
+  const place = () => page.locator('.where').textContent(), film = () => page.evaluate("[...document.querySelectorAll('.one .slide')].map((s) => s.querySelector('.with.on').dataset.film).join()");
+  assert.equal(await film(), 'BW2,BW2,BW2'); await page.locator('.turn.next').click(); await page.locator('.where', { hasText: '2/3' }).waitFor();
+  await page.keyboard.press('3'); assert.equal(await film(), 'Negative3,Negative3,Negative3'); assert.equal(await place(), '2/3');
+  await page.locator('.one .slide').nth(1).click(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('2'); await page.keyboard.press('Escape'); await page.locator('.where', { hasText: '3/3' }).waitFor(); assert.equal(await film(), 'Instant1,Instant1,Instant1');
+  await page.getByRole('button', { name: 'Use this film' }).click(); await page.waitForFunction("document.querySelector('#wholeuse').textContent.includes('Instant') || document.querySelector('#wholeuse [aria-pressed=true]')"); assert.equal(pickerState(db, run).proposals[0].album!.film, 'Made-up Instant 1'); assert.equal(await place(), '3/3');
+  assert.deepEqual(wrong, []);
 });
 
 /** Runs in the page. A control is fine when the thing on top at its middle and near its corners is the control itself. */
 const CHECK = `async ([size, place]) => {
-  const s = document.getElementById('size'); s.value = size; s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('change'));
+  const s = document.getElementById('size'); if (s) { s.value = size; s.dispatchEvent(new Event('input')); s.dispatchEvent(new Event('change')); }
   scrollTo(0, place > 0 && place <= 1 ? (document.documentElement.scrollHeight - innerHeight) * place : place);
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const out = [], box = (x) => x.getBoundingClientRect(), name = (x) => x.id || x.innerText?.split('\\n')[0] || x.className, meet = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
   const seen = (x) => x.checkVisibility() && (!x.closest('details:not([open])') || x.matches('summary'));
-  for (const x of document.querySelectorAll('#top a, .tools :is(button, a, select, input, #kept), .outline.over summary, .outline button')) {
+  for (const x of document.querySelectorAll('#top a, .tools :is(button, a, select, input, #kept), .outline.over summary, .outline button, .heads button')) {
     if (!seen(x)) continue;
     const r = box(x);
     if (r.left < 0 || r.right > innerWidth) out.push(name(x) + ' is cut off');
@@ -79,7 +89,7 @@ const CHECK = `async ([size, place]) => {
   }
   const side = document.querySelector('.outline'), tools = box(document.querySelector('.tools'));
   if (side) for (const x of [document.querySelector('.tools'), ...document.querySelectorAll('main > p, main > h1' + (side.classList.contains('over') ? '' : ', .filmwall figure, .filmwall h2'))]) if (meet(box(side), box(x))) out.push('the outline overlaps ' + name(x));
-  for (const x of document.querySelectorAll('main > p, main > h1, .filmwall')) if (place === 0 && meet(tools, box(x))) out.push('the controls overlap ' + name(x));
+  for (const x of document.querySelectorAll('main > p, main > h1, .filmwall, .whole')) if (place === 0 && meet(tools, box(x))) out.push('the controls overlap ' + name(x));
   if (document.documentElement.scrollWidth > innerWidth) out.push('the page is wider than the window');
   return out;
 }`;

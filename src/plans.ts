@@ -60,11 +60,11 @@ export function planSteer(db: Db, r: Run): Plan {
   return { lines: left.length ? [`Would ask Claude for themes in ${n(left.length, 'direction')} you gave: ${left.map((d) => d.text).join('; ')}. One call each, then 4 for every theme it finds (up to 3), on your plan.`, 'They are added to the themes you have.'] : [], problem: left.length ? undefined : 'Write what you would like more of in the box on the Themes page first.' };
 }
 
-export async function planFilmPreviews(db: Db, r: Run, proposal: number): Promise<Plan> {
-  const p = await planFilms(db, r.id, proposal), left = toMake(p), secs = Number((db.prepare("SELECT value FROM meta WHERE key = 'film-secs'").get() as { value: string } | undefined)?.value ?? 0.63);
+export async function planFilmPreviews(db: Db, r: Run, proposal: number, only?: string[]): Promise<Plan> {
+  const p = await planFilms(db, r.id, proposal, only), left = toMake(p), secs = Number((db.prepare("SELECT value FROM meta WHERE key = 'film-secs'").get() as { value: string } | undefined)?.value ?? 0.63);
   return {
     lines: [`${p.title}: ${n(p.looks.length, 'film')} from your Lightroom pack on ${n(p.photos.length, 'photo')}${p.photos.length ? ` (${p.photos.map((x) => x.name).join(', ')})` : ''}.`,
-      ...(p.photos.length && p.looks.length ? [left ? `Lightroom Classic would open in the background and make ${n(left, 'picture')}, in about ${n(Math.max(1, Math.round(left * secs / 60)), 'minute')}. It works on copies. Claude is not used.` : 'All of them are already made.'] : [])],
+      ...(p.photos.length && p.looks.length ? [left ? `Lightroom Classic would open in the background and make ${n(left, 'picture')}, in about ${n(Math.max(1, Math.round((left * secs + p.photos.filter((x) => !x.base).length * config.lightroom.photoSecs) / 60)), 'minute')}. It works on copies. Claude is not used.` : 'All of them are already made.'] : [])],
     problem: p.problem,
   };
 }

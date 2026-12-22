@@ -12,6 +12,7 @@ export function openDb(file = paths.db()): Db {
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');
   db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('film_queue') WHERE name = 'looks'").get()) db.exec("ALTER TABLE film_queue ADD COLUMN looks TEXT NOT NULL DEFAULT '[]'"); // from before it held whole albums
   db.exec('DROP TABLE IF EXISTS album_removed'); // from before albums started empty; it would block putting an album back
   return db;
 }

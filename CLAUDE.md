@@ -23,8 +23,8 @@ The tool was first called photo-album-picker. The data folder, the login file, t
 | `src/places.ts`, `src/marking.ts` | Corrections to outings; which photos to ask about |
 | `src/films.ts` | Film names, for Claude's written ideas |
 | `src/looks.ts` | Reads the film profiles installed on the Mac |
-| `src/previews.ts` | Which three photos show the films, what is made, what is shortlisted |
-| `src/queue.ts` | The albums waiting for film previews, made one after another. It shares the one place for a running step with `src/jobs.ts`, and lets Claude's quick searches go first |
+| `src/previews.ts` | Which three photos show the films, what is made for those and for the whole album, what is shortlisted |
+| `src/queue.ts` | The albums waiting for film previews (`three`) or to be made whole in some films (`whole`), one after another. It shares the one place for a running step with `src/jobs.ts`, and lets Claude's quick searches go first |
 | `src/stages/films.ts` | Has Lightroom Classic make the previews: writes a job, takes in the pictures. No Claude |
 | `lightroom/AlbumFilms.lrplugin` | The other half, which runs inside Lightroom Classic and does the job |
 | `src/export.ts`, `src/import.ts` | Album folders out; marks and places in |
@@ -72,6 +72,7 @@ Not yet known: how well marks from one trip carry over to another.
 - The colour table's name in a pack file is made up. Lightroom knows the table by the MD5 of its bytes, and ignores any other name without an error, leaving only the film's sliders. `tableName` works it out.
 - Auto works only on the photo open in Develop, and takes a moment. Only its brightness changes are kept.
 - Films go on a copy of Lightroom's Smart Preview, not the full file: about 7 minutes for 207 films on three photos, against about 37. It is still raw data (16-bit, lightly compressed), only 2560 pixels wide, so the film is applied before anything becomes a JPEG. Compared on 40 films and four photos at 1620 pixels: no colour or brightness change could be seen, the average shift was at most 0.3 in lightness, and each small picture was closer to its own film on the full file than to any other, 160 times out of 160. A few near-twin films differ by about as much as the small copy does, so a preview can't settle a choice between those.
+- The plug-in readies every photo of a job before it makes the first picture, about 13 seconds each. So a whole album goes in jobs of `batch` photos, or the app would think Lightroom had stalled.
 - Lightroom loads the plug-in only when it draws a menu that names it. The File entry makes it start in every view, even with Lightroom in the background.
 - After each run `clear()` takes the photos out of the previews catalog, and `clearUp()` deletes the app's copies. `removeFromCatalog` removes only what is selected, so it needs the Library grid on All Photographs. For a moment afterwards Lightroom still lists the removed photos, with no path.
 - Free disk space comes from macOS's "important usage" figure (`disk.free`). `statfs` and `df` leave out space macOS can free, so they can be far too low.

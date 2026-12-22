@@ -81,10 +81,10 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         if (what === 'run' && step === 'finish' && b.sure !== true) throw new Refused('Say that your albums are in Lightroom first.');
         if (what === 'run' && step === 'films') {
           // It may start much later, so anything already wrong is said now.
-          const album = Number(b.album), p = await planFilmPreviews(db, run, album);
+          const album = Number(b.album), looks = Array.isArray(b.looks) ? b.looks.map(String) : undefined, p = await planFilmPreviews(db, run, album, looks);
           if (p.problem) throw new Refused(p.problem);
-          queue.add(run.id, album, albumOf(run.id, album).shots);
-          log.event('change', { what: 'film-queue', add: album });
+          queue.add(run.id, album, albumOf(run.id, album).shots, looks);
+          log.event('change', { what: 'film-queue', add: album, whole: !!looks });
           return send(200, { job: jobs.current, queue: queue.state });
         }
         if (what === 'run') return send(200, { job: jobs.start({ step, trip: run.id, name: run.name, folder: step === 'prepare' ? run.folder : undefined, albumsToo: step === 'finish' && b.albumsToo === true }) });
@@ -106,7 +106,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         const album = albumOf(run.id, Number(b.proposal));
         if (what === 'film-keep') keepFilm(db, Number(b.proposal), String(b.look), !!b.keep);
         else {
-          if (queue.making(Number(b.proposal))) throw new Refused('Wait until the previews being made are finished, or stop them first.');
+          if (queue.making(Number(b.proposal), 'three')) throw new Refused('Wait until the previews being made are finished, or stop them first.');
           setFilmPhotos(db, Number(b.proposal), album.shots, (Array.isArray(b.shots) ? b.shots : []).map(Number));
         }
       } else if (what === 'film-queue') { if (b.remove) queue.remove(Number(b.remove)); else queue.go(); } else return send(404, { error: 'Not found' });
@@ -159,7 +159,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
     if (g.hidden) { picker.proposals = picker.proposals.filter((p) => p.own || p.album); picker.leftovers = []; }
     return {
       trips: runs, trip: { id: run.id, name: run.name, folder: run.folder }, job: jobs.current, queue: queue.state, done: stagesDone(run), config: { minMarks: config.taste.minMarks },
-      films: filmPack().films.map((f) => ({ name: f.name, kind: f.kind })), pack: filmPack().pack, looks: looksFound(db), lightroom: isSetUp(),
+      films: filmPack().films.map((f) => ({ name: f.name, kind: f.kind })), pack: filmPack().pack, looks: looksFound(db), lightroom: isSetUp(), filmSecs: { picture: Number((db.prepare("SELECT value FROM meta WHERE key = 'film-secs'").get() as { value: string } | undefined)?.value ?? 0.63), photo: config.lightroom.photoSecs },
       places: readOutings(db, run.id).map((o) => { const t = o.shots.map((s) => shots.find((x) => x.id === s)?.taken ?? null).filter((x) => x !== null); return { ...o, from: when(t[0] ?? null), to: when(t.at(-1) ?? null) }; }),
       marking: { ask: order.ask, enough: order.enough, order: order.order, marks: Object.fromEntries(shots.filter((s) => s.mark).map((s) => [s.id, s.mark])) },
       picker, gate: g, compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), rev: rev(db),

@@ -134,7 +134,8 @@ CREATE TABLE IF NOT EXISTS film_kept (proposal_id INTEGER NOT NULL REFERENCES pr
 CREATE TABLE IF NOT EXISTS film_queue (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   proposal_id INTEGER NOT NULL REFERENCES proposal(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL DEFAULT 'three',   -- every film on three photos
+  kind TEXT NOT NULL DEFAULT 'three' CHECK (kind IN ('three','whole')), -- every film on three photos, or a few films on the whole album
+  looks TEXT NOT NULL DEFAULT '[]',     -- those few films
   problem TEXT NOT NULL DEFAULT '', logs TEXT NOT NULL DEFAULT '',
   UNIQUE (proposal_id, kind)
 );

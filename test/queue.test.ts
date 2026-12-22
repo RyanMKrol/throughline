@@ -11,6 +11,7 @@ const { getRun, openDb, runShots } = await import('../src/db.ts');
 const { planFinish } = await import('../src/finish.ts');
 const { Jobs } = await import('../src/jobs.ts');
 const { Log } = await import('../src/log.ts');
+const { findLooks } = await import('../src/looks.ts');
 const { act, pickerState, rev } = await import('../src/picker.ts');
 const { catalogPath } = await import('../src/previews.ts');
 const { prepare } = await import('../src/stages/prepare.ts');
@@ -45,7 +46,8 @@ async function open() {
   return { jobs, post, add: (id: number) => post('run', { step: 'films', album: id }) };
 }
 const queue = () => db.prepare('SELECT proposal_id id, problem FROM film_queue ORDER BY film_queue.id').all() as { id: number; problem: string }[];
-const [A, B, C] = ids;
+const row = (album: number, kind = 'three') => (db.prepare('SELECT id FROM film_queue WHERE proposal_id = ? AND kind = ?').get(album, kind) as { id: number }).id;
+const [A, B, C] = ids, ID = (await findLooks())[0].id;
 
 test('queue: albums are made one after another, and one that fails does not hold up the rest', async () => {
   const { jobs, add } = await open();
@@ -65,7 +67,7 @@ test('queue: it waits for another step, and is still there after a restart', asy
 
 test('queue: an album can be taken out, but not while it is being made', async () => {
   const { jobs, post, add } = await open(); for (const id of ids) await add(id);
-  assert.match((await post('film-queue', { remove: A })).error, /being made/); assert.equal((await post('film-queue', { remove: B })).status, 200);
+  assert.match((await post('film-queue', { remove: row(A) })).error, /being made/); assert.equal((await post('film-queue', { remove: row(B) })).status, 200);
   jobs.end('done'); assert.deepEqual(jobs.started, [A, C]); jobs.end('done');
 });
 
@@ -78,7 +80,7 @@ test('queue: Stop goes on to the next album, or empties the queue', async () => 
 test('queue: when Lightroom cannot be opened, every album waits and none is failed', async () => {
   const { jobs, post, add } = await open(); await add(A); await add(B);
   jobs.end('stopped', { stage: 'open Lightroom', error: 'It is open with another catalog.' }); assert.deepEqual(jobs.started, [A]);
-  const s = await post('film-queue', { remove: C }); assert.equal(s.queue.held, 'It is open with another catalog.'); assert.deepEqual(queue().map((q) => q.problem), ['', '']);
+  const s = await post('film-queue', { remove: 999 }); assert.equal(s.queue.held, 'It is open with another catalog.'); assert.deepEqual(queue().map((q) => q.problem), ['', '']);
   await post('film-queue', {}); assert.deepEqual(jobs.started, [A, A]); jobs.end('done'); jobs.end('done');
 });
 
@@ -98,4 +100,20 @@ test('queue: it uses the photos chosen when the album joined, unless you change 
   assert.match((await post('film-photos', { proposal: A, shots: album(A).shots.slice(0, 3) })).error, /finished, or stop/); // not under a run
   assert.match((await planFinish(db, getRun(db, String(run)))).problem!, /waiting for film previews/); // the originals are still needed
   await post('stop', { all: true });
+});
+
+test('queue: the whole album in some films waits in the same queue, beside the three photos', async () => {
+  const { jobs, post, add } = await open(), whole = (id: number, looks: string[]) => post('run', { step: 'films', album: id, looks });
+  assert.ok((await whole(A, [])).error); assert.ok((await whole(A, ['gone'])).error); assert.deepEqual(queue(), []);
+  await add(A); await whole(A, [ID]); await add(B); assert.equal(jobs.current!.kind, 'three');
+  assert.deepEqual((await whole(A, [ID])).queue.items.map((q: any) => [q.album, q.kind, q.looks]), [[A, 'three', []], [A, 'whole', [ID]], [B, 'three', []]]);
+  assert.match((await planFinish(db, getRun(db, String(run)))).problem!, /waiting for film previews/);
+  jobs.end('done'); assert.equal(jobs.current!.kind, 'whole'); assert.deepEqual(jobs.current!.looks, [ID]); assert.match((await whole(A, [ID])).error, /already being made/);
+  assert.match((await post('film-queue', { remove: row(A, 'whole') })).error, /being made/);
+  jobs.end('stopped', { error: 'Lightroom said no' }); assert.deepEqual(jobs.started, [A, A, B]); await post('stop', { all: true });
+});
+
+test('queue: a database from before whole albums is brought up to date', () => {
+  db.exec('ALTER TABLE film_queue DROP COLUMN looks'); const again = openDb();
+  assert.equal((again.prepare("SELECT dflt_value d FROM pragma_table_info('film_queue') WHERE name = 'looks'").get() as { d: string }).d, "'[]'"); again.close();
 });
