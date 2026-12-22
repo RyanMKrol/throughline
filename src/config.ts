@@ -55,6 +55,8 @@ export const config = {
     fitStrong: 7, // photos this close to a theme are shown first
     fitLoose: 5, // from here up they are behind "Show more"; below, only in "All other photos"
     gatherBatch: 120,
+    ownFirst: 3, // ideas of your own before a new trip shows Claude's themes
+    sharedIdea: 0.5, // your idea and one of Claude's are close when this much of its examples fit yours
     examples: 6, // photos shown with a theme you wrote yourself
     mergeOverlap: 0.6, // two suggestions sharing this much are one idea. 0.7 let two albums called "Still Water" through
   },

@@ -16,7 +16,7 @@ The tool was first called photo-album-picker. The data folder, the login file, t
 | `src/stages/look.ts` | Keepers, a note per photo, scenes, place names |
 | `src/stages/suggest.ts` | Predict taste, suggest, check, save. The prompts are here |
 | `src/stages/gather.ts` | Finds every photo that could fit a picked theme, or one the owner wrote |
-| `src/ideas.ts` | The owner's own themes, and the directions they give Claude. `steer` in `suggest.ts` answers those |
+| `src/ideas.ts` | The owner's own themes, what keeps Claude's hidden until there are three, where the two overlap, and the directions they give Claude. `steer` in `suggest.ts` answers those |
 | `src/group.ts`, `src/outings.ts` | Near-identical photos; time and GPS splits |
 | `src/claude.ts` | One call to Claude: cache, receipt check, retries, plan limit |
 | `src/picker.ts` | Every album action, and what the page shows |
@@ -51,6 +51,7 @@ A **photo** is one picture, perhaps with two files (RAW+JPEG). A **shot** is one
 12. No film is marked as a favourite or chosen in advance. The owner picks from the previews.
 13. The plug-in works only in the catalog named `Album film previews.lrcat`, so it can't touch the owner's own.
 14. Use model aliases (`opus`), not versions.
+15. On a new trip Claude's themes stay hidden until the owner has written `ownFirst` of their own and asked to see them (`gate` in `src/ideas.ts`). The server leaves them out of what it sends, so no page, count or message may hint at them. Until then `readVerdicts` leaves out the owner's own themes for that trip, so neither side leads the other.
 
 ## What the trials taught
 

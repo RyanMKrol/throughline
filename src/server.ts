@@ -9,7 +9,7 @@ import { chooseFolder, Jobs } from './jobs.ts';
 import { previewPath, writeAtomic } from './images.ts';
 import type { Log } from './log.ts';
 import { setStartAtLogin, startsAtLogin } from './login.ts';
-import { addDirection, addTheme, directions, unasked } from './ideas.ts';
+import { addDirection, addTheme, compare, directions, gate, reveal, unasked } from './ideas.ts';
 import { markingOrder } from './marking.ts';
 import { act, pickerState, Refused, rev, setFrame, setVerdict, Stale, ungathered } from './picker.ts';
 import { editPlace, readOutings } from './places.ts';
@@ -85,7 +85,8 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       } else if (what === 'place') editPlace(db, run.id, b.edit);
       else if (what === 'album') { act(db, b.action, Number(b.rev)); if (b.action.do === 'pick') lookNext(run.id); }
       else if (what === 'theme') { addTheme(db, run.id, b.text); lookNext(run.id); }
-      else if (what === 'direction') { if (!stagesDone(run).suggest) throw new Refused('Get album ideas first. Then you can ask for more.'); addDirection(db, run.id, b.text); lookNext(run.id); }
+      else if (what === 'reveal') reveal(db, run.id);
+      else if (what === 'direction') { if (gate(db, run.id).hidden) throw new Refused("See Claude's themes first. Then you can ask for more."); addDirection(db, run.id, b.text); lookNext(run.id); }
       else if (what === 'frame') setFrame(db, Number(b.shot), String(b.photo));
       else if (what === 'verdict') setVerdict(db, Number(b.proposal), String(b.verdict ?? ''), String(b.note ?? ''));
       else if (what === 'film-photo' || what === 'film-keep') {
@@ -132,13 +133,15 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
   function state(trip?: string) {
     const runs = db.prepare('SELECT id, name FROM run ORDER BY id DESC').all() as { id: number; name: string }[];
     if (!runs.length) return { trips: [], trip: null, job: jobs.current };
-    const run = getRun(db, trip), shots = runShots(db, run.id), order = markingOrder(shots);
+    const run = getRun(db, trip), shots = runShots(db, run.id), order = markingOrder(shots), g = gate(db, run.id), picker = pickerState(db, run.id);
+    // Not sent at all, so they can't be seen by accident.
+    if (g.hidden) { picker.proposals = picker.proposals.filter((p) => p.own || p.album); picker.leftovers = []; }
     return {
       trips: runs, trip: { id: run.id, name: run.name, folder: run.folder }, job: jobs.current, done: stagesDone(run), config: { minMarks: config.taste.minMarks },
       films: filmPack().films.map((f) => ({ name: f.name, kind: f.kind })), pack: filmPack().pack, looks: looksFound(db), lightroom: isSetUp(),
       places: readOutings(db, run.id).map((o) => { const t = o.shots.map((s) => shots.find((x) => x.id === s)?.taken ?? null).filter((x) => x !== null); return { ...o, from: when(t[0] ?? null), to: when(t.at(-1) ?? null) }; }),
       marking: { ask: order.ask, enough: order.enough, order: order.order, marks: Object.fromEntries(shots.filter((s) => s.mark).map((s) => [s.id, s.mark])) },
-      picker: pickerState(db, run.id), directions: directions(db, run.id), rev: rev(db),
+      picker, gate: g, compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), rev: rev(db),
     };
   }
 

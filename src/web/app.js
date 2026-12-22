@@ -84,7 +84,7 @@ function follow() {
       // A new trip only has a page once its photos are read.
       const made = job.step === 'prepare' && job.trip === null && T.trips.find((t) => t.name === job.name);
       if (made && where().page === 'trips') location.hash = link('home', made.id);
-      toast(`${job.name}: ${{ prepare: 'the photos are ready.', look: 'Claude has looked at every photo.', suggest: 'your album ideas are ready.', gather: 'Claude has found the photos that fit.', steer: 'Claude has finished looking.', films: 'your film previews are ready.', export: 'your albums are copied.' }[job.step]}`);
+      toast(`${job.name}: ${{ prepare: 'the photos are ready.', look: 'Claude has looked at every photo.', suggest: S?.gate?.hidden ? "Claude's themes are ready. Write your own to see them." : 'your album ideas are ready.', gather: 'Claude has found the photos that fit.', steer: 'Claude has finished looking.', films: 'your film previews are ready.', export: 'your albums are copied.' }[job.step]}`);
     }
   }, 1000);
 }
@@ -179,7 +179,8 @@ function home() {
     { t: 'Let Claude look', done: !!d.look, p: d.look ? 'Every photo has a note, and the places have names.' : 'Claude describes every photo, picks the best of near-identical ones and names the places.', run: 'look', label: d.look ? 'Look again' : 'Start' },
     { t: 'Check the places', done: !!d.look && !open, p: !d.look ? 'Claude names them first.' : open ? `${count(open, 'place')} to confirm.` : `${count(S.places.length, 'outing')} confirmed.`, go: ['places', 'Places'] },
     { t: 'Mark some photos', done: marks >= S.marking.enough || !!d.suggest, p: marks >= S.marking.enough ? `${marks} marked, which is enough. You can mark more if you like.` : `${marks} marked. You only need a sample: about ${S.marking.ask} is plenty, and ${S.config.minMarks} is the least Claude can learn from.`, go: ['mark', 'Mark photos'] },
-    { t: 'Get album ideas', done: !!d.suggest, p: d.suggest ? `${count(good.length, 'album')} passed the checks. Marked more photos, or said what you think of the albums? Run it again and Claude takes that into account.` : 'Claude learns your taste from the marks, then suggests albums and checks each one.', run: 'suggest', label: d.suggest ? 'Get new ideas' : 'Start', wait: !d.look },
+    { t: 'Get album ideas', done: !!d.suggest, p: d.suggest && S.gate.hidden ? "Claude has its themes. You'll see them once you have written your own." : d.suggest ? `${count(good.length, 'album')} passed the checks. Marked more photos, or said what you think of the albums? Run it again and Claude takes that into account.` : 'Claude learns your taste from the marks, then suggests albums and checks each one.', run: 'suggest', label: d.suggest ? 'Get new ideas' : 'Start', wait: !d.look },
+    ...(S.gate.hidden || S.gate.revealed ? [{ t: `Write ${S.gate.need} themes of your own`, done: S.gate.revealed, p: S.gate.revealed ? `You wrote ${S.gate.have}.` : `${S.gate.have} written so far. Claude's themes stay hidden until then, so yours come first. You can do this while Claude works.`, go: ['albums', 'Your ideas'] }] : []),
     { t: 'Pick themes', done: mine.length > 0, p: mine.length ? `${mine.length} picked.` : 'Pick the ideas you like, or write your own. Claude then finds every photo that could fit each one.', go: ['albums', 'Themes'] },
     { t: 'Choose the photos', done: ready.length > 0, p: ready.length ? `${ready.map((p) => `${p.title}: ${p.album.shots.length}`).join(' · ')}` : 'Each theme gets its own page of large photos. Nothing is chosen until you choose it.', go: ['albums', 'Your albums'] },
     { t: 'Choose a film', done: ready.length > 0 && ready.every((p) => p.album.film), p: 'Lightroom can put every film you own on three photos from an album, so you can compare them side by side.', go: ['albums', 'Your albums'] },
@@ -229,7 +230,7 @@ function marking() {
   marking.set = null;
   if (done >= enough && !markMore) return show(h('h1', {}, "You've done enough"),
     h('p', {}, `You marked ${count(done, 'photo')}. That's plenty for Claude to learn your taste, so there's no need to mark the rest.`),
-    h('div', { className: 'row enough' }, h('a', { className: 'btn main', href: link(ideas ? 'albums' : 'home') }, ideas ? 'See your themes' : 'Next: get album ideas'), h('button', { onclick: () => { markMore = true; draw(); } }, 'Mark more anyway')),
+    h('div', { className: 'row enough' }, h('a', { className: 'btn main', href: link(ideas ? 'albums' : 'home') }, ideas ? (S.gate.hidden ? 'Next: write your own ideas' : 'See your themes') : 'Next: get album ideas'), h('button', { onclick: () => { markMore = true; draw(); } }, 'Mark more anyway')),
     h('p', { className: 'small quiet' }, ideas ? "More marks won't change the themes you have. They count the next time you get album ideas, from the Steps page." : 'More marks can help a little, but they are optional.'));
   if (markAt === null) markAt = Math.max(0, order.findIndex((s) => !marks[s]));
   const s = order[markAt], set = async (mark) => { const next = marks[s] === mark ? null : mark; if (!await post('mark', { shot: s, mark: next })) return; if (next) { marks[s] = next; if (markAt < order.length - 1) markAt++; } else delete marks[s]; draw(); };
@@ -252,43 +253,70 @@ addEventListener('keydown', (e) => {
 // ---- themes ----
 const KIND = { colour: 'Colour', light: 'Light', shape: 'Shape', subject: 'Subject', place: 'One place' };
 function themes() {
+  if (S.gate.hidden) return ownFirst();
   const all = S.picker.proposals.filter((p) => !p.cleared), no = S.picker.proposals.filter((p) => p.cleared), mine = all.filter((p) => p.album), left = all.filter((p) => !p.album);
   const own = left.filter((p) => p.own), asked = left.filter((p) => p.axis === 'asked'), claudes = left.filter((p) => !p.own && p.axis !== 'asked'), passed = claudes.filter((p) => p.passed), failed = claudes.filter((p) => !p.passed);
-  show(mine.length > 0 && [h('h1', {}, 'Your albums'), h('ul', { className: 'trips' }, mine.map((p) => { const a = p.album, some = a.shots.length ? a.shots : p.examples; return h('li', {}, h('a', { href: albumLink(p) },
-      h('span', { className: `covers ${a.shots.length ? '' : 'faint'}` }, some.slice(0, 4).map((s) => img(s, 360, ''))),
-      h('span', { className: 'what' }, h('strong', {}, p.title), h('span', { className: 'small quiet' }, p.state === 'posted' ? `Posted · ${count(a.shots.length, 'photo')}` : a.shots.length ? `${a.shots.length} chosen` : 'Nothing chosen yet')))); }))],
-    ideaBox(mine.length > 0),
+  show(mine.length > 0 && [h('h1', {}, 'Your albums'), h('ul', { className: 'trips' }, mine.map(albumTile))],
+    compared(mine.length > 0), ideaBox(mine.length > 0 || S.compare.length > 0),
     own.length > 0 && [h('h1', { className: 'later' }, 'Themes you wrote'), own.map(ownCard)],
     (asked.length > 0 || S.directions.some((d) => !d.found)) && [h('h1', { className: 'later' }, 'Themes you asked for'), S.directions.filter((d) => !d.found).map(directionLine), asked.map(card)],
-    !S.done.suggest ? h('p', { className: 'quiet later' }, "Claude hasn't suggested any themes for this trip yet. You can get them from the ", h('a', { href: link('home') }, 'Steps page'), '.') : [
     h('h1', { className: 'later' }, "Claude's themes"), h('p', {}, 'Ideas for albums, each with a few example photos. Pick one you like, and Claude finds every photo that could fit it. Then you choose which ones to use.'),
     h('p', { className: 'small quiet hint' }, 'Shown as Instagram would: tall photos trimmed to 4:5, wide ones with space above and below. Press a photo to see all of it.'),
     passed.length ? passed.map(card) : h('p', { className: 'quiet' }, 'Nothing here.'),
     failed.length > 0 && h('details', { className: 'section', open: reveal, ontoggle: (e) => { reveal = e.target.open; } }, h('summary', {}, `Didn't pass the checks (${failed.length})`), h('p', { className: 'quiet' }, 'The link was hard to see, or the photos were too alike. You can still pick them.'), failed.map(card)),
     no.length > 0 && h('details', { className: 'section', open: revealNo, ontoggle: (e) => { revealNo = e.target.open; } }, h('summary', {}, `You said no (${no.length})`), h('p', { className: 'quiet' }, "Kept so you can bring them back. Claude won't suggest these again."), no.map((p) => (p.own ? ownCard(p) : card(p)))),
-    h('details', { className: 'section' }, h('summary', {}, `Leftovers you like (${S.picker.leftovers.length})`), h('p', { className: 'quiet' }, 'Photos you like, or probably like, that are in no album. Get new ideas on the steps page to use these.'), h('div', { className: 'grid' }, S.picker.leftovers.map((s) => photo(s, S.picker.leftovers))))]);
+    h('details', { className: 'section' }, h('summary', {}, `Leftovers you like (${S.picker.leftovers.length})`), h('p', { className: 'quiet' }, 'Photos you like, or probably like, that are in no album. Get new ideas on the steps page to use these.'), h('div', { className: 'grid' }, S.picker.leftovers.map((s) => photo(s, S.picker.leftovers)))));
+}
+const albumTile = (p) => { const a = p.album, some = a.shots.length ? a.shots : p.examples; return h('li', {}, h('a', { href: albumLink(p) }, h('span', { className: `covers ${a.shots.length ? '' : 'faint'}` }, some.slice(0, 4).map((s) => img(s, 360, ''))),
+  h('span', { className: 'what' }, h('strong', {}, p.title), h('span', { className: 'small quiet' }, p.state === 'posted' ? `Posted · ${count(a.shots.length, 'photo')}` : a.shots.length ? `${a.shots.length} chosen` : 'Nothing chosen yet')))); };
+
+/** A new trip: your ideas come first, with your photos to look through. Nothing here gives Claude's away. */
+function ownFirst() {
+  const { have, need, ready } = S.gate, own = S.picker.proposals.filter((p) => p.own && !p.cleared), away = S.picker.proposals.filter((p) => p.cleared), mine = own.filter((p) => p.album), left = own.filter((p) => !p.album), short = need - have, making = job?.trip === S.trip.id && job.step === 'suggest' && running();
+  show(h('h1', {}, 'Your ideas first'),
+    h('p', {}, `Look through your photos and write ${need} themes you can see in them. Rough ones are fine, and nothing judges them. After that, you can see what Claude came up with on its own.`),
+    h('ol', { className: 'earned', 'aria-label': `${Math.min(have, need)} of ${need} written` }, Array.from({ length: need }, (_, i) => h('li', { className: i < have ? 'on' : '' }, i < have ? '✓' : i + 1)), h('span', { className: 'quiet' }, short > 0 ? `${count(short, 'idea')} to go` : 'All done')),
+    short <= 0 && h('div', { className: 'found' }, ready ? [h('p', {}, "Claude's themes are ready. It made them without seeing yours."), h('div', { className: 'row' }, h('button', { className: 'main', onclick: async () => { const s = await post('reveal', {}); if (s) { S = s; draw(); scrollTo(0, 0); } } }, "Show me Claude's themes"), h('span', { className: 'quiet small' }, 'Or keep writing. There is no rush.'))]
+      : making ? [h('p', {}, 'Claude is still working on its themes. You can keep writing.'), progress()] : [h('p', {}, "Claude hasn't made its themes yet."), h('a', { className: 'btn main', href: link('home') }, 'Go to the steps')]),
+    ideaBox(true),
+    left.length > 0 && [h('h1', { className: 'later' }, 'Themes you wrote'), left.map(ownCard)],
+    mine.length > 0 && [h('h1', { className: 'later' }, 'Your albums'), h('ul', { className: 'trips' }, mine.map(albumTile))],
+    away.length > 0 && h('details', { className: 'section', open: revealNo, ontoggle: (e) => { revealNo = e.target.open; } }, h('summary', {}, `Put away (${away.length})`), away.map(ownCard)),
+    h('h1', { className: 'later' }, 'Your photos'), h('p', { className: 'quiet' }, 'The whole trip, in the order you took it. Press one to see it larger.'),
+    S.places.map((o) => h('section', { className: 'browse' }, h('h3', {}, o.name || 'Somewhere', h('span', { className: 'quiet small' }, ` ${o.from}`)), h('div', { className: 'grid' }, o.shots.map((s) => photo(s, S.picker.order))))));
+}
+
+/** After the reveal: where the two of you met, and what only one of you saw. */
+function compared(under) {
+  if (!S.compare.length) return null;
+  const by = new Map(S.picker.proposals.map((p) => [p.id, p])), met = new Set(S.compare.flatMap((c) => c.close.map((x) => x.id))), only = S.picker.proposals.filter((p) => !p.own && p.axis !== 'asked' && p.passed && !met.has(p.id));
+  const box = h('details', { className: 'compared', open: remember(`compared-${S.trip.id}`) !== 'closed', ontoggle: () => remember(`compared-${S.trip.id}`, box.open ? 'open' : 'closed') }, h('summary', {}, h('h1', {}, "Your ideas and Claude's")),
+    h('ul', {}, S.compare.map((c) => h('li', {}, h('strong', {}, by.get(c.own).title), h('p', { className: 'quiet' }, !c.looked ? 'Claude is still finding photos for this one.' : c.close.length ? ['Claude saw something close: ', c.close.slice(0, 3).map((x, i) => [i ? ', ' : '', h('a', { href: `#a${x.id}`, onclick: (e) => { e.preventDefault(); const card = document.getElementById(`a${x.id}`); card ? (card.closest('details:not([open])')?.setAttribute('open', ''), card.scrollIntoView({ behavior: 'instant' })) : by.get(x.id).album && (location.hash = albumLink(by.get(x.id))); } }, by.get(x.id).title), ` (${x.shared} of its ${x.of} examples fit yours)`]), '.'] : 'Only you saw this.')))),
+    only.length > 0 && [h('strong', {}, 'Only Claude saw'), h('ul', { className: 'only' }, only.map((p) => h('li', {}, p.title)))]);
+  if (under) box.classList.add('later');
+  return box;
 }
 /** Where you say what you are after. What is typed is kept while the page redraws. */
 function ideaBox(under) {
-  const box = h('textarea', { id: 'idea', value: idea, rows: 2, maxLength: 500, placeholder: 'For example: quiet corners with nobody in them', 'aria-labelledby': 'idea-label', oninput: () => { idea = box.value; },
+  const box = h('textarea', { id: 'idea', value: idea, rows: 2, maxLength: 500, placeholder: S.gate.hidden ? 'Something you keep noticing in these photos' : 'For example: quiet corners with nobody in them', 'aria-labelledby': 'idea-label', oninput: () => { idea = box.value; },
     onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send('theme'); } } });
   const send = async (what) => { const s = await post(what, { text: box.value }); if (!s) return; idea = ''; S = s; job = s.job; follow(); draw(); toast(running() && !['gather', 'steer'].includes(job.step) ? `Added. Claude starts on it once ${job.name} has finished: ${DOING[job.step].toLowerCase()}.` : 'Added. Claude is looking now.'); };
   return h('section', { className: `idea ${under ? 'later' : ''}` }, h('h1', { id: 'idea-label' }, 'Your own idea'),
     h('p', { className: 'quiet' }, 'A subject, a colour, a mood, a place. Write it however it comes to you.'), box,
-    h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => send('theme') }, 'Find photos for this'), !!S.done.suggest && h('button', { onclick: () => send('direction') }, 'Ask Claude for themes like this')),
-    h('p', { className: 'small quiet' }, !!S.done.suggest ? '"Find photos" keeps your idea exactly as you wrote it, and takes about a minute. "Ask Claude" uses it as a direction and suggests up to three new themes, which takes a minute or two.' : 'Claude keeps your idea exactly as you wrote it, and finds the photos that could fit. You choose which ones to use.'));
+    h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => send('theme') }, 'Find photos for this'), !S.gate.hidden && h('button', { onclick: () => send('direction') }, 'Ask Claude for themes like this')),
+    h('p', { className: 'small quiet' }, !S.gate.hidden ? '"Find photos" keeps your idea exactly as you wrote it, and takes about a minute. "Ask Claude" uses it as a direction and suggests up to three new themes, which takes a minute or two.' : 'Claude keeps your idea exactly as you wrote it, and finds the photos that could fit. You choose which ones to use.'));
 }
 /** A short theme is its own title, so it isn't shown twice. */
 const sameWords = (p) => p.detail.same.toLowerCase().replace(/[.\s]+$/, '') === p.title.toLowerCase();
 /** What Claude is doing about a theme you wrote or a direction you gave. */
-const looking_ = (step, words) => { const here = job?.trip === S.trip.id && job.step === step; return here && running() ? progress() : running() ? h('p', { className: 'quiet' }, `Claude starts on this once ${job.name} has finished: ${DOING[job.step].toLowerCase()}.`) : h('div', {}, here && failed() && ending(), h('button', { onclick: () => start(step) }, words)); };
+const looking_ = (step, words, also) => { const here = job?.trip === S.trip.id && job.step === step; return here && running() ? progress() : running() ? h('p', { className: 'quiet' }, `Claude starts on this once ${job.name} has finished: ${DOING[job.step].toLowerCase()}.`) : h('div', {}, here && failed() && ending(), h('div', { className: 'row' }, h('button', { onclick: () => start(step) }, words), also)); };
 const directionLine = (d) => h('div', { className: 'found' }, h('p', {}, h('strong', {}, d.text)), d.found === 0 ? h('p', { className: 'quiet' }, "Claude found nothing new for this that your photos could carry. Try other words, or use \"Find photos for this\" to look for yourself.") : looking_('steer', 'Look now'));
 /** A theme in your words. Its photos are the closest fits, and nothing scores the idea. */
 function ownCard(p) {
   const pickIt = h('button', { className: 'main', onclick: () => album({ do: 'pick', proposal: p.id }).then((s) => { if (s) location.hash = albumLink(p); }) }, p.examples.length ? 'Choose the photos' : 'Choose photos yourself'), away = h('button', { onclick: () => verdict(p, 'no', p.note) }, 'Put it away');
   return h('article', { className: 'album own', id: `a${p.id}` }, h('h2', {}, p.title), !sameWords(p) && h('p', { className: 'facts' }, p.detail.same),
-    p.gathered ? [h('p', { className: 'small quiet' }, p.examples.length ? `${count(p.fitting, 'photo')} ${p.fitting === 1 ? 'fits' : 'fit'}. ${p.fitting > p.examples.length ? 'The closest ones:' : ''}` : 'No photo is a close fit. You can still look through all of them.'), p.examples.length > 0 && h('div', { className: 'overview' }, p.examples.map((s) => photo(s, p.examples, { used: info(s).taken?.title })))] : looking_('gather', 'Find the photos'),
-    h('div', { className: 'row' }, p.gathered && pickIt, p.cleared ? h('button', { onclick: () => verdict(p, '', p.note) }, 'Bring back') : away));
+    p.gathered ? [h('p', { className: 'small quiet' }, p.examples.length ? `${count(p.fitting, 'photo')} ${p.fitting === 1 ? 'fits' : 'fit'}. ${p.fitting > p.examples.length ? 'The closest ones:' : ''}` : 'No photo is a close fit. You can still look through all of them.'), p.examples.length > 0 && h('div', { className: 'overview' }, p.examples.map((s) => photo(s, p.examples, { used: info(s).taken?.title })))] : looking_('gather', 'Find the photos', !running() && !p.cleared && away),
+    (p.gathered || p.cleared || running()) && h('div', { className: 'row' }, p.gathered && pickIt, p.cleared ? h('button', { onclick: () => verdict(p, '', p.note) }, 'Bring back') : away));
 }
 const albumLink = (p) => `#album/${S.trip.id}/${p.id}`;
 

@@ -1,4 +1,5 @@
-import type { Db } from './db.ts';
+import { config } from './config.ts';
+import { finishStage, getRun, stagesDone, type Db } from './db.ts';
 import { Refused } from './refused.ts';
 import type { Detail } from './stages/suggest.ts';
 
@@ -28,6 +29,33 @@ export function addTheme(db: Db, runId: number, typed: unknown): number {
   if (ownThemes(db, runId).some((p) => same((JSON.parse(p.detail) as Detail).same) === same(text))) throw new Refused('You already have that theme.');
   const detail: Detail = { same: text, different: '', weakest: '', lookInWords: '', place: false, scores: { obvious: 0, variety: 0, cohesion: 0, strength: 0, interest: 0 }, strangerSaid: [], pack: '', films: [], fixes: [], failedWhy: '' };
   return Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?,?,'own',1,0,?)").run(runId, titleOf(text), JSON.stringify(detail)).lastInsertRowid);
+}
+
+/**
+ * On a new trip Claude's themes stay hidden until you have written some of your own, because it is hard to think of
+ * other ideas once you have seen them. earn is set by the first suggestions, so trips from before this never hide.
+ */
+export function gate(db: Db, runId: number) {
+  const done = stagesDone(getRun(db, String(runId))) as { suggest?: { earn?: boolean }; reveal?: object };
+  return { hidden: !done.reveal && (!done.suggest || !!done.suggest.earn), revealed: !!done.reveal, ready: !!done.suggest, have: ownThemes(db, runId).length, need: config.albums.ownFirst };
+}
+
+export function reveal(db: Db, runId: number): void {
+  const g = gate(db, runId);
+  if (!g.hidden) return;
+  if (g.have < g.need) throw new Refused(`Write ${g.need - g.have} more of your own first.`);
+  if (!g.ready) throw new Refused("Claude hasn't made its themes yet.");
+  finishStage(db, runId, 'reveal', { ideas: g.have });
+}
+
+/** Where your ideas met Claude's: how many of a theme's examples also fit yours. Counted from what Claude found for each, with no new question. */
+export function compare(db: Db, runId: number): { own: number; looked: boolean; close: { id: number; shared: number; of: number }[] }[] {
+  const theirs = (db.prepare("SELECT id FROM proposal WHERE run_id = ? AND axis NOT IN ('own', 'asked') ORDER BY passed DESC, rank DESC").all(runId) as { id: number }[]).map(({ id }) => ({ id, shots: (db.prepare("SELECT shot_id FROM proposal_shot WHERE proposal_id = ? AND role = 'member'").all(id) as { shot_id: number }[]).map((r) => r.shot_id) }));
+  return ownThemes(db, runId).map(({ id }) => {
+    const fits = new Set((db.prepare('SELECT shot_id FROM fit WHERE proposal_id = ? AND score >= ?').all(id, config.albums.fitStrong) as { shot_id: number }[]).map((r) => r.shot_id));
+    return { own: id, looked: !!db.prepare('SELECT 1 FROM gathered WHERE proposal_id = ?').get(id),
+      close: theirs.map((t) => ({ id: t.id, shared: t.shots.filter((s) => fits.has(s)).length, of: t.shots.length })).filter((c) => c.of && c.shared / c.of >= config.albums.sharedIdea).sort((a, b) => b.shared / b.of - a.shared / a.of) };
+  });
 }
 
 export interface Direction { id: number; text: string; found: number | null }

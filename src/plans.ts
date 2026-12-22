@@ -4,7 +4,7 @@ import { basename, resolve } from 'node:path';
 import { config } from './config.ts';
 import { runShots, stagesDone, type Db, type Run } from './db.ts';
 import { exportHome, planExport } from './export.ts';
-import { unasked } from './ideas.ts';
+import { gate, unasked } from './ideas.ts';
 import { markingOrder } from './marking.ts';
 import { ungathered } from './picker.ts';
 import { readOutings } from './places.ts';
@@ -82,6 +82,8 @@ export function next(db: Db, r: Run): { command: string; words: string } {
   if (!done.suggest) return marked < config.taste.minMarks
     ? { command: `serve, then mark photos (${marked} marked so far${unsure ? `, ${n(unsure, 'place')} to confirm` : ''})`, words: unsure ? 'check the places, then mark some photos' : 'mark some photos' }
     : { command: 'suggest --go', words: 'get album ideas' };
+  const g = gate(db, r.id);
+  if (g.hidden) return g.have < g.need ? { command: `serve, then write your own themes (${g.have} of ${g.need})`, words: `write ${n(g.need - g.have, 'theme')} of your own` } : { command: "serve, then see Claude's themes", words: "see Claude's themes" };
   const [picked, chosen] = (["", ' AND a.id IN (SELECT album_id FROM album_shot)'] as const).map((and) => (db.prepare(`SELECT COUNT(*) n FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? AND a.status = 'picked'${and}`).get(r.id) as { n: number }).n);
   if (picked && !chosen) return { command: 'serve, then choose photos for your albums', words: 'choose photos for your albums' };
   return picked ? { command: 'export --go', words: 'copy your albums out for Lightroom' } : { command: 'serve, then pick themes', words: 'pick themes' };

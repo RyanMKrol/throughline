@@ -16,7 +16,7 @@ It's also meant to be inspiration, not autopilot. Claude suggests themes and gat
 
 1. **Reads the trip.** Groups near-identical frames, so a burst counts as one photo, and splits the trip into outings by time and GPS.
 2. **Learns your taste.** You mark a sample of about 140 photos yes, maybe or no.
-3. **Suggests themes.** Claude looks for links in colour, light, shape, subject and place. You can also write a theme of your own, which it never rewrites or scores, or give it a direction to look in.
+3. **Suggests themes.** Claude looks for links in colour, light, shape, subject and place. You can also write a theme of your own, which it never rewrites or scores, or give it a direction to look in. On a new trip your ideas come first: Claude's themes stay hidden until you have written three rough ones of your own. Then you see where the two of you met, and what only one of you saw.
 4. **Tests the themes it suggests.** A second Claude sees the photos shuffled, with no title, and says what connects them. If it can't tell, a stranger scrolling past won't either, so the theme doesn't pass.
 5. **Shows everything that could fit.** Pick a theme and you get a wall of large photos, closest fits first, with nothing chosen. You choose. A photo can be in one album only.
 6. **Compares film looks.** Lightroom Classic puts every film from your RNI pack on three of the album's photos, side by side, so one album can look like one roll. Shortlist the ones you like, and press the space bar to see the photos without their films. This step is optional.

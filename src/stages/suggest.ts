@@ -3,7 +3,7 @@ import { Claude, PlanLimit, int, list, obj, oneOf, str, strs, type Picture } fro
 import { config } from '../config.ts';
 import { finishStage, otherMarks, runShots, type Db, type Shot } from '../db.ts';
 import { filmPack } from '../films.ts';
-import { unasked } from '../ideas.ts';
+import { gate, unasked } from '../ideas.ts';
 import { codedCopy, codeFor } from '../images.ts';
 import { pool, type Log } from '../log.ts';
 import { shuffled } from '../marking.ts';
@@ -49,7 +49,7 @@ export async function suggest(db: Db, log: Log, claude: Claude, runId: number): 
   if (!ideas.length) throw new Error('Claude found no album ideas in the photos you like. Try marking more photos.');
 
   await checkAndSave(db, log, claude, runId, shots, ideas);
-  finishStage(db, runId, 'suggest');
+  finishStage(db, runId, 'suggest', { earn: gate(db, runId).hidden || undefined });
 }
 
 /** Looks for themes in each direction you gave. They are checked like any others, and join the ones you have. */
@@ -198,7 +198,9 @@ export function placeGroups(outings: OutingRow[], shots: Map<number, Shot>): { n
 export interface Verdict { title: string; idea: string; verdict: string; note: string; shots: number[]; here: boolean; chose?: string[]; passedOver?: string[] }
 /** What you said about earlier albums, this trip's first. With the photos you chose, it tells Claude what you want from an album. */
 export function readVerdicts(db: Db, runId: number, limit = 40): Verdict[] {
-  const rows = db.prepare("SELECT p.id, p.run_id, p.title, p.detail, v.verdict, v.note FROM proposal p LEFT JOIN verdict v ON v.proposal_id = p.id WHERE v.verdict <> '' OR trim(v.note) <> '' OR p.id IN (SELECT a.proposal_id FROM album a JOIN album_shot x ON x.album_id = a.id) ORDER BY p.run_id = ? DESC, p.id DESC LIMIT ?").all(runId, limit) as { id: number; run_id: number; title: string; detail: string; verdict: string | null; note: string | null }[];
+  // Until you have seen Claude's themes, it isn't told about yours, so neither leads the other.
+  const apart = gate(db, runId).hidden;
+  const rows = (db.prepare("SELECT p.id, p.run_id, p.axis, p.title, p.detail, v.verdict, v.note FROM proposal p LEFT JOIN verdict v ON v.proposal_id = p.id WHERE v.verdict <> '' OR trim(v.note) <> '' OR p.id IN (SELECT a.proposal_id FROM album a JOIN album_shot x ON x.album_id = a.id) ORDER BY p.run_id = ? DESC, p.id DESC LIMIT ?").all(runId, limit) as { id: number; run_id: number; axis: string; title: string; detail: string; verdict: string | null; note: string | null }[]).filter((r) => !(apart && r.axis === 'own' && r.run_id === runId));
   const subject = (id: number) => { const x = db.prepare('SELECT note FROM shot WHERE id = ?').get(id) as { note: string | null } | undefined; return x?.note ? [(JSON.parse(x.note) as { subject: string }).subject] : []; };
   return rows.map((r) => ({ ...choices(r.id), title: r.title, idea: (JSON.parse(r.detail) as Detail).same, verdict: r.verdict ?? '', note: (r.note ?? '').trim(), here: r.run_id === runId,
     shots: (db.prepare("SELECT shot_id FROM proposal_shot WHERE proposal_id = ? AND role = 'member' ORDER BY position").all(r.id) as { shot_id: number }[]).map((x) => x.shot_id) }));
