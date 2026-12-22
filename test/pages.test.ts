@@ -101,6 +101,7 @@ const CHECK = `async ([size, place, over]) => {
   }
   const side = document.querySelector('.outline'), bar = document.querySelector('.tools'), tools = bar && box(bar);
   if (side) for (const x of [document.querySelector('.tools'), ...document.querySelectorAll('main > p, main > h1' + (side.classList.contains('over') ? '' : ', .filmwall figure, .filmwall h2'))]) if (meet(box(side), box(x))) out.push('the outline overlaps ' + name(x));
+  if (side) for (const x of document.querySelectorAll('.filmwall figcaption button')) if (box(side).left < box(x).right && box(x).left < box(side).right) out.push('the film types cover ' + name(x));
   for (const x of document.querySelectorAll('main > p, main > h1, .filmwall, .whole')) if (tools && place === 0 && meet(tools, box(x))) out.push('the controls overlap ' + name(x));
   if (document.documentElement.scrollWidth > innerWidth) out.push('the page is wider than the window');
   return out;

@@ -136,6 +136,8 @@ progress { width: min(420px, 100%); height: 8px; accent-color: var(--blue); } .m
 .byname { margin-bottom: 16px; }
 .filmwall { display: grid; grid-template-columns: minmax(0, var(--film)); justify-content: center; gap: 30px; margin-top: 20px; } /* always one film to a row */
 .filmwall figure { margin: 0; min-width: 0; } .filmwall figcaption { display: flex; flex-wrap: wrap; gap: 6px 12px; justify-content: space-between; align-items: center; margin-top: 8px; }
+/* The folded list of film types floats at the right, so the buttons under a film keep clear of it. */
+.filmwall figcaption { padding-right: var(--clear, 0px); }
 .filmwall .shots { display: flex; gap: 4px; width: 100%; padding: 0; border: 0; border-radius: 4px; background: none; min-height: 0; align-items: stretch; cursor: zoom-in; } .filmwall div.shots { cursor: default; }
 .pic { position: relative; display: block; flex: var(--r) 1 0; min-width: 0; width: 0; } .pic img { position: absolute; inset: 0; width: 100%; height: 100%; } .pic .without { visibility: hidden; } .filmsoff .pic .without { visibility: visible; }
 .filmwall .pic { aspect-ratio: var(--r); } .filmwall .pic img { object-fit: cover; border-radius: 3px; }
