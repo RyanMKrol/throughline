@@ -10,6 +10,7 @@ import { fingerprint, previewPath } from './images.ts';
 import type { Log } from './log.ts';
 import { gb, n, type Plan } from './plans.ts';
 import { Refused } from './refused.ts';
+import { forget } from './stages/films.ts';
 
 /** Moves things to the Mac's Bin, where you can still put them back. Swapped out in tests. */
 export const bin = {
@@ -87,6 +88,8 @@ export async function finishTrip(db: Db, log: Log, runId: number, albumsToo: boo
     else for (let i = 0; i < sure.length; i += 50) { const some = sure.slice(i, i + 50).map((f) => f.path); log.event('binning', { files: some }); await bin.move(some); progress(i + some.length, sure.length); }
   });
   if (albumsToo && p.albums.length) await log.stage('move the album copies to the Bin', async () => { log.event('binning', { albums: p.albums }); await bin.move(p.albums); });
+  // The small raw copies are of no use without the originals' trip, and Lightroom's own catalog must not keep any of them.
+  await log.stage('clear what was ready for films', () => forget(db, log, p.photos));
   // Page-sized copies are made again whenever a page needs them.
   await log.stage('clear small copies', async () => { const mine = new Set(p.photos); for (const f of await readdir(paths.copies()).catch(() => [])) if (mine.has(f.split('-')[0])) await rm(join(paths.copies(), f), { force: true }); });
   finishStage(db, runId, 'finish', { files: sure.length, bytes: sure.reduce((s, f) => s + f.bytes, 0), left: p.others.length, albums: albumsToo ? p.albums.length : 0 });

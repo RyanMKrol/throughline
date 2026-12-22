@@ -57,7 +57,26 @@ test('films pages: nothing covers anything else, at any width, size or place on 
     for (const place of [0, 1]) wrong.push(...(await page.evaluate(`(${CHECK})([0, ${place}, ${width < 900 && panel === 'on'}])`) as string[]).map((f) => `${name}, ${width} wide, panel ${panel}, scrolled ${place}: ${f}`));
   }
   await page.evaluate("localStorage.setItem('panel', 'on')"); await page.reload();
-  assert.deepEqual(wrong, []);
+  assert.equal(wrong.join('\n'), '');
+
+  // How far the photos are with being ready for films, in every state it can be in, beside a step of Claude's and film previews that run at the same time.
+  const now = { state: 'running', trip: run, name: 'A trip', started: new Date().toISOString(), logs: '', error: '', done: 3, total: 9 };
+  let mock: any = {};
+  await page.route(/api\/(state|job)/, async (r: any) => { const s = await (await r.fetch()).json(); await r.fulfill({ json: { ...s, ...mock, queue: { ...s.queue, ready: { trip: run, name: 'A trip', done: 212, total: 410, bad: 0, mins: 80, problem: '', ...mock.ready } } } }); });
+  const says = { off: 'Films not ready yet', working: 'Getting photos ready for films', waiting: 'Getting photos ready for films', paused: 'Paused at 212 of 410', stopped: 'Stopped at 212 of 410', done: 'Films ready' };
+  for (const [state, words] of Object.entries(says)) for (const width of [390, 1000, 1530]) {
+    mock = { ready: { state, problem: state === 'stopped' ? 'Lightroom Classic was closed.' : '' }, ...(state === 'waiting' && { job: { ...now, step: 'look', stage: 'describe the photos' }, filming: { ...now, step: 'films', stage: 'put on the films', kind: 'three', album: proposal, title: 'Faces That Look Back' } }) };
+    await page.setViewportSize({ width, height: 900 }); await page.goto(`${at}#films/${run}/${proposal}`); await page.reload(); await page.waitForSelector('main > :not(.quiet)');
+    if (width < 900) { await page.locator('#unfold').click(); await page.waitForSelector('#side a'); }
+    assert.match(await page.locator('#ready').innerText(), new RegExp(words)); assert.equal(await page.locator('#side .work .job, #side .work [data-of]').count(), state === 'waiting' ? 2 : 0);
+    wrong.push(...(await page.evaluate(`(${CHECK})([0, 0, ${width < 900}])`) as string[]).map((f) => `ready ${state}, ${width} wide: ${f}`));
+  }
+  assert.equal(wrong.join('\n'), '');
+  // It says so once when the last photo is ready, and film previews never hold up a step of Claude's.
+  mock = { ready: { state: 'working' }, filming: { ...now, step: 'films', stage: 'put on the films', kind: 'three', album: proposal, title: 'Faces That Look Back' } };
+  await page.goto(`${at}#look/${run}`); await page.reload(); await page.waitForSelector('#ready.on'); assert.equal(await page.getByRole('button', { name: 'Start', exact: true }).isEnabled(), true);
+  mock = { ready: { state: 'done', done: 410 } }; await page.waitForSelector('#ready.all'); await page.getByText('every photo is ready for films').waitFor();
+  await page.unroute(/api\/(state|job)/);
 
   // Space shows every photo without its film, and moves nothing. It still works after a click on a button, but a button reached with Tab keeps its own Space.
   const state = () => page.evaluate("[document.body.classList.contains('filmsoff'), scrollY, ...[...document.querySelectorAll('.pic')].map((x) => JSON.stringify(x.getBoundingClientRect()))]");
@@ -78,7 +97,7 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   await page.keyboard.press('3'); assert.equal(await film(), 'Negative3,Negative3,Negative3'); assert.equal(await place(), '2/3');
   await page.locator('.one .slide').nth(1).click(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('2'); await page.keyboard.press('Escape'); await page.locator('.where', { hasText: '3/3' }).waitFor(); assert.equal(await film(), 'Instant1,Instant1,Instant1');
   await page.getByRole('button', { name: 'Use this film' }).click(); await page.waitForFunction("document.querySelector('#wholeuse').textContent.includes('Instant') || document.querySelector('#wholeuse [aria-pressed=true]')"); assert.equal(pickerState(db, run).proposals[0].album!.film, 'Made-up Instant 1'); assert.equal(await place(), '3/3');
-  assert.deepEqual(wrong, []);
+  assert.equal(wrong.join('\n'), '');
 });
 
 /** Runs in the page. A control is fine when the thing on top at its middle and near its corners is the control itself. */

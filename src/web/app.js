@@ -12,6 +12,7 @@ let reveal = false;      // show albums that didn't pass
 let revealNo = false;    // show albums you said no to
 let T = { trips: [], job: null, canChoose: false, atLogin: null }; // the trips page
 let job = null;          // the step that is running, or the last one that ended
+let filming = null;      // Lightroom making film previews, or how that last ended. It runs beside job
 let queue = { items: [], held: '' }; // the albums waiting for film previews, and why they can't start
 let copy = null;         // the album being copied to a folder, or the last one that was
 let asking = null;       // the step whose plan is on show: { step, lines, problem }
@@ -49,12 +50,12 @@ const where = () => { const [page, trip, id] = location.hash.slice(1).split('/')
 const link = (page, trip = S?.trip?.id) => (page === 'trips' ? '#trips' : `#${page}/${trip}`);
 async function load() {
   const { page, trip } = where();
-  if (page === 'trips') { T = await (await fetch('/api/trips')).json(); job = T.job; queue = T.queue; copy = null; }
+  if (page === 'trips') { T = await (await fetch('/api/trips')).json(); job = T.job; filming = T.filming; queue = T.queue; copy = null; }
   else {
     const r = await fetch(`/api/state${trip ? `?trip=${encodeURIComponent(trip)}` : ''}`), s = await r.json();
     if (!r.ok || !s.trip) { location.replace('#trips'); return load(); }
     if (S?.trip?.id !== s.trip.id) { markAt = null; markMore = false; idea = ''; asking = null; openThemes.clear(); }
-    S = s; job = s.job; queue = s.queue; copy = s.copy;
+    S = s; job = s.job; filming = s.filming; queue = s.queue; copy = s.copy;
   }
   follow();
 }
@@ -72,50 +73,59 @@ async function post(what, body) {
 const DOING = { prepare: 'Reading the photos', look: 'Claude is looking', suggest: 'Finding albums', gather: 'Finding photos', steer: 'Finding more themes', films: 'Making film previews', finish: 'Finishing the trip' };
 const running = () => job?.state === 'running';
 const copying = () => copy?.state === 'running';
+const live = (j) => j?.state === 'running', making_ = () => live(filming), readying = () => ['working', 'waiting'].includes(queue.ready?.state);
 let timer;
 /** Asks how the running step is getting on, and refreshes the page once it ends. */
 function follow() {
   clearTimeout(timer);
-  if (!running() && !copying()) return;
+  if (!running() && !making_() && !copying() && !readying()) return;
   timer = setTimeout(async () => {
     let now;
-    const was = running() ? job : null, copied = copying() ? copy : null;
-    try { now = await (await fetch('/api/job')).json(); } catch { return follow(); }
-    job = now.job; queue = now.queue; copy = now.copy;
-    // The next album in the queue can have started already.
-    const over = was && (job?.started === was.started ? job : now.last?.started === was.started ? now.last : null);
-    if ((was ? running() && over === job : !running()) && (!copied || copying())) { tick(); return follow(); }
+    const were = [job, filming, copy].map((j) => (live(j) ? j : null)), had = queue.ready;
+    try { now = await (await fetch(`/api/job${S && where().page !== 'trips' ? `?trip=${S.trip.id}` : ''}`)).json(); } catch { return follow(); }
+    job = now.job; filming = now.filming; queue = now.queue; copy = now.copy;
+    // The next one can have started already, so how the last one ended is in "last".
+    const overs = were.flatMap((was, i) => { if (!was) return []; const is = [job, filming, copy][i], last = [now.last, now.lastFilms][i]; return is?.started === was.started ? (live(is) ? [] : [is]) : [last?.started === was.started ? last : was]; });
+    const readied = had && had.state !== 'done' && queue.ready?.state === 'done' && had.trip === queue.ready.trip;
+    if (!overs.length && !readied && live(job) === !!were[0] && live(filming) === !!were[1] && had?.state === queue.ready?.state) { tick(); return follow(); }
     await load(); draw();
-    if (copied && copy?.state === 'done') toast(`${copy.title ?? copy.name}: copied to its folder.`);
-    if (over?.step === 'films' && over.state === 'stopped') toast(`${over.title}: ${over.kind === 'whole' ? 'the whole album stopped. Its "Whole album" step' : 'the film previews stopped. Its "Compare films" step'} says why.`);
-    if (over?.state === 'done') {
-      // A new trip only has a page once its photos are read.
-      const made = over.step === 'prepare' && over.trip === null && T.trips.find((t) => t.name === over.name);
-      if (made && where().page === 'trips') location.hash = link('home', made.id);
-      toast(`${over.title ?? over.name}: ${{ prepare: 'the photos are ready.', look: 'Claude has looked at every photo.', suggest: S?.gate?.hidden ? "Claude's themes are ready. Write your own to see them." : 'your album ideas are ready.', gather: 'Claude has found the photos that fit.', steer: 'Claude has finished looking.', films: over.kind === 'whole' ? 'the whole album is ready in your films.' : 'your film previews are ready.', finish: 'the originals are in the Bin. Everything else is kept.' }[over.step]}`);
-    }
-  }, 1000);
+    if (readied) toast(`${queue.ready.name}: every photo is ready for films.`);
+    for (const over of overs) ended(over);
+  }, running() || making_() || copying() ? 1000 : 4000);
+}
+/** Says how a step ended. */
+function ended(over) {
+  if (over.step === 'export') { if (over.state === 'done') toast(`${over.title ?? over.name}: copied to its folder.`); return; }
+  if (over.step === 'films' && over.state === 'stopped') toast(`${over.title}: ${over.kind === 'whole' ? 'the whole album stopped. Its "Whole album" step' : 'the film previews stopped. Its "Compare films" step'} says why.`);
+  if (over.state === 'done') {
+    // A new trip only has a page once its photos are read.
+    const made = over.step === 'prepare' && over.trip === null && T.trips.find((t) => t.name === over.name);
+    if (made && where().page === 'trips') location.hash = link('home', made.id);
+    toast(`${over.title ?? over.name}: ${{ prepare: 'the photos are ready.', look: 'Claude has looked at every photo.', suggest: S?.gate?.hidden ? "Claude's themes are ready. Write your own to see them." : 'your album ideas are ready.', gather: 'Claude has found the photos that fit.', steer: 'Claude has finished looking.', films: over.kind === 'whole' ? 'the whole album is ready in your films.' : 'your film previews are ready.', finish: 'the originals are in the Bin. Everything else is kept.' }[over.step]}`);
+  }
 }
 /** Shows how far things are, in place, so nothing you are pointing at is taken away. */
 function tick() {
-  document.querySelectorAll('.job').forEach((x) => { const fresh = progress(), p = x.querySelector('p'); p.replaceChildren(...fresh.querySelector('p').childNodes); x.querySelector('progress').replaceWith(fresh.querySelector('progress')); });
+  document.querySelectorAll('.job').forEach((x) => { const fresh = progress(x.dataset.of === 'films' ? filming : job), p = x.querySelector('p'); p.replaceChildren(...fresh.querySelector('p').childNodes); x.querySelector('progress').replaceWith(fresh.querySelector('progress')); });
   for (const x of document.querySelectorAll('#side [data-say]')) { const p = S.picker.proposals.find((y) => y.id === Number(x.dataset.say)); if (p?.album) x.textContent = standing(p).say; }
-  if ($('worksay') && running()) { $('worksay').textContent = doing(); $('workbar').replaceWith(workBar()); }
+  document.querySelectorAll('.work [data-of]').forEach((x) => { const j = x.dataset.of === 'films' ? filming : job; if (live(j)) { x.querySelector('.machine').textContent = doing(j); x.querySelector('progress').replaceWith(workBar(j)); } });
+  if ($('ready')) $('ready').replaceWith(readyNote());
   if ($('jobsay')) $('jobsay').textContent = jobWords();
 }
 /** The running step in a few words, such as "Making previews, 384 of 621". */
-const doing = () => `${job.step === 'films' ? (job.kind === 'whole' ? 'Making the whole album' : 'Making previews') : DOING[job.step]}${job.total ? `, ${job.done} of ${job.total}` : ''}`;
-function progress() {
-  const mins = Math.round((Date.now() - new Date(job.started)) / 60000), stage = job.stage[0].toUpperCase() + job.stage.slice(1);
-  return h('div', { className: 'job' }, h('p', {}, `${stage}${job.total ? `: ${job.done} of ${job.total}` : ''}`, h('span', { className: 'quiet' }, mins ? ` · ${count(mins, 'minute')} so far` : '')),
-    h('div', { className: 'row' }, h('progress', { ...(job.total ? { max: job.total, value: job.done } : {}), 'aria-label': stage }), h('button', { onclick: () => post('stop', {}) }, 'Stop')));
+const doing = (j) => `${j.step === 'films' ? (j.stage === 'get the photos ready' ? 'Getting its photos ready' : j.kind === 'whole' ? 'Making the whole album' : 'Making previews') : DOING[j.step]}${j.total ? `, ${j.done} of ${j.total}` : ''}`;
+const stop = (j, all) => post('stop', { films: j.step === 'films', all });
+function progress(j = job) {
+  const mins = Math.round((Date.now() - new Date(j.started)) / 60000), stage = j.stage[0].toUpperCase() + j.stage.slice(1);
+  return h('div', { className: 'job', 'data-of': j.step === 'films' ? 'films' : 'job' }, h('p', {}, `${stage}${j.total ? `: ${j.done} of ${j.total}` : ''}`, h('span', { className: 'quiet' }, mins ? ` · ${count(mins, 'minute')} so far` : '')),
+    h('div', { className: 'row' }, h('progress', { ...(j.total ? { max: j.total, value: j.done } : {}), 'aria-label': stage }), h('button', { onclick: () => stop(j) }, 'Stop')));
 }
 /** How the last try ended, when it didn't finish. */
 const ending = (job_ = job) => h('div', { className: 'ended' }, h('p', { className: 'warn' }, job_.state === 'paused' ? "Paused: your Claude plan's allowance is used up for now. Try again once it resets." : job_.state === 'interrupted' ? 'Stopped before it finished.' : `It stopped: ${job_.error}`),
   h('p', { className: 'small quiet' }, 'Finished work is kept, so trying again carries on from there.', job_.logs && ' Logs: ', job_.logs && h('code', {}, job_.logs)));
-const failed = () => job && !running() && job.state !== 'done';
+const failed = (j = job) => j && !live(j) && j.state !== 'done';
 async function ask(step, more) { const p = await post('plan', { step, ...more }); if (p) { asking = { step, ...more, ...p }; draw(); } }
-async function start(step, more) { const r = await post('run', { step, ...more }); if (r) { job = r.job ?? job; copy = r.copy ?? copy; queue = r.queue ?? queue; asking = null; follow(); draw(); } return r; }
+async function start(step, more) { const r = await post('run', { step, ...more }); if (r) { job = r.job ?? job; filming = r.filming ?? filming; copy = r.copy ?? copy; queue = r.queue ?? queue; asking = null; follow(); draw(); } return r; }
 async function album(action) { const s = await post('album', { action, rev: S.rev }); if (s) { S = s; draw(); } return s; }
 async function place(edit) { const s = await post('place', { edit }); if (s) { S = s; draw(); } return s; }
 
@@ -394,7 +404,7 @@ function standing(p) {
   const a = p.album, w = a.whole, v = a.previews, mine = queue.items.filter((x) => x.album === p.id), live = mine.find(making), wait = mine.find((x) => !x.problem), is = (at, kind, say) => ({ at, kind, say }), film = (q) => (q.kind === 'whole' ? 3 : 2);
   if (p.state === 'posted') return is(5, 'done', 'Posted');
   if (copying() && copy.album === p.id) return is(4, 'work', 'Copying to its folder');
-  if (live) return is(film(live), 'work', doing());
+  if (live) return is(film(live), 'work', doing(filming));
   if (wait && !queue.held) return is(film(wait), 'work', `Waiting its turn${wait.kind === 'whole' ? `, ${count(wait.looks.length, 'film')}` : ''}`);
   if (mine.length) return is(film(mine[0]), 'you', mine[0].kind === 'whole' ? 'The whole album stopped' : 'Film previews stopped');
   if (S.done.finish) return is(4, 'away', 'In Lightroom');
@@ -527,23 +537,23 @@ function fixText(p, s) {
 let trying = null; // the photos being chosen for an album's previews: { album, shots, order }
 const filmLink = (p) => `#films/${S.trip.id}/${p.id}`, shortLink = (p) => `#shortlist/${S.trip.id}/${p.id}`, wholeLink = (p) => `#whole/${S.trip.id}/${p.id}`, editLink = (p) => `#edit/${S.trip.id}/${p.id}`, postedLink = (p) => `#posted/${S.trip.id}/${p.id}`, onFilms = (page) => page === 'films' || page === 'shortlist' || page === 'whole';
 const filmSrc = (photo, look, size = 900) => `/film/${photo}/${look}/${size}`;
-const filmJob = (p, kind = 'three') => job?.step === 'films' && job.kind === kind && job.trip === S.trip.id && job.album === p.id;
+const filmJob = (p, kind = 'three') => filming?.kind === kind && filming.trip === S.trip.id && filming.album === p.id;
 const lookName = (l) => (S.looks.filter((x) => x.name === l.name).length > 1 ? `${l.name} (${l.grp})` : l.name);
 
-const making = (q) => running() && job.step === 'films' && job.album === q.album && job.kind === q.kind;
+const making = (q) => making_() && filming.album === q.album && filming.kind === q.kind;
 /** The albums that haven't started yet, in turn. */
 const waiting = () => queue.items.filter((q) => !q.problem && !making(q));
 const nth = (n) => `${n}${n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th'}`;
 /** An album at the step its films belong to. */
 const toFilms = (q) => `#${q.kind === 'whole' ? 'whole' : 'films'}/${q.trip}/${q.album}`;
-async function queued(change) { const s = await post('film-queue', change); if (s) { S = s; job = s.job; queue = s.queue; follow(); draw(); } }
+async function queued(change) { const s = await post('film-queue', change); if (s) { S = s; job = s.job; filming = s.filming; queue = s.queue; follow(); draw(); } }
 async function enqueue(p, looks) { const r = await start('films', { album: p.id, looks }), at = waiting().findIndex((q) => q.album === p.id && q.kind === (looks ? 'whole' : 'three')); if (r && at >= 0) toast(`${p.title} is ${at ? `${nth(at + 1)} in the queue` : 'next in the queue'}.`); }
 /** The top of the film step: which photos the films go on, and whether previews are not made, being made or ready. */
 function filmPanel(p, a) {
-  const v = a.previews, locked = p.state === 'posted', live = filmJob(p) && running(), plan = asking?.step === 'films' && asking.album === p.id && asking, more = { album: p.id };
+  const v = a.previews, locked = p.state === 'posted', live = filmJob(p) && making_(), plan = asking?.step === 'films' && asking.album === p.id && asking, more = { album: p.id };
   const at = waiting().findIndex((q) => q.album === p.id && q.kind === 'three'), wait = at >= 0, broke = queue.items.find((q) => q.album === p.id && q.kind === 'three' && q.problem), pick = picking(p);
   const said = live ? 'Previews are being made in Lightroom. Look at the finished ones now, or work on another album.'
-    : wait ? `${at ? `${nth(at + 1)} in the queue` : 'Next in the queue'} for film previews. ${queue.held ? 'The queue has stopped.' : `It starts by itself${running() && job.step !== 'films' ? ` once ${job.name} has finished: ${DOING[job.step].toLowerCase()}` : ''}. You can work on another album.`}`
+    : wait ? `${at ? `${nth(at + 1)} in the queue` : 'Next in the queue'} for film previews. ${queue.held ? 'The queue has stopped.' : 'It starts by itself. You can work on another album.'}`
     : !a.shots.length ? 'No previews yet. Choose some photos for this album first.'
     : v.status === 'ready' ? `${count(S.looks.length, 'film')} on ${count(v.photos.length, 'photo')}, ready to compare.`
     : v.status === 'some' ? `${v.made} of ${v.all} previews are made.`
@@ -551,18 +561,19 @@ function filmPanel(p, a) {
   const swap = !live && !locked && a.shots.length > v.photos.length && h('button', { className: 'plain', onclick: () => { const shots = v.photos.map((x) => x.shot); trying = { album: p.id, shots, order: [...shots, ...a.shots.filter((s) => !shots.includes(s))] }; draw(); } }, 'Choose different photos');
   // Once there is something to compare, the films come first and this is one line.
   if (v.status === 'ready' && !live && !wait && !broke && !pick) return h('p', { className: 'ready' }, said, ' ', swap);
-  return h('div', { className: 'found first' }, h('p', { className: 'state-line' }, said), live && progress(), broke ? ending({ state: 'stopped', error: broke.problem, logs: broke.logs }) : filmJob(p) && failed() && !plan && !wait && ending(),
+  return h('div', { className: 'found first' }, h('p', { className: 'state-line' }, said), live && progress(filming), broke ? ending({ state: 'stopped', error: broke.problem, logs: broke.logs }) : filmJob(p) && failed(filming) && !plan && !wait && ending(filming),
       wait && queue.held && h('p', { className: 'warn' }, queue.held),
       v.photos.length > 0 && (pick ? tryOn(p, a) : [h('div', { className: 'three' }, v.photos.map((x) => h('div', {}, img(x.shot, 360)))),
         h('p', { className: 'small quiet' }, v.photos.every((x) => v.suggested.includes(x.shot)) ? 'Suggested because they differ most in light and colour. ' : 'The films go on these. ', swap)]),
+      !live && !wait && !pick && v.status !== 'ready' && readyHere(p, v.photos),
       plan && [plan.lines.map((l) => h('p', { className: 'lines' }, l)), plan.problem && h('p', { className: 'warn' }, plan.problem)],
       !pick && h('div', { className: 'row' }, plan ? [!plan.problem && h('button', { className: 'main', onclick: () => enqueue(p) }, 'Go ahead'), h('button', { onclick: () => { asking = null; draw(); } }, plan.problem ? 'Close' : 'Cancel')]
         : [live && h('button', { onclick: () => load().then(draw) }, 'Show the ones made so far'), !a.shots.length && h('a', { className: 'btn main', href: albumLink(p) }, 'Choose photos'),
           wait ? [queue.held && h('button', { className: 'main', onclick: () => queued({}) }, 'Try again'), h('button', { onclick: () => queued({ remove: waiting()[at].id }) }, 'Take out of the queue')]
             // During a run there is nothing to weigh up: it only joins the queue, and can be taken out again.
-            : !live && a.shots.length > 0 && S.lightroom && v.status !== 'ready' && h('button', { className: v.made ? '' : 'main', onclick: () => (running() ? enqueue(p) : ask('films', more)) }, running() ? v.made ? 'Add the rest to the queue' : 'Add to the queue' : v.made ? 'Make the rest' : 'Make film previews')]));
+            : !live && a.shots.length > 0 && S.lightroom && v.status !== 'ready' && h('button', { className: v.made ? '' : 'main', onclick: () => (making_() ? enqueue(p) : ask('films', more)) }, making_() ? v.made ? 'Add the rest to the queue' : 'Add to the queue' : v.made ? 'Make the rest' : 'Make film previews')]));
 }
-const picking = (p) => trying?.album === p.id && p.state !== 'posted' && !(filmJob(p) && running());
+const picking = (p) => trying?.album === p.id && p.state !== 'posted' && !(filmJob(p) && making_());
 /** The film the album has, and other ways to name one. */
 const filmNamed = (p, a) => [a.film && h('p', { className: 'chosenfilm' }, h('strong', {}, a.film), h('span', { className: 'quiet small' }, ' is the film for this album.'), p.state !== 'posted' && h('button', { className: 'plain', onclick: () => album({ do: 'film', album: a.id, film: '' }) }, 'Clear')),
     p.state !== 'posted' && h('details', { className: 'byname', open: byName, ontoggle: (e) => { byName = e.target.open; } }, h('summary', {}, "Choose by name, or see Claude's ideas"), h('p', { className: 'small quiet' }, "These only save a film's name for your edit notes. They don't make a preview."),
@@ -588,7 +599,7 @@ let filmGroup = '';
 function filmsPage() {
   const p = album_();
   if (!p) return location.replace(link('home'));
-  const v = p.album.previews, live = filmJob(p) && running(), made = filmsMade(p), groups = [...new Set(made.map((l) => l.grp))];
+  const v = p.album.previews, live = filmJob(p) && making_(), made = filmsMade(p), groups = [...new Set(made.map((l) => l.grp))];
   if (!groups.includes(filmGroup)) filmGroup = '';
   const list = groups.flatMap((g) => (!filmGroup || g === filmGroup ? made.filter((l) => l.grp === g) : []));
   const bad = v.photos.reduce((n, x) => n + x.failed.length, 0), pick = picking(p);
@@ -747,7 +758,7 @@ function filmView(id, list, at) {
 let wholeFilm = '', wholeSide = remember('whole-side') === 'on', wholeAt = 0, wholeOf = 0;
 /** What Lightroom still has to make for these films, and roughly how long that takes. One it couldn't do counts as missing, so it can be tried again. */
 function missing(w, looks) {
-  const need = w.photos.map((x) => ({ fresh: !x.base, n: looks.filter((l) => !x.done.includes(l)).length })), pictures = need.reduce((n, x) => n + x.n, 0);
+  const need = w.photos.map((x) => ({ fresh: !x.ready, n: looks.filter((l) => !x.done.includes(l)).length })), pictures = need.reduce((n, x) => n + x.n, 0);
   return { pictures, mins: Math.max(1, Math.round((pictures * S.filmSecs.picture + need.filter((x) => x.n && x.fresh).length * S.filmSecs.photo) / 60)) };
 }
 /** One photo in every film, stacked, so that changing the film moves nothing. */
@@ -773,15 +784,15 @@ function wholePage() {
   const w = p.album.whole, looks = w.looks, own = looks.find((l) => lookName(S.looks.find((x) => x.id === l)) === p.album.film), need = missing(w, looks), just = own && missing(w, [own]);
   if (!looks.includes(wholeFilm)) wholeFilm = own ?? looks[0];
   wholeAt = Math.min(wholeAt, Math.max(0, w.photos.length - 1));
-  const live = filmJob(p, 'whole') && running(), at = waiting().findIndex((q) => q.album === p.id && q.kind === 'whole'), wait = at >= 0, broke = queue.items.find((q) => q.album === p.id && q.kind === 'whole' && q.problem);
-  const words = (n, x) => `${count(x.pictures, 'picture')}, about ${count(x.mins, 'minute')}`, add = running() ? 'Add to the queue' : 'Make them';
+  const live = filmJob(p, 'whole') && making_(), at = waiting().findIndex((q) => q.album === p.id && q.kind === 'whole'), wait = at >= 0, broke = queue.items.find((q) => q.album === p.id && q.kind === 'whole' && q.problem);
+  const words = (n, x) => `${count(x.pictures, 'picture')}, about ${count(x.mins, 'minute')}`, add = making_() ? 'Add to the queue' : 'Make them';
   if (!looks.length || !w.photos.length) return show(h('p', {}, !p.album.shots.length ? 'Choose some photos for this album first.' : 'Shortlist the films you like first. Then Lightroom can put them on every photo here, so you can compare the album from start to end.'), h('a', { className: 'btn main', href: p.album.shots.length ? filmLink(p) : albumLink(p) }, p.album.shots.length ? 'Compare films' : 'Choose photos'));
-  const box = live ? [h('p', { className: 'state-line' }, 'Lightroom is making the whole album. You can work on another one.'), progress(), h('button', { onclick: () => load().then(draw) }, 'Show the ones made so far')]
+  const box = live ? [h('p', { className: 'state-line' }, 'Lightroom is making the whole album. You can work on another one.'), progress(filming), h('button', { onclick: () => load().then(draw) }, 'Show the ones made so far')]
     : wait ? [h('p', { className: 'state-line' }, `${at ? `${nth(at + 1)} in the queue` : 'Next in the queue'}, in ${count(waiting()[at].looks.length, 'film')}. ${queue.held ? 'The queue has stopped.' : 'It starts by itself.'}`), queue.held && h('p', { className: 'warn' }, queue.held),
       h('div', { className: 'row' }, queue.held && h('button', { className: 'main', onclick: () => queued({}) }, 'Try again'), h('button', { onclick: () => queued({ remove: waiting()[at].id }) }, 'Take out of the queue'))]
-    : need.pictures ? [broke ? ending({ state: 'stopped', error: broke.problem, logs: broke.logs }) : filmJob(p, 'whole') && failed() && ending(),
+    : need.pictures ? [broke ? ending({ state: 'stopped', error: broke.problem, logs: broke.logs }) : filmJob(p, 'whole') && failed(filming) && ending(filming),
       h('p', {}, `${looks.length > 1 ? `All ${looks.length} films` : lookName(S.looks.find((x) => x.id === looks[0]))} on ${count(w.photos.length, 'photo')}: ${words(looks, need)} still to make. Lightroom does it in the background.`),
-      h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => enqueue(p, looks) }, add), looks.length > 1 && just?.pictures > 0 && h('button', { onclick: () => enqueue(p, [own]) }, `Only ${p.album.film} (${words([own], just)})`))] : null;
+      readyHere(p, w.photos), h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => enqueue(p, looks) }, add), looks.length > 1 && just?.pictures > 0 && h('button', { onclick: () => enqueue(p, [own]) }, `Only ${p.album.film} (${words([own], just)})`))] : null;
   const anything = w.photos.some((x) => x.done.length), side = wholeSide && looks.length > 1, flip = (on) => { wholeSide = on; remember('whole-side', on ? 'on' : 'off'); draw(); };
   show(h('p', { className: 'quiet' }, 'For choosing a film. These are previews with only the brightness evened out, not finished photos. The edit is still yours to do in Lightroom.'), box && h('div', { className: 'found' }, box),
     anything && [h('div', { className: 'row tools' }, looks.length > 1 && h('div', { className: 'row', role: 'group', 'aria-label': 'Show' }, h('button', { ariaPressed: String(!side), onclick: () => flip(false) }, 'One film'), h('button', { ariaPressed: String(side), onclick: () => flip(true) }, 'Side by side')), !side && filmTabs(looks), offSwitch(), !side && h('span', { id: 'wholeuse', className: 'row' })),
@@ -842,16 +853,35 @@ narrow.addEventListener('change', () => { drawer = false; if (S || where().page 
 const albumItem = (p) => { const x = standing(p), page = where(), on = ALBUM[page.page] && page.id === p.id, cover = p.album.shots[0] ?? p.examples[0] ?? p.members[0]; return h('li', { className: `item ${x.kind}` }, h('a', { href: stepLink(p, x.at), 'aria-current': on ? 'true' : null }, cover ? img(cover, 360, '') : h('span', { className: 'nocover' }), h('span', {}, h('strong', {}, p.title), h('span', { className: 'say', 'data-say': p.id }, x.say),
   h('span', { className: 'pips', role: 'img', 'aria-label': `Step ${x.at} of 5, ${STEPS[x.at - 1].toLowerCase()}` }, STEPS.map((_, i) => h('i', { className: i + 1 < x.at || x.kind === 'done' ? 'past' : i + 1 === x.at ? 'now' : '' })))))); };
 const setupItem = (s, i) => h('li', { className: `setup ${s.done ? 'done' : ''} ${s.work ? 'work' : ''}` }, h('a', { href: s.page === 'ideas' && s.done ? link('themes') : link(s.page), 'aria-current': s.page === where().page ? 'step' : null }, h('span', { className: 'num', 'aria-hidden': 'true' }, s.done ? '✓' : i + 1), h('span', {}, h('strong', {}, s.t), h('span', { className: 'say' }, s.say))));
-const workBar = () => h('progress', { id: 'workbar', ...(job.total ? { max: job.total, value: job.done } : {}), 'aria-label': doing() });
-/** What is being made now and what comes after it. It is on every page, so you can leave anything running. */
+const workBar = (j) => h('progress', { ...(j.total ? { max: j.total, value: j.done } : {}), 'aria-label': doing(j) });
+/** What is being made now and what comes after it. It is on every page, so you can leave anything running. Claude and Lightroom work side by side. */
 function work() {
-  const list = waiting(), live = running();
-  if (!live && !list.length) return null;
-  const to = !live ? '' : job.step === 'films' ? toFilms(job) : job.trip === null ? '#trips' : link({ prepare: 'read', look: 'look', suggest: 'ideas', finish: 'finish' }[job.step] ?? 'themes', job.trip);
+  const list = waiting(), now = [job, filming].filter(live);
+  if (!now.length && !list.length) return null;
+  const to = (j) => (j.step === 'films' ? toFilms(j) : j.trip === null ? '#trips' : link({ prepare: 'read', look: 'look', suggest: 'ideas', finish: 'finish' }[j.step] ?? 'themes', j.trip));
   return h('section', { className: 'work', 'aria-label': 'Working in the background' }, h('h3', {}, 'Working in the background'),
-    live && h('div', {}, h('a', { href: to }, job.title ?? job.name), h('p', { id: 'worksay', className: 'machine' }, doing()), workBar(), h('div', { className: 'row' }, h('button', { className: 'plain small', onclick: () => post('stop', {}) }, 'Stop'), job.step === 'films' && list.length > 0 && h('button', { className: 'plain small', onclick: () => post('stop', { all: true }) }, 'Stop, and empty the queue'))),
+    now.map((j) => h('div', { 'data-of': j.step === 'films' ? 'films' : 'job' }, h('a', { href: to(j) }, j.title ?? j.name), h('p', { className: 'machine' }, doing(j)), workBar(j), h('div', { className: 'row' }, h('button', { className: 'plain small', onclick: () => stop(j) }, 'Stop'), j.step === 'films' && list.length > 0 && h('button', { className: 'plain small', onclick: () => stop(j, true) }, 'Stop, and empty the queue')))),
     queue.held && h('div', {}, h('p', { className: 'warn' }, queue.held), h('button', { onclick: () => queued({}) }, 'Try again')),
-    list.length > 0 && [h('p', { className: 'small quiet' }, live ? 'Next, one after another' : 'Waiting'), h('ol', {}, list.map((q) => h('li', {}, h('span', {}, h('a', { href: toFilms(q) }, q.title), h('span', { className: 'small quiet' }, q.kind === 'whole' ? `Whole album in ${count(q.looks.length, 'film')}` : 'Film previews')), h('button', { className: 'plain small', 'aria-label': `Take ${q.title} out of the queue`, onclick: () => queued({ remove: q.id }) }, 'Take out'))))]);
+    list.length > 0 && [h('p', { className: 'small quiet' }, making_() ? 'Next, one after another' : 'Waiting'), h('ol', {}, list.map((q) => h('li', {}, h('span', {}, h('a', { href: toFilms(q) }, q.title), h('span', { className: 'small quiet' }, q.kind === 'whole' ? `Whole album in ${count(q.looks.length, 'film')}` : 'Film previews')), h('button', { className: 'plain small', 'aria-label': `Take ${q.title} out of the queue`, onclick: () => queued({ remove: q.id }) }, 'Take out'))))]);
+}
+/** How far Lightroom is with getting the trip's photos ready for films. It is under the trip's name on every page, and stays there once all are ready. */
+function readyNote() {
+  const r = queue.ready, say = (text, ...rest) => h('p', { className: 'small' }, text, ...rest), press = (on, label) => h('button', { className: 'plain small', onclick: () => post('ready', { on }).then((s) => { if (s) { queue = s.queue; follow(); draw(); } }) }, label);
+  if (!r) return h('div', { id: 'ready', hidden: true });
+  const of = `${r.done} of ${r.total}`, bar = h('progress', { max: r.total, value: r.done, 'aria-label': `${of} photos ready for films` }), box = (kind, ...inside) => h('div', { id: 'ready', className: kind }, ...inside);
+  if (r.state === 'done') return box('all', h('strong', {}, h('span', { 'aria-hidden': 'true' }, '✓'), ' Films ready'), say(r.bad ? `${r.done} photos are ready. ${count(r.bad, 'photo')} could not be, and ${r.bad === 1 ? 'is' : 'are'} tried again when you use ${r.bad === 1 ? 'it' : 'them'}.` : `All ${r.total} photos are ready, so film previews start right away.`));
+  if (r.state === 'off') return box('', h('strong', {}, 'Films not ready yet'), say('Lightroom can get every photo ready in the background, so film previews start right away.'), press(true, `Start, about ${span(r.mins)}`));
+  if (r.state === 'stopped') return box('', h('strong', {}, `Stopped at ${of} photos`), bar, h('p', { className: 'small warn' }, r.problem), press(true, 'Try again'));
+  if (r.state === 'paused') return box('', h('strong', {}, `Paused at ${of} photos`), bar, press(true, 'Carry on'));
+  return box('on', h('strong', {}, 'Getting photos ready for films'), bar, h('p', { className: 'small count' }, of), r.problem ? h('p', { className: 'small warn' }, `${r.problem} It tries again by itself.`) : say(r.state === 'waiting' ? (making_() ? 'Waiting while your film previews are made.' : 'Starting.') : `About ${span(r.mins)} left. You can carry on with everything else.`), press(false, 'Pause'));
+}
+const span = (mins) => (mins < 90 ? count(mins, 'minute') : `${Math.round(mins / 30) / 2} hours`);
+/** The same for the photos the films would go on, where you ask for them. */
+function readyHere(p, photos) {
+  const all = photos.length, left = photos.filter((x) => !x.ready).length, album = p.album.ready;
+  if (!all || !S.lightroom) return null;
+  return h('p', { className: 'small' }, left ? `${all === album.total ? `${all - left} of the ${all} photos are ready` : `${all - left} of these ${all} photos are ready, and ${album.done} of ${album.total} in the album`}. Lightroom gets the rest ready first, about ${count(Math.max(1, Math.round(left * S.filmSecs.photo / 60)), 'minute')}.`
+    : h('strong', {}, `✓ ${all === album.total ? `All ${all} photos are ready` : 'These photos are ready'}, so Lightroom starts right away.`));
 }
 function panel(page) {
   const box = $('side'), y = box.scrollTop, setup = SETUP.includes(page), list = page === 'trips' ? [] : albumsNow();
@@ -859,16 +889,16 @@ function panel(page) {
   document.body.classList.toggle('panelled', !box.hidden);
   if (box.hidden) return box.replaceChildren();
   box.setAttribute('aria-label', setup ? 'Set-up' : 'Albums');
-  box.replaceChildren(h('div', { className: 'who' }, h('div', {}, h('h2', {}, S.trip.name), h('a', { href: '#trips', className: 'soft' }, 'All trips')), h('button', { id: 'fold', className: 'small', onclick: () => fold(true) }, 'Hide')),
+  box.replaceChildren(h('div', { className: 'who' }, h('div', {}, h('h2', {}, S.trip.name), h('a', { href: '#trips', className: 'soft' }, 'All trips')), h('button', { id: 'fold', className: 'small', onclick: () => fold(true) }, 'Hide')), readyNote(),
     ...(setup ? [h('p', { className: 'small quiet' }, 'You do this once per trip.'), h('ol', { className: 'items' }, setupSteps().map(setupItem)), (ready() || list.length > 0) && h('a', { className: 'btn', href: ready() ? link('home') : stepLink(list[0], standing(list[0]).at) }, 'Back to your albums')]
       : [!ready() && h('a', { className: 'btn main', href: link('setup') }, 'Carry on with set-up'), list.length ? h('ul', { className: 'items' }, list.map(albumItem)) : h('p', { className: 'quiet' }, 'No albums yet. Pick a theme to start one.'),
         h('div', { className: 'ways' }, ready() && h('a', { className: 'btn', href: link('themes'), 'aria-current': page === 'themes' ? 'page' : null }, list.length ? 'Start another album' : 'Start an album'), ready() && h('a', { className: 'soft', href: link('places') }, 'Set-up: places and marks'), h('a', { className: 'soft', href: link('finish') }, 'Finish the trip'))]).filter(Boolean), ...[work()].filter(Boolean));
   box.scrollTop = y;
 }
-const jobWords = () => { const n = waiting().length; return `${running() ? doing() : 'Queue stopped'}${n ? `, and ${n} waiting` : ''}`; };
+const jobWords = () => { const n = waiting().length, now = [job, filming].filter(live), r = queue.ready; return now.length || n ? `${now.length ? now.map(doing).join('. ') : 'Queue stopped'}${n ? `, and ${n} waiting` : ''}` : r?.state === 'done' ? '✓ Films ready' : `Ready for films: ${r.done} of ${r.total}${{ paused: ', paused', stopped: ', stopped' }[r.state] ?? ''}`; };
 /** The top of the page: the album's five steps, and a way back to the panel when it is hidden. */
 function header(page) {
-  const p = ALBUM[page] && album_(), hidden = page !== 'trips' && folded(), done = p && passed(p), busy = hidden && (running() || waiting().length > 0);
+  const p = ALBUM[page] && album_(), hidden = page !== 'trips' && folded(), done = p && passed(p), busy = hidden && (running() || making_() || waiting().length > 0 || queue.ready && queue.ready.state !== 'off');
   $('nav').replaceChildren(...[hidden && h('button', { id: 'unfold', className: 'small', onclick: () => fold(false) }, SETUP.includes(page) ? 'Show set-up' : 'Show albums'), p && h('h1', {}, p.title),
     p && h('ol', { className: 'five', 'aria-label': 'Steps of this album' }, STEPS.map((t, i) => h('li', {}, h('a', { href: stepLink(p, i + 1), className: done[i] ? 'done' : '', 'aria-current': ALBUM[page] === i + 1 ? 'step' : null }, h('span', { 'aria-hidden': 'true' }, done[i] ? '✓' : i + 1), t)))),
     busy && h('button', { id: 'jobsay', className: 'plain small machine', onclick: () => fold(false) }, jobWords())].filter(Boolean));

@@ -39,11 +39,11 @@ class Pretend extends Jobs {
   stop() { this.stops++; this.end('interrupted'); }
   end(state: any, more = {}) { Object.assign(this.current!, { state, ...more }); this.on = false; this.onEnd(this.current!); }
 }
-const servers: any[] = []; after(() => servers.forEach((s) => { s.closeAllConnections(); s.close(); }));
+const servers: any[] = [], url = async () => `http://127.0.0.1:${(servers.at(-1).address() as AddressInfo).port}`; after(() => servers.forEach((s) => { s.closeAllConnections(); s.close(); }));
 async function open() {
-  const jobs = new Pretend(log), copying = new Pretend(log), s = await serve(db, log, 0, jobs, undefined, copying); servers.push(s);
+  const claude = new Pretend(log), jobs = new Pretend(log), copying = new Pretend(log), s = await serve(db, log, 0, claude, undefined, copying, jobs); servers.push(s);
   const post = async (what: string, body: object) => { const r = await fetch(`http://127.0.0.1:${(s.address() as AddressInfo).port}/api/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trip: run, ...body }) }), data: any = await r.json(); return { ...data, status: r.status }; };
-  return { jobs, copying, post, add: (id: number) => post('run', { step: 'films', album: id }) };
+  return { claude, jobs, copying, post, add: (id: number) => post('run', { step: 'films', album: id }) };
 }
 const queue = () => db.prepare('SELECT proposal_id id, problem FROM film_queue ORDER BY film_queue.id').all() as { id: number; problem: string }[];
 const row = (album: number, kind = 'three') => (db.prepare('SELECT id FROM film_queue WHERE proposal_id = ? AND kind = ?').get(album, kind) as { id: number }).id;
@@ -59,9 +59,10 @@ test('queue: albums are made one after another, and one that fails does not hold
   jobs.end('done'); jobs.end('done'); assert.deepEqual(jobs.started, [A, B, C, B]); assert.deepEqual(queue(), []); assert.equal(jobs.busy, false);
 });
 
-test('queue: it waits for another step, and is still there after a restart', async () => {
-  const one = await open(); one.jobs.start({ step: 'look' }); await one.add(A); await one.add(B); assert.deepEqual(one.jobs.started, ['look']);
-  one.jobs.end('done'); assert.deepEqual(one.jobs.started, ['look', A]); one.jobs.onEnd = () => {}; // as if it was closed in the middle of A
+test('queue: it does not wait for Claude, and is still there after a restart', async () => {
+  const one = await open(); one.claude.start({ step: 'look' }); await one.add(A); await one.add(B); assert.deepEqual(one.jobs.started, [A]);
+  await one.post('stop', {}); assert.equal(one.claude.busy, false); assert.equal(one.jobs.busy, true); // each has its own Stop
+  one.jobs.onEnd = () => {}; // as if it was closed in the middle of A
   const two = await open(); assert.deepEqual(two.jobs.started, [A]); two.jobs.end('done'); assert.deepEqual(two.jobs.started, [A, B]); two.jobs.end('done');
 });
 
@@ -73,8 +74,8 @@ test('queue: an album can be taken out, but not while it is being made', async (
 
 test('queue: Stop goes on to the next album, or empties the queue', async () => {
   const { jobs, post, add } = await open(); for (const id of ids) await add(id);
-  await post('stop', {}); assert.deepEqual(jobs.started, [A, B]); assert.deepEqual(queue().map((q) => q.id), [B, C]);
-  await post('stop', { all: true }); assert.deepEqual(jobs.started, [A, B]); assert.deepEqual(queue(), []);
+  await post('stop', { films: true }); assert.deepEqual(jobs.started, [A, B]); assert.deepEqual(queue().map((q) => q.id), [B, C]);
+  await post('stop', { films: true, all: true }); assert.deepEqual(jobs.started, [A, B]); assert.deepEqual(queue(), []);
 });
 
 test('queue: when Lightroom cannot be opened, every album waits and none is failed', async () => {
@@ -99,7 +100,7 @@ test('queue: it uses the photos chosen when the album joined, unless you change 
   assert.equal((await post('film-photos', { proposal: B, shots: [other, three[0], three[1]] })).status, 200); assert.deepEqual(album(B).previews.photos.map((p) => p.shot), [other, three[0], three[1]]);
   assert.match((await post('film-photos', { proposal: A, shots: album(A).shots.slice(0, 3) })).error, /finished, or stop/); // not under a run
   assert.match((await planFinish(db, getRun(db, String(run)))).problem!, /waiting for film previews/); // the originals are still needed
-  await post('stop', { all: true });
+  await post('stop', { films: true, all: true });
 });
 
 test('queue: the whole album in some films waits in the same queue, beside the three photos', async () => {
@@ -110,14 +111,32 @@ test('queue: the whole album in some films waits in the same queue, beside the t
   assert.match((await planFinish(db, getRun(db, String(run)))).problem!, /waiting for film previews/);
   jobs.end('done'); assert.equal(jobs.current!.kind, 'whole'); assert.deepEqual(jobs.current!.looks, [ID]); assert.match((await whole(A, [ID])).error, /already being made/);
   assert.match((await post('film-queue', { remove: row(A, 'whole') })).error, /being made/);
-  jobs.end('stopped', { error: 'Lightroom said no' }); assert.deepEqual(jobs.started, [A, A, B]); await post('stop', { all: true });
+  jobs.end('stopped', { error: 'Lightroom said no' }); assert.deepEqual(jobs.started, [A, A, B]); await post('stop', { films: true, all: true });
 });
 
 test('copying: an album is copied out while Lightroom works, but not while the originals are moving', async () => {
-  const { jobs, copying, post, add } = await open(), copy = (id: number) => post('run', { step: 'export', album: id }); await add(A);
+  const { claude, jobs, copying, post, add } = await open(), copy = (id: number) => post('run', { step: 'export', album: id }); await add(A);
   assert.equal((await copy(B)).copy.title, 'Two'); assert.deepEqual(copying.started, [B]); assert.equal(jobs.current!.album, A);
-  await post('stop', { all: true }); assert.match((await post('run', { step: 'finish', sure: true })).error, /being copied/); copying.end('done');
-  jobs.start({ step: 'finish', name: 'A trip' }); assert.match((await copy(B)).error, /Wait for A trip/); jobs.end('done');
+  await post('stop', { films: true, all: true }); assert.match((await post('run', { step: 'finish', sure: true })).error, /being copied/); copying.end('done');
+  claude.start({ step: 'finish', name: 'A trip' }); assert.match((await copy(B)).error, /Wait for A trip/); claude.end('done');
+});
+
+test('ready: starts once the photos are read, beside Claude, and lets film previews go first', async () => {
+  db.exec('DELETE FROM film_queue; DELETE FROM film_ready'); const { claude, jobs, post, add } = await open(), now = async () => (await post('ready', { on: true })).queue.ready;
+  assert.deepEqual(jobs.started, []); claude.start({ step: 'prepare', trip: null, name: 'A trip' }); claude.end('done'); assert.deepEqual(jobs.started, ['ready']);
+  claude.start({ step: 'look', trip: run, name: 'A trip' }); assert.equal(jobs.busy, true); assert.equal(claude.busy, true); claude.end('done');
+  const s = await now(); assert.deepEqual([s.state, s.done, s.total], ['working', 0, 12]);
+  await add(A); assert.equal(jobs.current!.step, 'films'); assert.equal((await now()).state, 'waiting'); assert.deepEqual(jobs.started, ['ready', A]); jobs.end('done'); assert.deepEqual(jobs.started, ['ready', A, 'ready']);
+  assert.equal((await post('ready', { on: false })).queue.ready.state, 'paused'); assert.equal(jobs.busy, false); await add(A); jobs.end('done'); assert.equal(jobs.busy, false); // a pause holds
+  await now(); assert.equal(jobs.current!.step, 'ready'); await post('run', { step: 'prepare' }); assert.equal(jobs.busy, false); assert.equal(claude.current!.step, 'prepare'); claude.end('stopped'); assert.equal(jobs.busy, true); // it lets go of the originals, then goes on
+  const two = await open(); assert.equal(two.jobs.current!.step, 'ready'); two.jobs.onEnd = () => {}; // a restart carries on
+});
+
+test('ready: a problem is tried again later, but not after Lightroom was quit', async () => {
+  const { jobs, post } = await open(), now = async () => (await post('mark', { shot: shots[0], mark: null }), (await fetch(jobsUrl)).json() as any); const jobsUrl = `${(await url())}/api/job?trip=${run}`;
+  jobs.end('stopped', { error: 'It was asking something.' }); let r = (await now()).queue.ready; assert.deepEqual([r.state, r.problem, jobs.busy], ['waiting', 'It was asking something.', false]);
+  await post('ready', { on: true }); assert.equal(jobs.busy, true); jobs.end('stopped', { error: 'Adobe Lightroom Classic was closed.' }); r = (await now()).queue.ready; assert.equal(r.state, 'stopped');
+  db.exec('DELETE FROM film_ready'); assert.equal((await now()).queue.ready.state, 'off');
 });
 
 test('queue: a database from before whole albums is brought up to date', () => {

@@ -10,11 +10,13 @@ import { ungathered } from './picker.ts';
 import { readOutings } from './places.ts';
 import { planFilms, toMake } from './stages/films.ts';
 import { scan } from './stages/prepare.ts';
+import { isSetUp } from './previews.ts';
+import { readyOrder, readySecs } from './ready.ts';
 import { placeGroups } from './stages/suggest.ts';
 
 /** What each step would do, in words. Terminal and the pages show the same plan before anything runs. */
 export interface Plan { lines: string[]; problem?: string }
-export const STEPS = ['prepare', 'look', 'suggest', 'gather', 'steer', 'films', 'export', 'finish'] as const;
+export const STEPS = ['prepare', 'look', 'suggest', 'gather', 'steer', 'films', 'ready', 'export', 'finish'] as const;
 export type Step = (typeof STEPS)[number];
 
 export const n = (x: number, one: string, many = `${one}s`) => `${x.toLocaleString('en-GB')} ${x === 1 ? one : many}`;
@@ -64,7 +66,7 @@ export async function planFilmPreviews(db: Db, r: Run, proposal: number, only?: 
   const p = await planFilms(db, r.id, proposal, only), left = toMake(p), secs = Number((db.prepare("SELECT value FROM meta WHERE key = 'film-secs'").get() as { value: string } | undefined)?.value ?? 0.63);
   return {
     lines: [`${p.title}: ${n(p.looks.length, 'film')} from your Lightroom pack on ${n(p.photos.length, 'photo')}${p.photos.length ? ` (${p.photos.map((x) => x.name).join(', ')})` : ''}.`,
-      ...(p.photos.length && p.looks.length ? [left ? `Lightroom Classic would open in the background and make ${n(left, 'picture')}, in about ${n(Math.max(1, Math.round((left * secs + p.photos.filter((x) => !x.base).length * config.lightroom.photoSecs) / 60)), 'minute')}. It works on copies. Claude is not used.` : 'All of them are already made.'] : [])],
+      ...(p.photos.length && p.looks.length ? [left ? `Lightroom Classic would open in the background and make ${n(left, 'picture')}, in about ${n(Math.max(1, Math.round((left * secs + p.photos.filter((x) => !x.ready).length * readySecs(db)) / 60)), 'minute')}. It works on copies. Claude is not used.` : 'All of them are already made.'] : [])],
     problem: p.problem,
   };
 }
@@ -77,6 +79,11 @@ export async function planCopies(db: Db, r: Run, to?: string, proposal?: number)
 }
 
 /** What to do next: the command for Terminal, and the same in words for the trips page. */
+export function planReady(db: Db, r: Run): Plan {
+  const { rows, left } = readyOrder(db, r.id), mins = Math.max(1, Math.round((left.length * readySecs(db)) / 60));
+  return { lines: left.length ? [`Lightroom Classic would open in the background and get ${n(left.length, 'photo')} ready for films, in about ${n(mins, 'minute')}. After that a film picture takes under a second. It works on copies, and keeps about ${gb(left.length * config.lightroom.rawBytes)}. Claude is not used.`] : [], problem: !isSetUp() ? 'Lightroom needs a one-off setup on this Mac first.' : left.length ? undefined : `All ${rows.length} photos are ready for films.` };
+}
+
 export function next(db: Db, r: Run): { command: string; words: string } {
   const done = stagesDone(r), marked = (db.prepare('SELECT COUNT(*) n FROM run_shot x JOIN taste t ON t.shot_id = x.shot_id WHERE x.run_id = ? AND t.mark IS NOT NULL').get(r.id) as { n: number }).n;
   const unsure = (db.prepare('SELECT COUNT(*) n FROM outing WHERE run_id = ? AND confirmed = 0').get(r.id) as { n: number }).n;

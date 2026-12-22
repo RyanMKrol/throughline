@@ -16,7 +16,7 @@ local function newPhoto(path)
 		assert(_G.writing, "needs write access")
 		for k, v in pairs(x) do if not (k == "Look" and v.Name == os.getenv("FAKE_REFUSE")) then self.s[k] = v end end
 	end
-	function p:buildSmartPreview() if os.getenv("FAKE_NO_SMALL") then return "failed" end local f = io.open(catalogPath .. ".smart", "w"); f:write("small"); f:close(); self.smart = catalogPath .. ".smart"; return "created" end
+	function p:buildSmartPreview() if os.getenv("FAKE_QUIT") then os.exit(0) end if os.getenv("FAKE_BAD") and self.path:find(os.getenv("FAKE_BAD"), 1, true) then error("cannot read this photo") end if os.getenv("FAKE_NO_SMALL") then return "failed" end local f = io.open(catalogPath .. ".smart", "w"); f:write("small"); f:close(); self.smart = catalogPath .. ".smart"; return "created" end
 	function p:deleteSmartPreview() self.smart = nil end
 	function p:getRawMetadata(k) if k == "path" then return self.path end return self.smart and { smartPreviewPath = self.smart } end
 	return p

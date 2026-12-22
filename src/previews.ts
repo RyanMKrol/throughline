@@ -5,6 +5,11 @@ import type { Db, Facts, Shot } from './db.ts';
 import { Refused } from './refused.ts';
 
 export const catalogPath = () => join(config.lightroom.folder, config.lightroom.catalog);
+/** The small raw copy films go on. A photo that has one, and a picture without a film, is ready: making a film picture then takes under a second. */
+export const rawPath = (photo: string) => join(paths.raw(), `${photo}.dng`);
+export const isReady = (photo: string) => existsSync(rawPath(photo)) && existsSync(filmPath(photo, 'base'));
+/** How many of an album's photos are ready. */
+export const readyIn = (chosen: number[], shots: Map<number, Shot>) => ({ done: chosen.filter((s) => isReady(shots.get(s)!.lead)).length, total: chosen.length });
 export const filmPath = (photo: string, look: string) => join(paths.films(), photo, `${look}.jpg`);
 
 /**
@@ -37,7 +42,7 @@ function made(db: Db, using: number[], shots: Map<number, Shot>, known: Set<stri
   return using.map((shot) => {
     const photo = shots.get(shot)!.lead, base = db.prepare('SELECT base FROM film_base WHERE photo_id = ?').get(photo) as { base: string } | undefined;
     const rows = (db.prepare('SELECT look_id, problem FROM film_render WHERE photo_id = ?').all(photo) as { look_id: string; problem: string }[]).filter((r) => known.has(r.look_id));
-    return { shot, photo, base: base ? JSON.parse(base.base) as Record<string, number> : null, done: rows.filter((r) => !r.problem).map((r) => r.look_id), failed: rows.filter((r) => r.problem).map((r) => r.look_id) };
+    return { shot, photo, ready: !!base && isReady(photo), base: base ? JSON.parse(base.base) as Record<string, number> : null, done: rows.filter((r) => !r.problem).map((r) => r.look_id), failed: rows.filter((r) => r.problem).map((r) => r.look_id) };
   });
 }
 

@@ -1,0 +1,31 @@
+import { getRun, type Db } from '../db.ts';
+import type { Log } from '../log.ts';
+import { readyOrder } from '../ready.ts';
+import { config } from '../config.ts';
+import { classic, clearUp, makeReady, original, roomFor, withLightroom, type FilmPhoto, type Lightroom } from './films.ts';
+
+/** Gets every photo of the trip ready for films, a few at a time. What you choose meanwhile moves to the front. Claude is not used. */
+export async function ready(db: Db, log: Log, runId: number, lr: Lightroom = classic): Promise<void> {
+  getRun(db, String(runId));
+  const first = readyOrder(db, runId), total = first.rows.length, gone = new Set<string>();
+  log.event('ready-found', { photos: total, left: first.left.length });
+  if (!first.left.length) return;
+  const short = await roomFor(first.left.length * config.lightroom.rawBytes);
+  if (short) throw new Error(short);
+  await withLightroom(log, lr, (send) => log.stage('get the photos ready', async (progress) => {
+    for (;;) {
+      const { left } = readyOrder(db, runId), batch: FilmPhoto[] = [];
+      for (const r of left) {
+        if (batch.length === config.lightroom.batch) break;
+        if (gone.has(r.photo)) continue;
+        const p = original(db, { photo: r.photo, base: r.base ? JSON.parse(r.base) as Record<string, number> : null, ready: false }, r.name);
+        if ('missing' in p) { gone.add(r.photo); log.event('not-ready', { photo: r.name, why: `${p.missing} is missing` }); } else batch.push(p);
+      }
+      if (!batch.length) break;
+      await makeReady(db, log, lr, send, batch, (done) => progress(total - left.length + done, total));
+      // Hundreds of photos would pile up in its catalog otherwise. Trouble here isn't worth stopping for: the next one clears these too.
+      await clearUp().catch((e: Error) => log.event('not-cleared', { why: e.message }));
+    }
+  }));
+  if (gone.size) throw new Error(`${gone.size} of the originals are missing. If you moved them, read the photos again.`);
+}

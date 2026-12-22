@@ -45,14 +45,17 @@ export class FilmQueue {
 
   /** Starts the first album that is waiting, unless a step is running. It is called whenever one ends. */
   next(): void {
-    if (this.jobs.busy || this.held) return;
+    if (this.held) return;
     const q = this.list().find((x) => !x.problem);
-    if (q) this.jobs.start({ step: 'films', trip: q.trip, name: getRun(this.db, String(q.trip)).name, album: q.album, title: q.title, kind: q.kind, looks: q.kind === 'whole' ? q.looks : undefined });
+    // Getting photos ready in the background makes way. This runs again once it has.
+    if (q && this.jobs.busy && this.jobs.current?.step === 'ready') return this.jobs.stop();
+    if (q && !this.jobs.busy) this.jobs.start({ step: 'films', trip: q.trip, name: getRun(this.db, String(q.trip)).name, album: q.album, title: q.title, kind: q.kind, looks: q.kind === 'whole' ? q.looks : undefined });
   }
 
-  /** Stops the step that is running. After film previews the queue carries on, unless all of it is to stop. */
+  /** Stops the previews being made. The queue then carries on, unless all of it is to stop. */
   stop(all: boolean): void {
-    this.stopping = this.jobs.busy && this.jobs.current?.step === 'films';
+    if (this.jobs.current?.step !== 'films') throw new Refused('No film previews are being made.');
+    this.stopping = this.jobs.busy;
     if (all && this.jobs.busy) this.db.prepare("DELETE FROM film_queue WHERE problem = '' AND NOT (proposal_id = ? AND kind = ?)").run(this.jobs.current?.album ?? 0, this.jobs.current?.kind ?? '');
     this.jobs.stop();
   }

@@ -16,7 +16,9 @@ const { Log } = await import('../src/log.ts');
 const { findLooks, parseLook, tableName } = await import('../src/looks.ts');
 const { act, pickerState, rev } = await import('../src/picker.ts');
 const { catalogPath, contrasting, filmPath, keepFilm, setFilmPhotos } = await import('../src/previews.ts');
-const { disk, films, lua, planFilms, toMake } = await import('../src/stages/films.ts');
+const { readyOrder } = await import('../src/ready.ts');
+const { ready } = await import('../src/stages/ready.ts');
+const { disk, films, forget, lua, planFilms, toMake } = await import('../src/stages/films.ts');
 const { prepare } = await import('../src/stages/prepare.ts');
 Object.assign(config.lightroom, { pollMs: 20, openMs: 4000, stallMs: 4000 });
 
@@ -124,12 +126,32 @@ test('films: one that Lightroom refuses or ignores is reported, and the others a
 test('films: photos Lightroom will not clear stay, and the previews are kept', { skip }, async () => {
   await quit(); db.exec('DELETE FROM film_render; DELETE FROM film_base'); const was = config.lightroom.clearMs; Object.assign(config.lightroom, { clearMs: 300 });
   await films(db, log, run, proposal, lightroom({ FAKE_KEEP: '1' })); Object.assign(config.lightroom, { clearMs: was });
-  assert.equal(previews().made, 9); assert.equal(readdirSync(join(config.lightroom.folder, 'photos')).length, 6);
+  assert.equal(previews().made, 9); assert.equal(readdirSync(join(config.lightroom.folder, 'photos')).length, 3);
 });
 
 test('films: does not start without enough disk space', async () => {
   db.exec('DELETE FROM film_render'); const was = disk.free, problem = async (free: number | null) => { disk.free = async () => free; return (await planFilms(db, run, proposal)).problem; };
   assert.match((await problem(1e9))!, /1.0 GB free/); assert.equal(await problem(4e11), undefined); assert.equal(await problem(null), undefined); disk.free = was; // not knowing is no reason to stop
+});
+
+test('ready: every photo of the trip, once, and films then need only the small copy', { skip }, async () => {
+  await quit(); db.exec('DELETE FROM film_render; DELETE FROM film_base'); rmSync(paths.raw(), { recursive: true, force: true });
+  const shots = runShots(db, run), was = config.lightroom.batch; db.prepare("INSERT INTO taste (shot_id, mark) VALUES (?,'no'), (?,'yes') ON CONFLICT DO UPDATE SET mark = excluded.mark").run(shots[0].id, shots[4].id);
+  for (const s of chosen()) act(db, { do: 'remove', album, shot: s }, rev(db)); act(db, { do: 'add', album, shot: shots[2].id }, rev(db));
+  const order = readyOrder(db, run).left.map((r) => r.photo); assert.deepEqual([order[0], order[1], order[4]], [shots[2].lead, shots[4].lead, shots[0].lead]); // chosen, then yes, and no last
+  Object.assign(config.lightroom, { batch: 2 }); await ready(db, log, run, lightroom()); Object.assign(config.lightroom, { batch: was });
+  assert.equal(readyOrder(db, run).left.length, 0); assert.equal(readdirSync(paths.raw()).length, 5); assert.deepEqual(readdirSync(join(config.lightroom.folder, 'photos')), []); assert.equal(readFileSync(`${catalogPath()}.contents.txt`, 'utf8'), '/elsewhere/mine.jpg\n');
+  await ready(db, log, run, { running: async () => { throw new Error('asked for nothing'); }, open: async () => {} });
+  for (const s of shots) if (s !== shots[2]) act(db, { do: 'add', album, shot: s.id }, rev(db));
+  assert.ok(previews().photos.every((p) => p.ready && !p.done.length)); await films(db, log, run, proposal, lightroom()); assert.equal(previews().made, 9); db.exec('DELETE FROM taste');
+});
+
+test('ready: one bad photo is left behind, and closing Lightroom is noticed', { skip }, async () => {
+  await quit(); rmSync(paths.raw(), { recursive: true, force: true }); const bad = runShots(db, run)[1];
+  await ready(db, log, run, lightroom({ FAKE_BAD: bad.lead })); assert.equal(readyOrder(db, run).left.length, 0); assert.deepEqual(readyOrder(db, run).rows.filter((r) => !r.ready).map((r) => r.photo), [bad.lead]);
+  db.exec('DELETE FROM film_unready'); rmSync(paths.raw(), { recursive: true, force: true }); await quit(); const was = config.lightroom.aliveMs; Object.assign(config.lightroom, { aliveMs: 300 });
+  const lr = lightroom({ FAKE_QUIT: '1' }); await assert.rejects(ready(db, log, run, lr), /Lightroom Classic was closed/); Object.assign(config.lightroom, { aliveMs: was });
+  await quit(); await ready(db, log, run, lightroom()); await forget(db, log, runShots(db, run).map((s) => s.lead)); assert.deepEqual(readdirSync(paths.raw()), []); assert.ok(existsSync(filmPath(bad.lead, 'base')));
 });
 
 test('films: several that come out the same are not believed', { skip }, async () => {
