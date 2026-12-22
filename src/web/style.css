@@ -134,8 +134,8 @@ dialog .shots { display: flex; gap: 6px; min-height: 0; padding: 8px; }
 /* One album: a wall of large, uncropped photos. Each row fills the width, and its photos share a height. */
 main.full { max-width: 2000px; padding-bottom: 160px; } main.full:has(.filmwall) { max-width: none; overflow-anchor: none; }
 /* Comparing films: the controls stay under the menu, and the kinds of film stay at the right. */
-main:has(.filmwall) .tools { position: sticky; top: var(--top); z-index: 3; margin: 8px -24px 0; padding: 6px 24px; background: var(--bg); border-bottom: 1px solid var(--line); }
-.tools #short { margin-left: auto; gap: 6px 14px; } main:has(.filmwall) .tools :is(button, .btn, select) { min-height: 34px; padding-block: 3px; }
+main:has(.filmwall, .whole) .tools { position: sticky; top: var(--top); z-index: 3; margin: 8px -24px 0; padding: 6px 24px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.tools #short { margin-left: auto; gap: 6px 14px; } main:has(.filmwall, .whole) .tools :is(button, .btn, select) { min-height: 34px; padding-block: 3px; }
 .filmwall h2 { margin: 14px 0 -14px; scroll-margin-top: calc(var(--top) + var(--tools) + 8px); }
 /* It takes no height of its own, starts below the controls, and stops there with them as the page scrolls. */
 .side { position: sticky; top: calc(var(--top) + var(--tools)); height: 0; z-index: 2; }
@@ -144,6 +144,18 @@ main:has(.filmwall) .tools { position: sticky; top: var(--top); z-index: 3; marg
 .outline nav { display: block; } .outline nav button { display: flex; justify-content: space-between; gap: 8px; width: 100%; min-height: 32px; padding: 4px 10px; border: 0; border-left: 2px solid var(--line); border-radius: 0; color: var(--soft); text-align: left; text-decoration: none; }
 .outline nav button:hover { color: var(--ink); } .outline nav button[aria-current] { color: var(--ink); border-color: var(--red); font-weight: 600; }
 .outline.over { width: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 10px #0004; } .outline.over[open] { width: 184px; padding-bottom: 6px; } .outline.over summary { cursor: pointer; }
+.filmtabs kbd { font: inherit; font-size: .75rem; padding: 0 6px; border: 1px solid currentColor; border-radius: 4px; opacity: .6; } .filmtabs button { gap: 8px; }
+/* The whole album in film. Every film of a photo lies in the same frame, and only the one you look at shows. */
+.stack { position: relative; display: block; overflow: hidden; width: 100%; aspect-ratio: var(--r); } .stack > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; } .stack .with:not(.on, .stay), .filmsoff .stack .with.with { visibility: hidden; }
+.notyet { display: grid; place-items: center; background: rgb(13 12 11 / .6); color: #fff; font-size: .8125rem; text-align: center; padding: 8px; }
+#wholeuse { margin-left: auto; }
+.one { display: grid; grid-template-columns: minmax(0, min(760px, (100vh - 230px) * .8)) minmax(0, 1fr); gap: 28px; align-items: start; margin-top: 16px; } .one .slide .stack { height: 100%; aspect-ratio: auto; background: none; } .one .slide.wide .stack > * { object-fit: contain; }
+@media (min-width: 861px) { .one .post { position: sticky; top: calc(var(--top) + var(--tools) + 12px); } }
+.one .overview { margin: 0; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } .one .overview .stack { aspect-ratio: 4/5; border-radius: 4px; } .one .overview .ph[aria-current=true] { outline: 3px solid var(--red); outline-offset: 2px; } .one .overview .notyet { font-size: 0; }
+.filmsoff .one .frame::after { content: 'Film off'; position: absolute; left: 12px; top: 12px; padding: 2px 10px; border-radius: 99px; background: #fff; color: #1d1b19; font-size: .8125rem; font-weight: 600; }
+.side2 { display: grid; gap: 10px; } .side2 > div { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 10px; } .side2 .ph { width: 100%; } .side2 .stack { border-radius: 4px; }
+.side2 .heads { position: sticky; top: calc(var(--top) + var(--tools)); z-index: 2; background: var(--bg); padding: 8px 0; } .heads > div { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; justify-content: space-between; min-width: 0; } .heads .using strong { color: var(--red-ink); } .heads button { min-height: 32px; padding: 2px 10px; font-size: .875rem; }
+dialog .stack { height: 100%; aspect-ratio: auto; } dialog .stack > * { object-fit: contain; background: none; } dialog .notyet { background: rgb(13 12 11 / .6); }
 .later { margin-top: 36px; }
 .tools { margin: 16px 0; gap: 8px 14px; } .tools input[type=range] { width: 200px; accent-color: var(--red); min-height: 32px; }
 .wall { display: flex; flex-wrap: wrap; gap: 28px 20px; align-items: flex-start; }
@@ -197,11 +209,12 @@ dialog button:not(.main) { background: #2a2622; border-color: #47413a; color: #f
 dialog button[aria-pressed=true] { border-color: var(--red); }
 @media (hover: none), (max-width: 640px) { .keys { display: none; } }
 @media (max-width: 1100px) { main:has(.filmwall) .tools input[type=range] { width: 100px; } }
-@media (max-width: 860px) { .spread { grid-template-columns: minmax(0, 1fr); gap: 12px; } .post { max-width: 540px; } }
+@media (max-width: 860px) { .one { grid-template-columns: minmax(0, 1fr); } .spread { grid-template-columns: minmax(0, 1fr); gap: 12px; } .post { max-width: 540px; } }
 @media (max-width: 640px) {
   #top { padding: 0 16px; } main { padding: 20px 16px 120px; } #bar { padding: 10px 16px; }
   .strip img { height: 112px; } .steps li { grid-template-columns: 24px 1fr; } .steps li > :nth-child(3) { grid-column: 2; }
   .post { margin-inline: -16px; } .reel { border-radius: 0; } .overview { grid-template-columns: repeat(4, 1fr); }
+  .one .post { margin-inline: 0; } .filmtabs kbd { display: none; } main:has(.whole) .tools { position: static; margin-inline: -16px; padding-inline: 16px; } .side2 .heads { top: var(--top); }
   .cell { flex-basis: 100%; max-width: none; } .tools label[for=size], #size { display: none; } .filmwall { grid-template-columns: minmax(0, 1fr); } .outline { display: none; } main:has(.filmwall) .tools { margin-inline: -16px; padding-inline: 16px; } .tools #short { margin-left: 0; } #bar { flex-direction: column; align-items: stretch; gap: 8px; } dialog .shots { flex-direction: column; overflow-y: auto; }  dialog .pic { width: 100%; flex: none; aspect-ratio: var(--r); } .offswitch kbd { display: none; }
   .edit { grid-template-columns: 1fr 1fr; gap: 14px 10px; }
 }

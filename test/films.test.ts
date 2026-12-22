@@ -101,6 +101,19 @@ test('films: only what is missing is made, and Lightroom stays open for it', { s
   const look = previews().photos[0].done[0]; keepFilm(db, proposal, look, true); assert.deepEqual(previews().kept, [look]); keepFilm(db, proposal, look, false); assert.deepEqual(previews().kept, []);
 });
 
+test('films: the whole album in the films you are considering, a few photos at a time', { skip }, async () => {
+  const [A, , C] = (await findLooks()).map((l) => l.id), whole = () => pickerState(db, run).proposals[0].album!.whole, was = config.lightroom.batch; assert.deepEqual(whole(), { looks: [], photos: [] });
+  keepFilm(db, proposal, A, true); act(db, { do: 'film', album, film: 'Film C' }, rev(db)); assert.deepEqual(whole().looks, [A, C]); // the shortlist and the album's own film
+  assert.equal(toMake(await planFilms(db, run, proposal, [A, C])), 2); // three of the five photos have every film already
+  Object.assign(config.lightroom, { batch: 2 }); db.prepare('DELETE FROM film_render WHERE look_id = ?').run(A);
+  await films(db, log, run, proposal, lightroom(), [A, C]); Object.assign(config.lightroom, { batch: was });
+  assert.equal(whole().photos.length, 5); for (const p of whole().photos) { assert.deepEqual([...p.done].sort(), [A, C].sort()); assert.ok(p.base && existsSync(filmPath(p.photo, A))); }
+  assert.deepEqual(readdirSync(join(config.lightroom.folder, 'photos')), []);
+  const last = chosen()[4]; act(db, { do: 'remove', album, shot: last }, rev(db)); assert.equal(whole().photos.length, 4); act(db, { do: 'add', album, shot: last }, rev(db)); assert.equal(toMake(await planFilms(db, run, proposal, [A, C])), 0);
+  assert.match((await planFilms(db, run, proposal, ['gone'])).problem!, /no longer in your pack/); assert.match((await planFilms(db, run, proposal, [])).problem!, /Shortlist some films/);
+  keepFilm(db, proposal, A, false); act(db, { do: 'film', album, film: '' }, rev(db));
+});
+
 test('films: one that Lightroom refuses or ignores is reported, and the others are kept', { skip }, async () => {
   await quit(); db.exec('DELETE FROM film_render; DELETE FROM film_base');
   await films(db, log, run, proposal, lightroom({ FAKE_REFUSE: 'Film A', FAKE_IGNORE: 'Film C' }));

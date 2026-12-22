@@ -32,17 +32,29 @@ export function filmShots(db: Db, proposal: number, chosen: number[], shots: Map
   return contrasting(chosen.flatMap((s) => shots.get(s) ?? []), config.lightroom.photos, mine);
 }
 
-/** What the pages show about an album's film previews. Whether they are ready is worked out here, never stored. */
-export function filmState(db: Db, proposal: number, chosen: number[], shots: Map<number, Shot>, looks = looksFound(db)) {
-  const using = filmShots(db, proposal, chosen, shots), known = new Set(looks.map((l) => l.id));
-  const photos = using.map((shot) => {
+/** What is made for each of these photos. Pictures are kept by photo and film, so everything that shows films shares them. */
+function made(db: Db, using: number[], shots: Map<number, Shot>, known: Set<string>) {
+  return using.map((shot) => {
     const photo = shots.get(shot)!.lead, base = db.prepare('SELECT base FROM film_base WHERE photo_id = ?').get(photo) as { base: string } | undefined;
     const rows = (db.prepare('SELECT look_id, problem FROM film_render WHERE photo_id = ?').all(photo) as { look_id: string; problem: string }[]).filter((r) => known.has(r.look_id));
     return { shot, photo, base: base ? JSON.parse(base.base) as Record<string, number> : null, done: rows.filter((r) => !r.problem).map((r) => r.look_id), failed: rows.filter((r) => r.problem).map((r) => r.look_id) };
   });
-  const made = photos.reduce((n, p) => n + p.done.length, 0), tried = made + photos.reduce((n, p) => n + p.failed.length, 0), all = photos.length * looks.length;
-  return { photos, suggested: contrasting(chosen.flatMap((s) => shots.get(s) ?? []), config.lightroom.photos), made, all, status: !made ? 'none' as const : tried < all ? 'some' as const : 'ready' as const, kept: (db.prepare('SELECT look_id FROM film_kept WHERE proposal_id = ?').all(proposal) as { look_id: string }[]).map((r) => r.look_id) };
 }
+
+/** What the pages show about an album's film previews. Whether they are ready is worked out here, never stored. */
+export function filmState(db: Db, proposal: number, chosen: number[], shots: Map<number, Shot>, looks = looksFound(db)) {
+  const photos = made(db, filmShots(db, proposal, chosen, shots), shots, new Set(looks.map((l) => l.id)));
+  const n = photos.reduce((s, p) => s + p.done.length, 0), tried = n + photos.reduce((s, p) => s + p.failed.length, 0), all = photos.length * looks.length;
+  return { photos, suggested: contrasting(chosen.flatMap((s) => shots.get(s) ?? []), config.lightroom.photos), made: n, all, status: !n ? 'none' as const : tried < all ? 'some' as const : 'ready' as const, kept: (db.prepare('SELECT look_id FROM film_kept WHERE proposal_id = ?').all(proposal) as { look_id: string }[]).map((r) => r.look_id) };
+}
+
+/** The films to see the whole album in: the shortlist, and the album's own film when it is in the pack. */
+export function wholeLooks(db: Db, proposal: number, film: string, looks = looksFound(db)): string[] {
+  const kept = new Set((db.prepare('SELECT look_id FROM film_kept WHERE proposal_id = ?').all(proposal) as { look_id: string }[]).map((r) => r.look_id));
+  return looks.filter((l) => kept.has(l.id) || l.name === film || `${l.name} (${l.grp})` === film).map((l) => l.id);
+}
+/** The whole album in those films. Photos added later are simply not made yet. */
+export const wholeState = (db: Db, chosen: number[], shots: Map<number, Shot>, looks: string[]) => ({ looks, photos: made(db, looks.length ? chosen : [], shots, new Set(looks)) });
 
 /** Shows the films on these photos of the album. Previews are kept by photo, so only a new photo's are missing. */
 export function setFilmPhotos(db: Db, proposal: number, chosen: number[], want: number[]): void {

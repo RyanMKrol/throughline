@@ -11,6 +11,7 @@ import { Jobs } from './jobs.ts';
 import { Log } from './log.ts';
 import { n, next, planCopies, planFilmPreviews, planGather, planLook, planPrepare, planSteer, planSuggest } from './plans.ts';
 import { serve } from './server.ts';
+import { wholeLooks } from './previews.ts';
 import { films } from './stages/films.ts';
 import { gather } from './stages/gather.ts';
 import { look } from './stages/look.ts';
@@ -40,6 +41,7 @@ const HELP = `Finds Instagram album ideas in a folder of holiday photos.
   --go           do it
   --trip <name>  which trip (default: the newest)
   --album <name> which album, for films
+  --whole        for films: the whole album, in the films on your shortlist and the one you chose
   --name <name>  name for a new trip (default: the folder's name)
   --sure         for finish: your albums are in Lightroom, and the originals are safe somewhere else
   --albums-too   for finish: move the copied album folders to the Bin as well
@@ -67,7 +69,7 @@ async function logged(command: string, work: (log: Log) => Promise<void>): Promi
 const spent = (log: Log, c: Claude) => log.event('claude-total', c.used, `${n(c.used.calls, 'call')}, ${n(c.used.cached, 'answer')} reused, ${c.used.tokensIn.toLocaleString('en-GB')} tokens in, ${c.used.tokensOut.toLocaleString('en-GB')} out`);
 
 async function main(): Promise<void> {
-  const { values: o, positionals: [command, target] } = parseArgs({ allowPositionals: true, options: { go: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, trip: { type: 'string' }, album: { type: 'string' }, name: { type: 'string' }, to: { type: 'string' }, sure: { type: 'boolean' }, 'albums-too': { type: 'boolean' } } });
+  const { values: o, positionals: [command, target] } = parseArgs({ allowPositionals: true, options: { go: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, trip: { type: 'string' }, album: { type: 'string' }, name: { type: 'string' }, to: { type: 'string' }, sure: { type: 'boolean' }, whole: { type: 'boolean' }, films: { type: 'string' }, 'albums-too': { type: 'boolean' } } });
   if (!command || o.help) return say(HELP);
   if (command === 'serve' && !process.env.ALBUMS_SERVING) return supervise();
   const needs = (what: string) => { if (!target) throw new Error(`Say which ${what}: npm run albums -- ${command} <${what}>`); return target; };
@@ -110,11 +112,12 @@ async function main(): Promise<void> {
     return logged('import', (log) => log.stage('import', async () => { const x = importAnswers(db, r.id, answers); log.event('imported', x); }));
   }
   if (command === 'films') {
-    const albums = db.prepare('SELECT p.id, p.title FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? ORDER BY a.id').all(r.id) as { id: number; title: string }[];
+    const albums = db.prepare('SELECT p.id, p.title, a.film FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? ORDER BY a.id').all(r.id) as { id: number; title: string; film: string }[];
     const a = albums.find((x) => String(x.id) === o.album || x.title.toLowerCase() === o.album?.toLowerCase());
     if (!a) throw new Error(`Say which album with --album. ${albums.length ? `You have: ${albums.map((x) => x.title).join(', ')}` : 'You have none yet.'}`);
-    if (!o.go) { const p = await planFilmPreviews(db, r, a.id); return plan(...p.lines, ...(p.problem ? [p.problem] : [])); }
-    return logged('films', (log) => films(db, log, r.id, a.id));
+    const only = o.whole ? o.films?.split(',') ?? wholeLooks(db, a.id, a.film) : undefined;
+    if (!o.go) { const p = await planFilmPreviews(db, r, a.id, only); return plan(...p.lines, ...(p.problem ? [p.problem] : [])); }
+    return logged('films', (log) => films(db, log, r.id, a.id, undefined, only));
   }
   if (command === 'finish') {
     const p = await planFinish(db, r);

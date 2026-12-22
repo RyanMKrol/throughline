@@ -73,6 +73,8 @@ export const config = {
     photos: 3,
     px: 1620, // long edge of a preview
     openMs: 180_000, // how long Lightroom may take to open and answer
+    batch: 6, // photos sent to Lightroom at a time, so a long album shows progress and a stop keeps whole photos
+    photoSecs: 13, // getting one photo ready, before any film
     stallMs: 180_000, // no new picture for this long means something is wrong
     pollMs: 1_000,
     clearMs: 60_000, // how long clearing up may take

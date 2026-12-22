@@ -1,6 +1,6 @@
 import { config } from './config.ts';
 import { runShots, type Db, type Shot } from './db.ts';
-import { filmState, looksFound } from './previews.ts';
+import { filmState, looksFound, wholeLooks, wholeState } from './previews.ts';
 import { Refused } from './refused.ts';
 import { when } from './stages/look.ts';
 import type { Detail } from './stages/suggest.ts';
@@ -157,7 +157,7 @@ export function pickerState(db: Db, runId: number) {
       id: p.id, title: p.title, axis: p.axis, passed: !!p.passed, detail: JSON.parse(p.detail) as Detail,
       own, gathered: looked.has(p.id), members, examples: own ? oneEach(fits!.strong, byId) : members, fitting: fits?.strong.length ?? 0, spares: ps.filter((r) => r.role === 'spare').map((r) => r.shot),
       state: album ? album.status : 'available' as const,
-      album: album ? { id: album.id, film: album.film, shots: shotsIn(db, album.id), gathered: looked.has(p.id), previews: filmState(db, p.id, shotsIn(db, album.id), byId, looks), ...fits! } : null,
+      album: album ? { id: album.id, film: album.film, shots: shotsIn(db, album.id), gathered: looked.has(p.id), previews: filmState(db, p.id, shotsIn(db, album.id), byId, looks), whole: wholeState(db, shotsIn(db, album.id), byId, wholeLooks(db, p.id, album.film, looks)), ...fits! } : null,
       // "No" clears a theme off the page. It is worked out from the verdict, so taking the verdict back brings it back.
       cleared: !album && said?.verdict === 'no', verdict: said?.verdict ?? '', note: said?.note ?? '',
     };
