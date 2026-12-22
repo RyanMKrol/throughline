@@ -655,7 +655,7 @@ function fit() {
   main.style.setProperty('--tools', `${document.querySelector('.tools').offsetHeight}px`);
   document.querySelectorAll('.filmwall .shots').forEach((row) => { const large = row.clientWidth / Math.max(1, row.children.length) * devicePixelRatio > 700; row.querySelectorAll('img').forEach((i) => { if (large && i.src.endsWith('/900')) i.src = i.src.replace(/900$/, '1620'); }); });
   const box = document.querySelector('.outline'), wall = document.querySelector('.filmwall'), row = wall?.querySelector('figure');
-  if (box && row) { const over = (wall.clientWidth - row.clientWidth) / 2 < 185; if (over !== box.classList.contains('over') || !box.dataset.set) { box.classList.toggle('over', over); box.open = !over; box.dataset.set = '1'; } }
+  if (box && row) { const gap = (wall.clientWidth - row.clientWidth) / 2, over = gap < 185; wall.style.setProperty('--clear', `${over ? Math.max(0, 122 - gap) : 0}px`); if (over !== box.classList.contains('over') || !box.dataset.set) { box.classList.toggle('over', over); box.open = !over; box.dataset.set = '1'; } }
   markKind();
 }
 addEventListener('resize', fit);
