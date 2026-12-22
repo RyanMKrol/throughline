@@ -28,7 +28,7 @@ The tool was first called photo-album-picker. The data folder, the login file, t
 | `lightroom/AlbumFilms.lrplugin` | The other half, which runs inside Lightroom Classic and does the job |
 | `src/export.ts`, `src/import.ts` | Album folders out; marks and places in |
 | `src/finish.ts` | Ends a trip: moves its originals to the Bin. The archive is the data folder itself: decisions, small pictures, film previews |
-| `src/server.ts`, `src/web/` | The pages. The address holds the page and the trip, such as `#albums/3` |
+| `src/server.ts`, `src/web/` | The pages. The address holds the page and the trip, such as `#albums/3`. Themes holds what could become an album, Albums what you picked |
 | `src/jobs.ts` | Runs a step for the pages, as the same Terminal command in its own process |
 | `src/update.ts` | Keeps the running copy on the newest `main`, and restarts it. Off unless `git config albums.autoupdate true` was run in that copy. The owner's copy has it on, so merging to `main` puts code on their Mac within minutes |
 | `src/login.ts` | Starts the pages at login, through a LaunchAgent. It only writes or removes that file, and never touches the running copy |

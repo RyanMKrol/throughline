@@ -181,10 +181,10 @@ function home() {
     { t: 'Check the places', done: !!d.look && !open, p: !d.look ? 'Claude names them first.' : open ? `${count(open, 'place')} to confirm.` : `${count(S.places.length, 'outing')} confirmed.`, go: ['places', 'Places'] },
     { t: 'Mark some photos', done: marks >= S.marking.enough || !!d.suggest, p: marks >= S.marking.enough ? `${marks} marked, which is enough. You can mark more if you like.` : `${marks} marked. You only need a sample: about ${S.marking.ask} is plenty, and ${S.config.minMarks} is the least Claude can learn from.`, go: ['mark', 'Mark photos'] },
     { t: 'Get album ideas', done: !!d.suggest, p: d.suggest && S.gate.hidden ? "Claude has its themes. You'll see them once you have written your own." : d.suggest ? `${count(good.length, 'album')} passed the checks. Marked more photos, or said what you think of the albums? Run it again and Claude takes that into account.` : 'Claude learns your taste from the marks, then suggests albums and checks each one.', run: 'suggest', label: d.suggest ? 'Get new ideas' : 'Start', wait: !d.look },
-    ...(S.gate.hidden || S.gate.revealed ? [{ t: `Write ${S.gate.need} themes of your own`, done: S.gate.revealed, p: S.gate.revealed ? `You wrote ${S.gate.have}.` : `${S.gate.have} written so far. Claude's themes stay hidden until then, so yours come first. You can do this while Claude works.`, go: ['albums', 'Your ideas'] }] : []),
-    { t: 'Pick themes', done: mine.length > 0, p: mine.length ? `${mine.length} picked.` : 'Pick the ideas you like, or write your own. Claude then finds every photo that could fit each one.', go: ['albums', 'Themes'] },
-    { t: 'Choose the photos', done: ready.length > 0, p: ready.length ? `${ready.map((p) => `${p.title}: ${p.album.shots.length}`).join(' · ')}` : 'Each theme gets its own page of large photos. Nothing is chosen until you choose it.', go: ['albums', 'Your albums'] },
-    { t: 'Choose a film', done: ready.length > 0 && ready.every((p) => p.album.film), p: 'Lightroom can put every film you own on three photos from an album, so you can compare them side by side.', go: ['albums', 'Your albums'] },
+    ...(S.gate.hidden || S.gate.revealed ? [{ t: `Write ${S.gate.need} themes of your own`, done: S.gate.revealed, p: S.gate.revealed ? `You wrote ${S.gate.have}.` : `${S.gate.have} written so far. Claude's themes stay hidden until then, so yours come first. You can do this while Claude works.`, go: ['themes', 'Your ideas'] }] : []),
+    { t: 'Pick themes', done: mine.length > 0, p: mine.length ? `${mine.length} picked.` : 'Pick the ideas you like, or write your own. Claude then finds every photo that could fit each one.', go: ['themes', 'Themes'] },
+    { t: 'Choose the photos', done: ready.length > 0, p: ready.length ? `${ready.map((p) => `${p.title}: ${p.album.shots.length}`).join(' · ')}` : 'Each theme gets its own page of large photos. Nothing is chosen until you choose it.', go: ['albums', 'Albums'] },
+    { t: 'Choose a film', done: ready.length > 0 && ready.every((p) => p.album.film), p: 'Lightroom can put every film you own on three photos from an album, so you can compare them side by side.', go: ['albums', 'Albums'] },
     { t: 'Copy them to a folder', done: !!d.export, p: ['Makes a folder per album with copies of only the photos you chose, and the film notes. Nothing goes into Lightroom until you import it yourself.', d.export && ' Last copied to ', d.export && h('code', {}, d.export.home)], run: 'export', label: d.export ? 'Copy again' : 'Copy', wait: !ready.length || !!d.finish },
     { t: 'Finish the trip', done: !!d.finish, p: d.finish ? `${count(d.finish.files, 'original')} went to the Bin on ${new Date(d.finish.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}. Your marks, themes and albums are kept, with a picture of every photo.` : 'Once your albums are in Lightroom, this moves the originals to the Bin. It keeps everything you decided and a picture of every photo.', run: 'finish', label: 'See what goes', wait: !!d.finish || !d.export },
   ];
@@ -233,7 +233,7 @@ function marking() {
   marking.set = null;
   if (done >= enough && !markMore) return show(h('h1', {}, "You've done enough"),
     h('p', {}, `You marked ${count(done, 'photo')}. That's plenty for Claude to learn your taste, so there's no need to mark the rest.`),
-    h('div', { className: 'row enough' }, h('a', { className: 'btn main', href: link(ideas ? 'albums' : 'home') }, ideas ? (S.gate.hidden ? 'Next: write your own ideas' : 'See your themes') : 'Next: get album ideas'), h('button', { onclick: () => { markMore = true; draw(); } }, 'Mark more anyway')),
+    h('div', { className: 'row enough' }, h('a', { className: 'btn main', href: link(ideas ? 'themes' : 'home') }, ideas ? (S.gate.hidden ? 'Next: write your own ideas' : 'See your themes') : 'Next: get album ideas'), h('button', { onclick: () => { markMore = true; draw(); } }, 'Mark more anyway')),
     h('p', { className: 'small quiet' }, ideas ? "More marks won't change the themes you have. They count the next time you get album ideas, from the Steps page." : 'More marks can help a little, but they are optional.'));
   if (markAt === null) markAt = Math.max(0, order.findIndex((s) => !marks[s]));
   const s = order[markAt], set = async (mark) => { const next = marks[s] === mark ? null : mark; if (!await post('mark', { shot: s, mark: next })) return; if (next) { marks[s] = next; if (markAt < order.length - 1) markAt++; } else delete marks[s]; draw(); };
@@ -257,10 +257,9 @@ addEventListener('keydown', (e) => {
 const KIND = { colour: 'Colour', light: 'Light', shape: 'Shape', subject: 'Subject', place: 'One place' };
 function themes() {
   if (S.gate.hidden) return ownFirst();
-  const all = S.picker.proposals.filter((p) => !p.cleared), no = S.picker.proposals.filter((p) => p.cleared), mine = all.filter((p) => p.album), left = all.filter((p) => !p.album);
+  const all = S.picker.proposals.filter((p) => !p.cleared), no = S.picker.proposals.filter((p) => p.cleared), left = all.filter((p) => !p.album);
   const own = left.filter((p) => p.own), asked = left.filter((p) => p.axis === 'asked'), claudes = left.filter((p) => !p.own && p.axis !== 'asked'), passed = claudes.filter((p) => p.passed), failed = claudes.filter((p) => !p.passed);
-  show(mine.length > 0 && [h('h1', {}, 'Your albums'), h('ul', { className: 'trips' }, mine.map(albumTile))],
-    compared(mine.length > 0), ideaBox(mine.length > 0 || S.compare.length > 0),
+  show(compared(), ideaBox(S.compare.length > 0),
     own.length > 0 && [h('h1', { className: 'later' }, 'Themes you wrote'), own.map(ownCard)],
     (asked.length > 0 || S.directions.some((d) => !d.found)) && [h('h1', { className: 'later' }, 'Themes you asked for'), S.directions.filter((d) => !d.found).map(directionLine), asked.map(card)],
     h('h1', { className: 'later' }, "Claude's themes"), h('p', {}, 'Ideas for albums, each with a few example photos. Pick one you like, and Claude finds every photo that could fit it. Then you choose which ones to use.'),
@@ -270,12 +269,18 @@ function themes() {
     no.length > 0 && h('details', { className: 'section', open: revealNo, ontoggle: (e) => { revealNo = e.target.open; } }, h('summary', {}, `You said no (${no.length})`), h('p', { className: 'quiet' }, "Kept so you can bring them back. Claude won't suggest these again."), no.map((p) => (p.own ? ownCard(p) : card(p)))),
     h('details', { className: 'section' }, h('summary', {}, `Leftovers you like (${S.picker.leftovers.length})`), h('p', { className: 'quiet' }, 'Photos you like, or probably like, that are in no album. Get new ideas on the steps page to use these.'), h('div', { className: 'grid' }, S.picker.leftovers.map((s) => photo(s, S.picker.leftovers)))));
 }
+/** The albums you have made from themes. */
+function albums() {
+  const mine = S.picker.proposals.filter((p) => p.album);
+  show(h('h1', {}, 'Your albums'), mine.length ? h('ul', { className: 'trips' }, mine.map(albumTile))
+    : [h('p', { className: 'quiet' }, 'None yet. A theme you pick becomes an album here, and then you choose its photos.'), h('a', { className: 'btn main', href: link('themes') }, S.gate.hidden ? 'Write your ideas' : 'See the themes')]);
+}
 const albumTile = (p) => { const a = p.album, some = a.shots.length ? a.shots : p.examples; return h('li', {}, h('a', { href: albumLink(p) }, h('span', { className: `covers ${a.shots.length ? '' : 'faint'}` }, some.slice(0, 4).map((s) => img(s, 360, ''))),
   h('span', { className: 'what' }, h('strong', {}, p.title), h('span', { className: 'small quiet' }, p.state === 'posted' ? `Posted · ${count(a.shots.length, 'photo')}` : a.shots.length ? `${a.shots.length} chosen` : 'Nothing chosen yet')))); };
 
 /** A new trip: your ideas come first, with your photos to look through. Nothing here gives Claude's away. */
 function ownFirst() {
-  const { have, need, ready } = S.gate, own = S.picker.proposals.filter((p) => p.own && !p.cleared), away = S.picker.proposals.filter((p) => p.cleared), mine = own.filter((p) => p.album), left = own.filter((p) => !p.album), short = need - have, making = job?.trip === S.trip.id && job.step === 'suggest' && running();
+  const { have, need, ready } = S.gate, own = S.picker.proposals.filter((p) => p.own && !p.cleared), away = S.picker.proposals.filter((p) => p.cleared), left = own.filter((p) => !p.album), short = need - have, making = job?.trip === S.trip.id && job.step === 'suggest' && running();
   show(h('h1', {}, 'Your ideas first'),
     h('p', {}, `Look through your photos and write ${need} themes you can see in them. Rough ones are fine, and nothing judges them. After that, you can see what Claude came up with on its own.`),
     h('ol', { className: 'earned', 'aria-label': `${Math.min(have, need)} of ${need} written` }, Array.from({ length: need }, (_, i) => h('li', { className: i < have ? 'on' : '' }, i < have ? '✓' : i + 1)), h('span', { className: 'quiet' }, short > 0 ? `${count(short, 'idea')} to go` : 'All done')),
@@ -283,20 +288,18 @@ function ownFirst() {
       : making ? [h('p', {}, 'Claude is still working on its themes. You can keep writing.'), progress()] : [h('p', {}, "Claude hasn't made its themes yet."), h('a', { className: 'btn main', href: link('home') }, 'Go to the steps')]),
     ideaBox(true),
     left.length > 0 && [h('h1', { className: 'later' }, 'Themes you wrote'), left.map(ownCard)],
-    mine.length > 0 && [h('h1', { className: 'later' }, 'Your albums'), h('ul', { className: 'trips' }, mine.map(albumTile))],
     away.length > 0 && h('details', { className: 'section', open: revealNo, ontoggle: (e) => { revealNo = e.target.open; } }, h('summary', {}, `Put away (${away.length})`), away.map(ownCard)),
     h('h1', { className: 'later' }, 'Your photos'), h('p', { className: 'quiet' }, 'The whole trip, in the order you took it. Press one to see it larger.'),
     S.places.map((o) => h('section', { className: 'browse' }, h('h3', {}, o.name || 'Somewhere', h('span', { className: 'quiet small' }, ` ${o.from}`)), h('div', { className: 'grid' }, o.shots.map((s) => photo(s, S.picker.order))))));
 }
 
 /** After the reveal: where the two of you met, and what only one of you saw. */
-function compared(under) {
+function compared() {
   if (!S.compare.length) return null;
   const by = new Map(S.picker.proposals.map((p) => [p.id, p])), met = new Set(S.compare.flatMap((c) => c.close.map((x) => x.id))), only = S.picker.proposals.filter((p) => !p.own && p.axis !== 'asked' && p.passed && !met.has(p.id));
   const box = h('details', { className: 'compared', open: remember(`compared-${S.trip.id}`) !== 'closed', ontoggle: () => remember(`compared-${S.trip.id}`, box.open ? 'open' : 'closed') }, h('summary', {}, h('h1', {}, "Your ideas and Claude's")),
     h('ul', {}, S.compare.map((c) => h('li', {}, h('strong', {}, by.get(c.own).title), h('p', { className: 'quiet' }, !c.looked ? 'Claude is still finding photos for this one.' : c.close.length ? ['Claude saw something close: ', c.close.slice(0, 3).map((x, i) => [i ? ', ' : '', h('a', { href: `#a${x.id}`, onclick: (e) => { e.preventDefault(); const card = document.getElementById(`a${x.id}`); card ? (card.closest('details:not([open])')?.setAttribute('open', ''), card.scrollIntoView({ behavior: 'instant' })) : by.get(x.id).album && (location.hash = albumLink(by.get(x.id))); } }, by.get(x.id).title), ` (${x.shared} of its ${x.of} examples fit yours)`]), '.'] : 'Only you saw this.')))),
     only.length > 0 && [h('strong', {}, 'Only Claude saw'), h('ul', { className: 'only' }, only.map((p) => h('li', {}, p.title)))]);
-  if (under) box.classList.add('later');
   return box;
 }
 /** Where you say what you are after. What is typed is kept while the page redraws. */
@@ -358,7 +361,7 @@ function albumPage() {
   if (!p) return location.replace(link('albums'));
   if (lastAlbum !== p.id) { lastAlbum = p.id; looking = p.state === 'posted' ? 'album' : 'photos'; openMore = openRest = false; }
   const a = p.album, tab = (k, label) => h('button', { ariaPressed: String(looking === k), 'data-tab': k, onclick: () => { looking = k; draw(); scrollTo(0, 0); } }, label);
-  show(h('p', { className: 'small' }, h('a', { href: link('albums') }, 'All themes')), h('h1', {}, p.title), !sameWords(p) && h('p', { className: 'quiet' }, p.detail.same),
+  show(h('p', { className: 'small' }, h('a', { href: link('albums') }, 'All albums')), h('h1', {}, p.title), !sameWords(p) && h('p', { className: 'quiet' }, p.detail.same),
     h('div', { className: 'row', role: 'group', 'aria-label': 'Show' }, tab('photos', 'Choose photos'), tab('album', `Your album (${a.shots.length})`), p.state !== 'posted' && h('button', { className: 'plain', onclick: () => unpick(p) }, 'Remove this album')),
     looking === 'photos' ? choosing(p, a) : finished(p, a));
   bar(p);
@@ -652,10 +655,13 @@ async function verdict(p, v, note) {
 }
 
 // ---- frame ----
-const PAGES = { trips: ['Trips', trips], home: ['Steps', home], places: ['Places', places], mark: ['Mark', marking], albums: ['Themes', themes], album: ['Album', albumPage], films: ['Films', filmsPage], shortlist: ['Shortlist', shortlistPage] };
+const PAGES = { trips: ['Trips', trips], home: ['Steps', home], places: ['Places', places], mark: ['Mark', marking], themes: ['Themes', themes], albums: ['Albums', albums], album: ['Album', albumPage], films: ['Films', filmsPage], shortlist: ['Shortlist', shortlistPage] };
+let navAt = '';
 function header() {
   const { page } = where(), tab = (k, name = PAGES[k][0]) => h('a', { href: link(k), 'aria-current': k === page || ((page === 'album' || onFilms(page)) && k === 'albums') ? 'page' : null }, name);
-  $('nav').replaceChildren(tab('trips'), ...(page === 'trips' ? [] : [h('span', { className: 'trip' }, S.trip.name), ...['home', 'places', 'mark', 'albums'].map((k) => tab(k))]));
+  $('nav').replaceChildren(tab('trips'), ...(page === 'trips' ? [] : [h('span', { className: 'trip' }, S.trip.name), ...['home', 'places', 'mark', 'themes', 'albums'].map((k) => tab(k))]));
+  // In a narrow window the tabs scroll, so bring the current one into view when it changes.
+  const nav = $('nav'), on = nav.querySelector('[aria-current]'); if (page !== navAt && on) { navAt = page; nav.scrollLeft = on.offsetLeft + on.offsetWidth - nav.offsetLeft - nav.clientWidth + 20; }
   $('job').hidden = !running() || page === 'trips' || page === 'home' || (page === 'album' && job.step === 'gather') || (job.step === 'films' && where().id === job.album && (onFilms(page) || (page === 'album' && looking === 'album')));
   if (running() && job) $('job').replaceChildren(h('a', { href: job.trip === null ? '#trips' : link('home', job.trip) }, `${DOING[job.step]}${job.total ? ` ${job.done}/${job.total}` : ''}…`));
 }
