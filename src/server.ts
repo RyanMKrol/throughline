@@ -15,9 +15,10 @@ import { addDirection, addTheme, compare, directions, gate, reveal, unasked } fr
 import { markingOrder } from './marking.ts';
 import { act, pickerState, Refused, rev, setFrame, setVerdict, Stale, ungathered } from './picker.ts';
 import { editPlace, readOutings } from './places.ts';
-import { folderPath, next, planCopies, planFilmPreviews, planGather, planSteer, planLook, planPrepare, planSuggest, STEPS, type Step } from './plans.ts';
+import { folderPath, next, planCopies, planFilmPreviews, planGather, planSteer, planLook, planPrepare, planReady, planSuggest, STEPS, type Step } from './plans.ts';
 import { filmPath, isSetUp, keepFilm, looksFound, setFilmPhotos } from './previews.ts';
 import { FilmQueue } from './queue.ts';
+import { Preparer, readySecs } from './ready.ts';
 import { when } from './stages/look.ts';
 import { pageVersion } from './update.ts';
 
@@ -25,13 +26,22 @@ const FILES: Record<string, [string, string]> = { '/': ['index.html', 'text/html
 const SIZES = [360, 900, config.prepare.previewPx];
 
 /** The pages. Answers only to this Mac, and only to requests its own pages make. */
-export function serve(db: Db, log: Log, port: number = config.port, jobs = new Jobs(log), seen = { change: 0 }, copying = new Jobs(log)): Promise<Server> {
+export function serve(db: Db, log: Log, port: number = config.port, jobs = new Jobs(log), seen = { change: 0 }, copying = new Jobs(log), lightroom = new Jobs(log)): Promise<Server> {
+  // Lightroom's work and Claude's use nothing of each other's, so they run side by side.
   // Copying an album out is quick and only reads the originals, so it has a place of its own and never waits for Lightroom or Claude.
   // Picking or writing a theme sends Claude looking for photos that fit it, and so does giving it a direction. If something else is running, it starts after that.
   const lookNext = (trip: number) => { const step = ungathered(db, trip).length ? 'gather' : unasked(db, trip).length ? 'steer' : null; if (step && !jobs.busy) jobs.start({ step, trip, name: getRun(db, String(trip)).name }); };
-  // Film previews wait for that, as it is quicker and you may be waiting for it.
-  const queue = new FilmQueue(db, jobs);
-  jobs.onEnd = (job) => { queue.ended(job); if (job.trip !== null && job.state === 'done') lookNext(job.trip); queue.next(); };
+  const queue = new FilmQueue(db, lightroom), preparer = new Preparer(db, lightroom, queue);
+  lightroom.onEnd = (job) => { queue.ended(job); preparer.ended(job); queue.next(); preparer.next(); };
+  jobs.onEnd = (job) => {
+    if (job.step === 'prepare' || job.step === 'finish') { preparer.hold = null; preparer.next(); }
+    if (job.state !== 'done') return;
+    // As soon as a trip's photos are read, Lightroom starts on them in the background.
+    if (job.step === 'prepare') { const run = getRun(db, job.trip === null ? job.name : String(job.trip)); if (isSetUp()) preparer.set(run.id, true); }
+    if (job.trip !== null) lookNext(job.trip);
+  };
+  /** Lightroom's part of what the pages show: film previews being made, what waits, and the photos being got ready. */
+  const films = (trip?: number) => ({ filming: lightroom.current?.step === 'films' ? lightroom.current : null, queue: { ...queue.state, ready: trip ? preparer.state(trip) : null } });
   const server = createServer(async (req, res) => {
     const send = (code: number, body: unknown) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
     try {
@@ -51,9 +61,9 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         if (frame) return await sendPhoto((db.prepare('SELECT id FROM photo WHERE id = ?').get(frame[1]) as { id: string } | undefined)?.id, Number(frame[2]), true);
         const film = url.pathname.match(/^\/film\/(\w+)\/(\w+)\/(\d+)$/);
         if (film) return await sendPicture(filmPath(film[1], film[2]), `film-${film[1]}-${film[2]}`, Number(film[3]), 'private, max-age=600');
-        if (url.pathname === '/api/trips') return send(200, { trips: trips(), job: jobs.current, queue: queue.state, canChoose: process.platform === 'darwin', atLogin: process.platform === 'darwin' ? startsAtLogin() : null });
+        if (url.pathname === '/api/trips') return send(200, { trips: trips(), job: jobs.current, ...films(), canChoose: process.platform === 'darwin', atLogin: process.platform === 'darwin' ? startsAtLogin() : null });
         if (url.pathname === '/api/version') return send(200, { version: pageVersion() });
-        if (url.pathname === '/api/job') return send(200, { job: jobs.current, last: jobs.last, queue: queue.state, copy: copying.current });
+        if (url.pathname === '/api/job') return send(200, { job: jobs.current, last: jobs.last, lastFilms: lightroom.last?.step === 'films' ? lightroom.last : null, ...films(Number(url.searchParams.get('trip')) || undefined), copy: copying.current });
         if (url.pathname === '/api/state') return send(200, await state(url.searchParams.get('trip') ?? undefined));
         return send(404, { error: 'Not found' });
       }
@@ -64,7 +74,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       const b = await readJson(req), what = url.pathname.slice(5);
       if (what === 'login') { if (process.platform !== 'darwin') throw new Refused('This only works on a Mac.'); await setStartAtLogin(b.on === true); log.event('change', { what, on: b.on === true }); return send(200, { atLogin: startsAtLogin() }); }
       if (what === 'choose') return send(200, { folder: await chooseFolder() });
-      if (what === 'stop') { queue.stop(b.all === true); return send(200, { queue: queue.state }); }
+      if (what === 'stop') { if (b.films) queue.stop(b.all === true); else jobs.stop(); return send(200, { ok: true }); }
       if (what === 'folder') {
         const typed = String(b.folder ?? ''); if (!typed.trim()) throw new Refused('Choose a folder first.');
         const p = await planPrepare(typed), same = db.prepare('SELECT id, name FROM run WHERE folder = ?').get(p.folder);
@@ -87,10 +97,13 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           if (p.problem) throw new Refused(p.problem);
           queue.add(run.id, album, albumOf(run.id, album).shots, looks);
           log.event('change', { what: 'film-queue', add: album, whole: !!looks });
-          return send(200, { job: jobs.current, queue: queue.state });
+          return send(200, { job: jobs.current, ...films(run.id) });
         }
         const originals = step === 'finish' || step === 'prepare';
         if (what === 'run' && originals && copying.busy) throw new Refused('Wait until the album being copied is finished.');
+        if (what === 'run' && originals && lightroom.busy && lightroom.current!.step === 'films' && lightroom.current!.trip === run.id) throw new Refused('Wait until the film previews being made are finished, or stop them first.');
+        if (what === 'run' && step === 'ready') throw new Refused('Unknown step.');
+        if (what === 'run' && originals && !jobs.busy) await preparer.halt(run.id);
         if (what === 'run' && step === 'export') {
           if (jobs.busy && ['finish', 'prepare'].includes(jobs.current!.step)) throw new Refused(`Wait for ${jobs.current!.name} to finish first.`);
           const album = b.album ? Number(b.album) : undefined, p = await planCopies(db, run, undefined, album);
@@ -98,7 +111,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           return send(200, { copy: copying.start({ step, trip: run.id, name: run.name, album, title: p.albums.length === 1 ? p.albums[0].title : undefined }) });
         }
         if (what === 'run') return send(200, { job: jobs.start({ step, trip: run.id, name: run.name, folder: step === 'prepare' ? run.folder : undefined, albumsToo: step === 'finish' && b.albumsToo === true }) });
-        const p = step === 'prepare' ? await planPrepare(run.folder) : step === 'look' ? planLook(db, run) : step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'films' ? await planFilmPreviews(db, run, Number(b.album)) : step === 'finish' ? await planFinish(db, run) : await planCopies(db, run, undefined, b.album ? Number(b.album) : undefined);
+        const p = step === 'prepare' ? await planPrepare(run.folder) : step === 'look' ? planLook(db, run) : step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'films' ? await planFilmPreviews(db, run, Number(b.album)) : step === 'ready' ? planReady(db, run) : step === 'finish' ? await planFinish(db, run) : await planCopies(db, run, undefined, b.album ? Number(b.album) : undefined);
         return send(200, { lines: p.lines, problem: p.problem ?? null, albums: (p as { albums?: unknown[] }).albums?.length ?? 0 });
       }
       if (what === 'mark') {
@@ -119,7 +132,8 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           if (queue.making(Number(b.proposal), 'three')) throw new Refused('Wait until the previews being made are finished, or stop them first.');
           setFilmPhotos(db, Number(b.proposal), album.shots, (Array.isArray(b.shots) ? b.shots : []).map(Number));
         }
-      } else if (what === 'film-queue') { if (b.remove) queue.remove(Number(b.remove)); else queue.go(); } else return send(404, { error: 'Not found' });
+      } else if (what === 'ready') preparer.set(run.id, b.on === true);
+      else if (what === 'film-queue') { if (b.remove) queue.remove(Number(b.remove)); else queue.go(); } else return send(404, { error: 'Not found' });
       log.event('change', { what, ...(b.action ?? b.edit ?? { shot: b.shot, photo: b.photo, mark: b.mark, proposal: b.proposal, verdict: b.verdict }) });
       return send(200, what === 'mark' ? { ok: true } : await state(String(run.id)));
     } catch (e) {
@@ -169,15 +183,15 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
     if (g.hidden) { picker.proposals = picker.proposals.filter((p) => p.own || p.album); picker.leftovers = []; }
     const at = await copies(db, run, (stagesDone(run).export as { home?: string } | undefined)?.home ?? exportHome(run));
     return {
-      trips: runs, trip: { id: run.id, name: run.name, folder: run.folder }, job: jobs.current, copy: copying.current, queue: queue.state, done: stagesDone(run), config: { minMarks: config.taste.minMarks },
-      films: filmPack().films.map((f) => ({ name: f.name, kind: f.kind })), pack: filmPack().pack, looks: looksFound(db), lightroom: isSetUp(), filmSecs: { picture: Number((db.prepare("SELECT value FROM meta WHERE key = 'film-secs'").get() as { value: string } | undefined)?.value ?? 0.63), photo: config.lightroom.photoSecs },
+      trips: runs, trip: { id: run.id, name: run.name, folder: run.folder }, job: jobs.current, copy: copying.current, ...films(run.id), done: stagesDone(run), config: { minMarks: config.taste.minMarks },
+      films: filmPack().films.map((f) => ({ name: f.name, kind: f.kind })), pack: filmPack().pack, looks: looksFound(db), lightroom: isSetUp(), filmSecs: { picture: Number((db.prepare("SELECT value FROM meta WHERE key = 'film-secs'").get() as { value: string } | undefined)?.value ?? 0.63), photo: readySecs(db) },
       places: readOutings(db, run.id).map((o) => { const t = o.shots.map((s) => shots.find((x) => x.id === s)?.taken ?? null).filter((x) => x !== null); return { ...o, from: when(t[0] ?? null), to: when(t.at(-1) ?? null) }; }),
       marking: { ask: order.ask, enough: order.enough, order: order.order, marks: Object.fromEntries(shots.filter((s) => s.mark).map((s) => [s.id, s.mark])) },
       picker: { ...picker, proposals: picker.proposals.map((p) => ({ ...p, album: p.album && { ...p.album, copy: at.get(p.album.id) ?? null } })) }, gate: g, compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), rev: rev(db),
     };
   }
 
-  return new Promise((resolve, reject) => { server.once('error', (e: NodeJS.ErrnoException) => reject(e.code === 'EADDRINUSE' ? new Error(`Port ${port} is in use. The tool may already be open at http://localhost:${port}. To use another port, set ALBUMS_PORT.`) : e)); server.listen(port, '127.0.0.1', () => { resolve(server); queue.next(); }); });
+  return new Promise((resolve, reject) => { server.once('error', (e: NodeJS.ErrnoException) => reject(e.code === 'EADDRINUSE' ? new Error(`Port ${port} is in use. The tool may already be open at http://localhost:${port}. To use another port, set ALBUMS_PORT.`) : e)); server.listen(port, '127.0.0.1', () => { resolve(server); queue.next(); preparer.next(); }); });
 }
 
 async function readJson(req: IncomingMessage): Promise<any> {

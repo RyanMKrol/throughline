@@ -118,6 +118,10 @@ CREATE TABLE IF NOT EXISTS event (
 CREATE TABLE IF NOT EXISTS look (id TEXT PRIMARY KEY, name TEXT NOT NULL, grp TEXT NOT NULL, position INTEGER NOT NULL);
 -- The brightness every film of a photo starts from, so that films differ only by the film.
 CREATE TABLE IF NOT EXISTS film_base (photo_id TEXT PRIMARY KEY REFERENCES photo(id), base TEXT NOT NULL);
+-- Trips whose photos are all being made ready for films in the background. "on" is 0 once you pause it. problem says why it stopped.
+CREATE TABLE IF NOT EXISTS film_ready (run_id INTEGER PRIMARY KEY REFERENCES run(id) ON DELETE CASCADE, "on" INTEGER NOT NULL DEFAULT 1, problem TEXT NOT NULL DEFAULT '');
+-- Photos Lightroom couldn't make ready. The background leaves them; asking for film previews tries again.
+CREATE TABLE IF NOT EXISTS film_unready (photo_id TEXT PRIMARY KEY REFERENCES photo(id), problem TEXT NOT NULL);
 -- A photo with a film on it, made by Lightroom. The picture is films/<photo>/<look>.jpg. problem is set when it didn't work.
 CREATE TABLE IF NOT EXISTS film_render (
   photo_id TEXT NOT NULL REFERENCES photo(id), look_id TEXT NOT NULL,

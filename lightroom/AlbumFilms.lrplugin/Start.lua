@@ -6,7 +6,6 @@ Deleting job.lua stops it. See src/stages/films.ts for the other half. ]]
 
 local LrApplication = import 'LrApplication'
 local LrApplicationView = import 'LrApplicationView'
-local LrDevelopController = import 'LrDevelopController'
 local LrExportSession = import 'LrExportSession'
 local LrFileUtils = import 'LrFileUtils'
 local LrPathUtils = import 'LrPathUtils'
@@ -14,7 +13,7 @@ local LrSelection = import 'LrSelection'
 local LrTasks = import 'LrTasks'
 
 local CATALOG = "Album film previews.lrcat"
-local VERSION = 5 -- raise this with every change here, and in src/stages/films.ts
+local VERSION = 6 -- raise this with every change here, and in src/stages/films.ts
 -- Auto's changes to brightness are kept. The rest of what it does would mix with the film's own look.
 local KEEP = { "Exposure2012", "Highlights2012", "Shadows2012", "Whites2012", "Blacks2012" }
 local CLEAR = { "Contrast2012", "Vibrance", "Saturation" }
@@ -33,8 +32,7 @@ local function readJob(path)
 	if not LrFileUtils.exists(path) then return nil end
 	local make = loadstring(LrFileUtils.readFile(path) or "")
 	if not make then return nil end
-	if setfenv then setfenv(make, {}) end -- the job is only data
-	return make()
+	return make() -- the app writes it, and lua() in films.ts makes sure it is only data
 end
 
 local function change(catalog, name, what)
@@ -74,43 +72,20 @@ local function values(photo)
 	for _, k in ipairs(KEEP) do out[k] = s[k] or 0 end
 	return out
 end
-local function same(a, b) for _, k in ipairs(KEEP) do if a[k] ~= b[k] then return false end end return true end
 
--- Presses Auto once and reads what it chose. Auto only works on the photo open in Develop, and takes a moment.
-local function auto(catalog, photo)
-	LrApplicationView.switchToModule("develop")
-	catalog:setSelectedPhotos(photo, { photo })
-	for _ = 1, 60 do if LrApplicationView.getCurrentModuleName() == "develop" and catalog:getTargetPhoto() == photo then break end LrTasks.sleep(0.5) end
-	LrTasks.sleep(2)
-	local before, last, still = values(photo), nil, 0
-	LrDevelopController.setAutoTone()
-	for _ = 1, 40 do
-		LrTasks.sleep(0.5)
-		local now = values(photo)
-		still = (last and same(now, last) and not same(now, before)) and still + 1 or 0
-		last = now
-		if still >= 2 then return now end
-	end
-	return last -- Auto left it alone
-end
-
--- A full camera file takes seconds to draw for every film. Lightroom's own Smart Preview is the same raw
--- picture at 2560 pixels, so the films go on a copy of that. If it can't be made, the full file does the job.
-local function smaller(catalog, photo, path)
-	local to = LrPathUtils.removeExtension(path) .. "-small.dng"
-	local there = catalog:findPhotoByPath(to)
-	if there and LrFileUtils.exists(to) then return there end
+-- Lightroom's own Smart Preview: the same raw picture at 2560 pixels. A full camera file takes seconds to draw for every
+-- film, so the films go on a copy of this. With the Library showing it takes about a second, and in Develop about five.
+local function smaller(photo, to)
 	photo:buildSmartPreview()
 	local info
-	for _ = 1, 60 do
+	for _ = 1, 120 do
 		info = photo:getRawMetadata("smartPreviewInfo")
 		if info and info.smartPreviewPath then break end
-		LrTasks.sleep(0.5)
+		LrTasks.sleep(0.25)
 	end
 	assert(info and info.smartPreviewPath, "Lightroom made no Smart Preview")
-	if not LrFileUtils.exists(to) then assert(LrFileUtils.copy(info.smartPreviewPath, to), "could not copy the Smart Preview") end
-	change(catalog, "Add a small copy", function() there = there or catalog:addPhoto(to) end)
-	return assert(there or catalog:findPhotoByPath(to), "Lightroom could not open the small copy")
+	if LrFileUtils.exists(to) then LrFileUtils.delete(to) end
+	assert(LrFileUtils.copy(info.smartPreviewPath, to), "could not copy the Smart Preview")
 end
 
 -- Takes the app's own copies out of this catalog. The app deletes the files afterwards.
@@ -152,44 +127,73 @@ local function clear(catalog, folder)
 	error("Lightroom did not clear the photos. It may be asking you something")
 end
 
-local function run(catalog, job, stopped, note)
-	local photos = {}
-	for i, p in ipairs(job.photos) do
-		local photo = catalog:findPhotoByPath(p.path)
-		if not photo then
-			change(catalog, "Add a photo for film previews", function() photo = catalog:addPhoto(p.path) end)
-			photo = photo or catalog:findPhotoByPath(p.path)
-		end
-		photos[i] = assert(photo, "Lightroom could not open " .. p.path)
+-- A photo of a job as Lightroom has it, taking it in first if need be.
+local function open(catalog, p)
+	local photo = catalog:findPhotoByPath(p.path)
+	if not photo then
+		change(catalog, "Add a photo for film previews", function() photo = catalog:addPhoto(p.path) end)
+		photo = photo or catalog:findPhotoByPath(p.path)
 	end
-	local folder = {}
-	for i, p in ipairs(job.photos) do
+	return assert(photo, "Lightroom could not open " .. p.path)
+end
+
+-- The slow part, done once for each photo: Auto's brightness, a small raw copy, and a picture without a film.
+-- ready.txt is written last, and tells the app that the photo is done.
+local function ready(catalog, job, stopped)
+	LrApplicationView.switchToModule("library") -- everything here is several times slower in Develop
+	local fine = {}
+	local function to(p, name) return LrPathUtils.child(LrPathUtils.child(job.out, p.id), name) end
+	local function bad(p, why) write(to(p, "ready.err"), tostring(why)) end
+	for _, p in ipairs(job.photos) do
 		if stopped() then return end
-		folder[i] = LrPathUtils.child(job.out, p.id)
-		LrFileUtils.createAllDirectories(folder[i])
-		if not p.base then p.base = auto(catalog, photos[i]) end
-		for _, k in ipairs(CLEAR) do p.base[k] = 0 end
+		LrFileUtils.createAllDirectories(LrPathUtils.child(job.out, p.id))
+		local ok, why = LrTasks.pcall(function()
+			local photo = open(catalog, p)
+			if not p.base then
+				-- The last "true" makes Lightroom work the values out now. Without it they stay at 0.
+				change(catalog, "Auto", function() photo:applyDevelopSettings({ AutoTone = true }, "Auto", true) end)
+				p.base = values(photo)
+				for _, k in ipairs(KEEP) do assert(p.base[k] > -1000, "Lightroom's Auto gave no brightness") end
+			end
+			smaller(photo, LrPathUtils.removeExtension(p.path) .. "-small.dng")
+			-- Without a film: back to the camera's own starting profile, with the brightness changes.
+			local start = { Look = {}, ConvertToGrayscale = false }
+			for _, k in ipairs(KEEP) do start[k] = p.base[k] end
+			for _, k in ipairs(CLEAR) do start[k] = 0 end
+			change(catalog, "Brightness only", function() photo:applyDevelopSettings(start, "Brightness only") end)
+			fine[#fine + 1] = { p = p, photo = photo }
+		end)
+		if not ok then bad(p, why) end
 	end
-	for i, p in ipairs(job.photos) do
-		if stopped() then return end
-		local ok, small = LrTasks.pcall(smaller, catalog, photos[i], p.path)
-		if ok then photos[i] = small else note("using the full file: " .. tostring(small)) end
+	if #fine == 0 then return end
+	-- With the full files out of reach, Lightroom draws from its Smart Previews, which is four times as fast and looks the same.
+	-- They go back afterwards, because it can't be sure to clear a photo whose file is missing.
+	local photos, names = {}, {}
+	for i, f in ipairs(fine) do photos[i] = f.photo; names[i] = to(f.p, "base.jpg"); LrFileUtils.move(f.p.path, f.p.path .. ".away") end
+	local told = {}
+	local ok, why = LrTasks.pcall(pictures, photos, job, names, function(i, err)
+		told[i] = true
+		if err then return bad(fine[i].p, err) end
+		local lines = {}
+		for _, k in ipairs(KEEP) do lines[#lines + 1] = k .. "=" .. tostring(fine[i].p.base[k]) end
+		write(to(fine[i].p, "ready.txt"), table.concat(lines, "\n") .. "\n")
+	end)
+	for i, f in ipairs(fine) do
+		if LrFileUtils.exists(f.p.path .. ".away") then LrFileUtils.move(f.p.path .. ".away", f.p.path) end
+		if not ok and not told[i] then bad(f.p, why) end
 	end
+end
+
+-- Puts films on photos that are ready.
+local function run(catalog, job, stopped)
 	-- Away from Develop, so Lightroom isn't also redrawing every change on screen.
 	LrApplicationView.switchToModule("library")
+	local photos, folder = {}, {}
 	for i, p in ipairs(job.photos) do
-		if stopped() then return end
-		if p.picture then
-			-- Without a film: back to the camera's own starting profile, with the brightness changes.
-			local start = {}
-			for k, v in pairs(p.base) do start[k] = v end
-			start.Look = {}; start.ConvertToGrayscale = false
-			change(catalog, "Set the brightness", function() photos[i]:applyDevelopSettings(start, "Brightness only") end)
-			local lines = {}
-			for _, k in ipairs(KEEP) do lines[#lines + 1] = k .. "=" .. tostring(p.base[k]) end
-			write(LrPathUtils.child(folder[i], "base.txt"), table.concat(lines, "\n") .. "\n")
-			pictures({ photos[i] }, job, { LrPathUtils.child(folder[i], "base.jpg") }, function(_, why) assert(not why, why) end)
-		end
+		photos[i] = open(catalog, p)
+		folder[i] = LrPathUtils.child(job.out, p.id)
+		LrFileUtils.createAllDirectories(folder[i])
+		for _, k in ipairs(CLEAR) do p.base[k] = 0 end
 	end
 	-- One film at a time across all the photos, so a stopped run has whole films to compare.
 	for n, look in ipairs(job.looks) do
@@ -226,23 +230,22 @@ LrTasks.startAsyncTask(function()
 	local home = LrPathUtils.parent(catalog:getPath())
 	local jobPath, alivePath = LrPathUtils.child(home, "job.lua"), LrPathUtils.child(home, "alive.txt")
 	local last = "" -- the job already dealt with
-	local note = ""
 	local function say(state, id, why)
 		-- LrTasks.pcall, because Lightroom's file calls can pause, and Lua's own pcall doesn't allow that.
-		LrTasks.pcall(write, alivePath, "version=" .. VERSION .. "\nstate=" .. state .. "\njob=" .. (id or "") .. "\nnote=" .. (note:gsub("[\r\n]+", " ")) .. "\nerror=" .. (tostring(why or ""):gsub("[\r\n]+", " ")) .. "\n")
+		LrTasks.pcall(write, alivePath, "version=" .. VERSION .. "\nstate=" .. state .. "\njob=" .. (id or "") .. "\nerror=" .. (tostring(why or ""):gsub("[\r\n]+", " ")) .. "\n")
 	end
 	local state, id, why = "waiting", "", nil
 	while _G.albumFilms == mine do
 		local fine, job = LrTasks.pcall(readJob, jobPath)
 		if fine and job and job.id ~= last then
-			last, id, note = job.id, job.id, ""
+			last, id = job.id, job.id
 			-- Lightroom can be slow on one step, so this says it is alive all the while.
 			local working = true
 			LrTasks.startAsyncTask(function() while working do say("working", id) LrTasks.sleep(3) end end)
 			local function stopped() return _G.albumFilms ~= mine or not LrFileUtils.exists(jobPath) end
 			local ok, err
 			if job.clear then ok, err = LrTasks.pcall(clear, catalog, LrPathUtils.child(home, "photos"))
-			else ok, err = LrTasks.pcall(run, catalog, job, stopped, function(s) note = s end) end
+			else ok, err = LrTasks.pcall(job.ready and ready or run, catalog, job, stopped) end
 			working = false
 			state, why = ok and "done" or "failed", not ok and err or nil
 		end

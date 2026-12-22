@@ -9,10 +9,11 @@ import { finishTrip, planFinish } from './finish.ts';
 import { importAnswers, readAnswers } from './import.ts';
 import { Jobs } from './jobs.ts';
 import { Log } from './log.ts';
-import { n, next, planCopies, planFilmPreviews, planGather, planLook, planPrepare, planSteer, planSuggest } from './plans.ts';
+import { n, next, planCopies, planFilmPreviews, planGather, planLook, planPrepare, planReady, planSteer, planSuggest } from './plans.ts';
 import { serve } from './server.ts';
 import { wholeLooks } from './previews.ts';
 import { films } from './stages/films.ts';
+import { ready } from './stages/ready.ts';
 import { gather } from './stages/gather.ts';
 import { look } from './stages/look.ts';
 import { keepUpdated, supervise } from './update.ts';
@@ -30,13 +31,14 @@ const HELP = `Finds Instagram album ideas in a folder of holiday photos.
   suggest                   Claude learns your taste, then suggests and checks themes for albums.
   gather                    Claude finds every photo that could fit the themes you picked or wrote.
   steer                     Claude looks for more themes in the directions you gave on the Themes page.
+  ready                     Lightroom Classic gets every photo of the trip ready, so films are quick later. No Claude.
   films                     Lightroom Classic puts every film in your pack on three photos of an album. No Claude.
   export                    Copy the photos you chose for each album into folders, with film and edit notes.
   finish                    Move the trip's originals to the Bin. Your decisions and a picture of every photo are kept.
   status                    Show each trip and what to do next.
   import <file>             Load marks and places you already gave, matched by file name.
 
-  prepare, look, suggest, gather, steer, films, export, finish and import only show their plan until you add --go.
+  prepare, look, suggest, gather, steer, ready, films, export, finish and import only show their plan until you add --go.
 
   --go           do it
   --trip <name>  which trip (default: the newest)
@@ -97,12 +99,13 @@ async function main(): Promise<void> {
     for (const { name } of runs) { const r = getRun(db, name), done = stagesDone(r), shots = runShots(db, r.id); say(`${r.name}: ${n(shots.length, 'photo')} after grouping, ${shots.filter((s) => s.mark).length} marked`, `  finished: ${Object.entries(done).map(([k, v]) => `${k} (${v.at.slice(0, 16).replace('T', ' ')} UTC)`).join(', ') || 'nothing yet'}`, `  next: ${next(db, r).command}`); }
     return say(`Data: ${config.home}`, `Logs: ${paths.logs()}`);
   }
-  if (!['serve', 'look', 'suggest', 'gather', 'steer', 'films', 'export', 'finish', 'import'].includes(command)) throw new Error(`There is no command called "${command}". Run it with --help to see them all.`);
+  if (!['serve', 'look', 'suggest', 'gather', 'steer', 'films', 'ready', 'export', 'finish', 'import'].includes(command)) throw new Error(`There is no command called "${command}". Run it with --help to see them all.`);
   if (command === 'serve') {
-    const log = new Log('serve'), jobs = new Jobs(log), copying = new Jobs(log), seen = { change: 0 }, server = await serve(db, log, config.port, jobs, seen, copying);
+    const log = new Log('serve'), jobs = new Jobs(log), copying = new Jobs(log), lightroom = new Jobs(log), seen = { change: 0 }, server = await serve(db, log, config.port, jobs, seen, copying, lightroom);
     say('', `Open http://localhost:${(server.address() as { port: number }).port}`, 'Press Ctrl+C to stop.', `Logs: ${log.dir}`);
     for (const s of ['SIGINT', 'SIGTERM'] as const) process.once(s, () => { log.end('stopped'); process.exit(0); });
-    keepUpdated(log, () => !jobs.busy && !copying.busy && Date.now() - seen.change > 20_000, () => log.end('done', { why: 'restarting with a new version' }));
+    // Getting photos ready can take hours and carries on after a restart, so an update doesn't wait for it.
+    keepUpdated(log, () => !jobs.busy && !copying.busy && !(lightroom.busy && lightroom.current!.step !== 'ready') && Date.now() - seen.change > 20_000, () => log.end('done', { why: 'restarting with a new version' }));
     return;
   }
   const r = getRun(db, o.trip);
@@ -121,6 +124,11 @@ async function main(): Promise<void> {
     const a = albumNamed(), only = o.whole ? o.films?.split(',') ?? wholeLooks(db, a.id, a.film) : undefined;
     if (!o.go) { const p = await planFilmPreviews(db, r, a.id, only); return plan(...p.lines, ...(p.problem ? [p.problem] : [])); }
     return logged('films', (log) => films(db, log, r.id, a.id, undefined, only));
+  }
+  if (command === 'ready') {
+    const p = planReady(db, r);
+    if (p.problem) return say(p.problem);
+    return o.go ? logged('ready', (log) => ready(db, log, r.id)) : plan(...p.lines);
   }
   if (command === 'finish') {
     const p = await planFinish(db, r);

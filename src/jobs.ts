@@ -20,6 +20,7 @@ export class Jobs {
   /** The one before it. When one follows straight after another, this is how the pages learn how it ended. */
   last: Job | null = null;
   private child: ChildProcess | null = null;
+  private stopping: ChildProcess | null = null;
   /** Called after a step ends, once another could start. */
   onEnd: (job: Job) => void = () => {};
   constructor(private log: Log) {}
@@ -57,6 +58,8 @@ export class Jobs {
   /** Stops the step and any copy of Claude it started. Finished work is kept. */
   stop(): void {
     if (!this.child?.pid) throw new Refused('Nothing is running.');
+    if (this.stopping === this.child) return; // a second one would cut its tidying short
+    this.stopping = this.child;
     process.kill(-this.child.pid, 'SIGINT');
   }
 }

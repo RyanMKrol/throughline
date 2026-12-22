@@ -24,18 +24,19 @@ The tool was first called photo-album-picker. The data folder, the login file, t
 | `src/films.ts` | Film names, for Claude's written ideas |
 | `src/looks.ts` | Reads the film profiles installed on the Mac |
 | `src/previews.ts` | Which three photos show the films, what is made for those and for the whole album, what is shortlisted |
-| `src/queue.ts` | The albums waiting for film previews (`three`) or to be made whole in some films (`whole`), one after another. It shares the one place for a running step with `src/jobs.ts`, and lets Claude's quick searches go first |
+| `src/ready.ts`, `src/stages/ready.ts` | Getting every photo of a trip ready for films in the background: the order, what the pages show, when to try again. The second does one run of it, in batches of `batch` |
+| `src/queue.ts` | The albums waiting for film previews (`three`) or to be made whole in some films (`whole`), one after another. It stops a running `ready` to go first, and carries that on afterwards |
 | `src/stages/films.ts` | Has Lightroom Classic make the previews: writes a job, takes in the pictures. No Claude |
 | `lightroom/AlbumFilms.lrplugin` | The other half, which runs inside Lightroom Classic and does the job |
 | `src/export.ts`, `src/import.ts` | Album folders out; marks and places in |
 | `src/finish.ts` | Ends a trip: moves its originals to the Bin. The archive is the data folder itself: decisions, small pictures, film previews |
 | `src/server.ts`, `src/web/` | The pages. The address holds the page, the trip and the album, such as `#films/3/12`. `standing()` in `app.js` works out each album's step and whose turn it is, and `passed()` which steps have something in them. Set-up pages (`read`, `look`, `places`, `mark`, `ideas`) are once per trip and use the same side panel. `#home/3` opens whatever waits for the owner |
-| `src/jobs.ts` | Runs a step for the pages, as the same Terminal command in its own process. The server has two: one for everything, and one only for copying albums out, so that never waits for Lightroom |
+| `src/jobs.ts` | Runs a step for the pages, as the same Terminal command in its own process. The server has three, which never wait for each other: one for Claude's steps, one for Lightroom (`films` and `ready`), and one for copying albums out |
 | `src/update.ts` | Keeps the running copy on the newest `main`, and restarts it. Off unless `git config albums.autoupdate true` was run in that copy. The owner's copy has it on, so merging to `main` puts code on their Mac within minutes |
 | `src/login.ts` | Starts the pages at login, through a LaunchAgent. It only writes or removes that file, and never touches the running copy |
 | `src/plans.ts` | What a step would do, in words, for Terminal and the pages; what to do next |
 
-A **photo** is one picture, perhaps with two files (RAW+JPEG). A **shot** is one or more near-identical photos, and is what Claude sees and albums hold. A **run** is a trip. A **proposal** is a theme, and never changes. Claude suggested it, with example photos, or the owner wrote it (`axis` is `own`): then it has no examples of its own, and the closest fits stand in. The pages call it a theme. A **direction** is a way the owner asked Claude to look, and what comes of it has the axis `asked`. An **album** is a proposal that was picked. It starts empty and holds only what the owner chose. A **fit** is how well a shot suits a theme.
+A **photo** is one picture, perhaps with two files (RAW+JPEG). A **shot** is one or more near-identical photos, and is what Claude sees and albums hold. A **run** is a trip. A **proposal** is a theme, and never changes. Claude suggested it, with example photos, or the owner wrote it (`axis` is `own`): then it has no examples of its own, and the closest fits stand in. The pages call it a theme. A **direction** is a way the owner asked Claude to look, and what comes of it has the axis `asked`. An **album** is a proposal that was picked. It starts empty and holds only what the owner chose. A **fit** is how well a shot suits a theme. A photo is **ready** when its small raw copy (`raw/<photo>.dng` in the data folder) and its brightness are both there: then a film picture takes under a second.
 
 ## Rules that must hold
 
@@ -52,8 +53,9 @@ A **photo** is one picture, perhaps with two files (RAW+JPEG). A **shot** is one
 11. The owner chooses the photos. Claude suggests and sorts, and never fills an album. It never rewrites, scores or corrects a theme the owner wrote.
 12. No film is marked as a favourite or chosen in advance. The owner picks from the previews.
 13. The plug-in works only in the catalog named `Album film previews.lrcat`, so it can't touch the owner's own.
-14. Use model aliases (`opus`), not versions.
-15. On a new trip Claude's themes stay hidden until the owner has written `ownFirst` of their own and asked to see them (`gate` in `src/ideas.ts`). The server leaves them out of what it sends, so no page, count or message may hint at them. Until then `readVerdicts` leaves out the owner's own themes for that trip, so neither side leads the other.
+14. Getting photos ready only ever holds up film previews. Nothing else may wait for it, film previews always go before it, and it never reopens Lightroom after the owner quit it.
+15. Use model aliases (`opus`), not versions.
+16. On a new trip Claude's themes stay hidden until the owner has written `ownFirst` of their own and asked to see them (`gate` in `src/ideas.ts`). The server leaves them out of what it sends, so no page, count or message may hint at them. Until then `readVerdicts` leaves out the owner's own themes for that trip, so neither side leads the other.
 
 ## What the trials taught
 
@@ -70,9 +72,13 @@ Not yet known: how well marks from one trip carry over to another.
 
 - A film is put on with `applyDevelopSettings` and the whole `Look` table from its profile. The name or UUID alone does nothing.
 - The colour table's name in a pack file is made up. Lightroom knows the table by the MD5 of its bytes, and ignores any other name without an error, leaving only the film's sliders. `tableName` works it out.
-- Auto works only on the photo open in Develop, and takes a moment. Only its brightness changes are kept.
+- Auto works with the Library showing: `applyDevelopSettings({ AutoTone = true }, name, true)`. The last `true` is essential, or the values stay at 0. It takes 0.2 seconds, against 3.7 in Develop, and average lightness differs by at most 2.4 of 255. Only its brightness changes are kept.
+- Smart Previews take about 1 second each with the Library showing, and about 5 in Develop. More than one at a time doesn't help.
+- When a full file is moved away, Lightroom draws from its Smart Preview: 0.4 seconds a picture against 2, and the same pixels as from a small copy. The files go back before `clear()`, because removing photos whose files are missing hasn't been tried.
 - Films go on a copy of Lightroom's Smart Preview, not the full file: about 7 minutes for 207 films on three photos, against about 37. It is still raw data (16-bit, lightly compressed), only 2560 pixels wide, so the film is applied before anything becomes a JPEG. Compared on 40 films and four photos at 1620 pixels: no colour or brightness change could be seen, the average shift was at most 0.3 in lightness, and each small picture was closer to its own film on the full file than to any other, 160 times out of 160. A few near-twin films differ by about as much as the small copy does, so a preview can't settle a choice between those.
-- The plug-in readies every photo of a job before it makes the first picture, about 13 seconds each. So a whole album goes in jobs of `batch` photos, or the app would think Lightroom had stalled.
+- Getting a photo ready takes about 3 seconds. It goes in jobs of `batch` photos, so a stop loses little, the app never thinks Lightroom has stalled, and the Mac gets a rest between them: Lightroom uses most of the processor meanwhile.
+- It stays behind other windows while it opens, imports, exports and clears. Quitting it brings it to the front with a question, so the app never quits it.
+- `setfenv` doesn't exist in its Lua. The job file is only data because `lua()` escapes everything in it.
 - Lightroom loads the plug-in only when it draws a menu that names it. The File entry makes it start in every view, even with Lightroom in the background.
 - After each run `clear()` takes the photos out of the previews catalog, and `clearUp()` deletes the app's copies. `removeFromCatalog` removes only what is selected, so it needs the Library grid on All Photographs. For a moment afterwards Lightroom still lists the removed photos, with no path.
 - Free disk space comes from macOS's "important usage" figure (`disk.free`). `statfs` and `df` leave out space macOS can free, so they can be far too low.
