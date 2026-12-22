@@ -57,7 +57,7 @@ test('the three photos: a typical one, then the ones least like it', () => {
   assert.deepEqual(contrasting(shots.slice(0, 2), 3).length, 2); assert.equal(contrasting(shots, 3, [2])[0], 2); assert.deepEqual(contrasting([], 3), []);
 });
 
-// The rest runs the real plug-in against a stand-in for Lightroom, which needs Lua.
+// Most of the rest runs the real plug-in against a stand-in for Lightroom, which needs Lua.
 const skip = spawnSync('lua5.1', ['-v']).error ? 'lua5.1 is not installed' : false;
 const fake = fileURLToPath(new URL('./lightroom/fake.lua', import.meta.url)), alive = join(config.lightroom.folder, 'alive.txt');
 let child: ChildProcess | null = null;
@@ -71,7 +71,7 @@ const db = openDb(), log = new Log('test', true), folder = join(home, 'photos');
 let run = 0, proposal = 0, album = 0;
 const previews = () => pickerState(db, run).proposals[0].album!.previews, chosen = () => pickerState(db, run).proposals[0].album!.shots;
 
-test('films: every film on three photos, with the same brightness under each', { skip }, async () => {
+test('films: says what is missing before it can start', async () => {
   mkdirSync(folder); for (let i = 0; i < 5; i++) await photo(join(folder, `F${i}.jpg`), { seed: 40 + i * 9, minute: i * 10 });
   run = await prepare(db, log, folder, 'films'); const shots = runShots(db, run).map((s) => s.id);
   proposal = Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?,'A','colour',1,0,?)").run(run, JSON.stringify({ films: [{ film: 'Kodak Gold 200' }] })).lastInsertRowid);
@@ -81,6 +81,9 @@ test('films: every film on three photos, with the same brightness under each', {
   for (const s of shots) act(db, { do: 'add', album, shot: s }, rev(db));
   assert.match((await planFilms(db, run, proposal)).problem!, /one-off setup/); mkdirSync(config.lightroom.folder, { recursive: true }); writeFileSync(catalogPath(), '');
   assert.equal(previews().status, 'none'); assert.equal(toMake(await planFilms(db, run, proposal)), 9);
+});
+
+test('films: every film on three photos, with the same brightness under each', { skip }, async () => {
   await films(db, log, run, proposal, lightroom());
   const v = previews(); assert.equal(v.status, 'ready'); assert.equal(v.made, 9);
   for (const p of v.photos) { assert.deepEqual(p.base, { Exposure2012: 0.4, Highlights2012: -20, Shadows2012: 15, Whites2012: 0, Blacks2012: 0 }); assert.ok(existsSync(filmPath(p.photo, 'base'))); assert.equal((await sharp(filmPath(p.photo, p.done[0])).metadata()).format, 'jpeg'); }
