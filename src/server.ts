@@ -9,6 +9,7 @@ import { chooseFolder, Jobs } from './jobs.ts';
 import { previewPath, writeAtomic } from './images.ts';
 import type { Log } from './log.ts';
 import { setStartAtLogin, startsAtLogin } from './login.ts';
+import { planFinish } from './finish.ts';
 import { addDirection, addTheme, compare, directions, gate, reveal, unasked } from './ideas.ts';
 import { markingOrder } from './marking.ts';
 import { act, pickerState, Refused, rev, setFrame, setVerdict, Stale, ungathered } from './picker.ts';
@@ -74,9 +75,10 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       const run = getRun(db, String(b.trip));
       if (what === 'plan' || what === 'run') {
         const step = b.step as Step; if (!STEPS.includes(step)) throw new Refused('Unknown step.');
-        if (what === 'run') return send(200, { job: jobs.start({ step, trip: run.id, name: run.name, folder: step === 'prepare' ? run.folder : undefined, album: step === 'films' ? Number(b.album) : undefined }) });
-        const p = step === 'prepare' ? await planPrepare(run.folder) : step === 'look' ? planLook(db, run) : step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'films' ? await planFilmPreviews(db, run, Number(b.album)) : await planCopies(db, run);
-        return send(200, { lines: p.lines, problem: p.problem ?? null });
+        if (what === 'run' && step === 'finish' && b.sure !== true) throw new Refused('Say that your albums are in Lightroom first.');
+        if (what === 'run') return send(200, { job: jobs.start({ step, trip: run.id, name: run.name, folder: step === 'prepare' ? run.folder : undefined, album: step === 'films' ? Number(b.album) : undefined, albumsToo: step === 'finish' && b.albumsToo === true }) });
+        const p = step === 'prepare' ? await planPrepare(run.folder) : step === 'look' ? planLook(db, run) : step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'films' ? await planFilmPreviews(db, run, Number(b.album)) : step === 'finish' ? await planFinish(db, run) : await planCopies(db, run);
+        return send(200, { lines: p.lines, problem: p.problem ?? null, albums: (p as { albums?: unknown[] }).albums?.length ?? 0 });
       }
       if (what === 'mark') {
         if (![null, 'yes', 'maybe', 'no'].includes(b.mark)) throw new Refused('Unknown mark.');
@@ -126,7 +128,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       const t = db.prepare('SELECT MIN(p.taken) a, MAX(p.taken) b, COUNT(*) n FROM run_shot x JOIN shot s ON s.id = x.shot_id JOIN photo p ON p.id = s.lead_id WHERE x.run_id = ?').get(r.id) as { a: number | null; b: number | null; n: number };
       const covers = (db.prepare("SELECT x.shot_id id FROM run_shot x LEFT JOIN taste t ON t.shot_id = x.shot_id WHERE x.run_id = ? ORDER BY t.mark = 'yes' DESC, t.predicted DESC, x.position LIMIT 4").all(r.id) as { id: number }[]).map((x) => x.id);
       const picked = (db.prepare('SELECT COUNT(*) n FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ?').get(r.id) as { n: number }).n;
-      return { id: r.id, name: r.name, folder: r.folder, photos: (stagesDone(r).prepare as { photos?: number } | undefined)?.photos ?? t.n, from: when(t.a), to: when(t.b), covers, picked, next: next(db, r).words };
+      return { id: r.id, name: r.name, folder: r.folder, photos: (stagesDone(r).prepare as { photos?: number } | undefined)?.photos ?? t.n, from: when(t.a), to: when(t.b), covers, picked, finished: !!stagesDone(r).finish, next: next(db, r).words };
     });
   }
 

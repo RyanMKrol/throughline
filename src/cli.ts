@@ -5,6 +5,7 @@ import { bool, Claude, obj, PlanLimit } from './claude.ts';
 import { config, paths } from './config.ts';
 import { finishStage, getRun, openDb, runShots, stagesDone } from './db.ts';
 import { exportAlbum } from './export.ts';
+import { finishTrip, planFinish } from './finish.ts';
 import { importAnswers, readAnswers } from './import.ts';
 import { Jobs } from './jobs.ts';
 import { Log } from './log.ts';
@@ -30,15 +31,18 @@ const HELP = `Finds Instagram album ideas in a folder of holiday photos.
   steer                     Claude looks for more themes in the directions you gave on the Themes page.
   films                     Lightroom Classic puts every film in your pack on three photos of an album. No Claude.
   export                    Copy the photos you chose for each album into folders, with film and edit notes.
+  finish                    Move the trip's originals to the Bin. Your decisions and a picture of every photo are kept.
   status                    Show each trip and what to do next.
   import <file>             Load marks and places you already gave, matched by file name.
 
-  prepare, look, suggest, gather, steer, films, export and import only show their plan until you add --go.
+  prepare, look, suggest, gather, steer, films, export, finish and import only show their plan until you add --go.
 
   --go           do it
   --trip <name>  which trip (default: the newest)
   --album <name> which album, for films
   --name <name>  name for a new trip (default: the folder's name)
+  --sure         for finish: your albums are in Lightroom, and the originals are safe somewhere else
+  --albums-too   for finish: move the copied album folders to the Bin as well
   --to <folder>  where export puts albums (default: ~/Pictures/Photo albums/<trip>)
 `;
 const run = promisify(execFile);
@@ -63,7 +67,7 @@ async function logged(command: string, work: (log: Log) => Promise<void>): Promi
 const spent = (log: Log, c: Claude) => log.event('claude-total', c.used, `${n(c.used.calls, 'call')}, ${n(c.used.cached, 'answer')} reused, ${c.used.tokensIn.toLocaleString('en-GB')} tokens in, ${c.used.tokensOut.toLocaleString('en-GB')} out`);
 
 async function main(): Promise<void> {
-  const { values: o, positionals: [command, target] } = parseArgs({ allowPositionals: true, options: { go: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, trip: { type: 'string' }, album: { type: 'string' }, name: { type: 'string' }, to: { type: 'string' } } });
+  const { values: o, positionals: [command, target] } = parseArgs({ allowPositionals: true, options: { go: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, trip: { type: 'string' }, album: { type: 'string' }, name: { type: 'string' }, to: { type: 'string' }, sure: { type: 'boolean' }, 'albums-too': { type: 'boolean' } } });
   if (!command || o.help) return say(HELP);
   if (command === 'serve' && !process.env.ALBUMS_SERVING) return supervise();
   const needs = (what: string) => { if (!target) throw new Error(`Say which ${what}: npm run albums -- ${command} <${what}>`); return target; };
@@ -91,7 +95,7 @@ async function main(): Promise<void> {
     for (const { name } of runs) { const r = getRun(db, name), done = stagesDone(r), shots = runShots(db, r.id); say(`${r.name}: ${n(shots.length, 'photo')} after grouping, ${shots.filter((s) => s.mark).length} marked`, `  finished: ${Object.entries(done).map(([k, v]) => `${k} (${v.at.slice(0, 16).replace('T', ' ')} UTC)`).join(', ') || 'nothing yet'}`, `  next: ${next(db, r).command}`); }
     return say(`Data: ${config.home}`, `Logs: ${paths.logs()}`);
   }
-  if (!['serve', 'look', 'suggest', 'gather', 'steer', 'films', 'export', 'import'].includes(command)) throw new Error(`There is no command called "${command}". Run it with --help to see them all.`);
+  if (!['serve', 'look', 'suggest', 'gather', 'steer', 'films', 'export', 'finish', 'import'].includes(command)) throw new Error(`There is no command called "${command}". Run it with --help to see them all.`);
   if (command === 'serve') {
     const log = new Log('serve'), jobs = new Jobs(log), seen = { change: 0 }, server = await serve(db, log, config.port, jobs, seen);
     say('', `Open http://localhost:${(server.address() as { port: number }).port}`, 'Press Ctrl+C to stop.', `Logs: ${log.dir}`);
@@ -111,6 +115,12 @@ async function main(): Promise<void> {
     if (!a) throw new Error(`Say which album with --album. ${albums.length ? `You have: ${albums.map((x) => x.title).join(', ')}` : 'You have none yet.'}`);
     if (!o.go) { const p = await planFilmPreviews(db, r, a.id); return plan(...p.lines, ...(p.problem ? [p.problem] : [])); }
     return logged('films', (log) => films(db, log, r.id, a.id));
+  }
+  if (command === 'finish') {
+    const p = await planFinish(db, r);
+    if (p.problem || !o.go) return p.problem ? say(...p.lines, p.problem) : plan(...p.lines, 'It also needs --sure, which says your albums are in Lightroom and the originals are safe somewhere else.');
+    if (!o.sure) throw new Error('Add --sure once your albums are in Lightroom and the originals are safe somewhere else, such as Photos.');
+    return logged('finish', (log) => finishTrip(db, log, r.id, !!o['albums-too']));
   }
   if (command === 'export') {
     const { home, albums, lines, problem } = await planCopies(db, r, o.to);

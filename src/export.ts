@@ -1,4 +1,4 @@
-import { constants, existsSync, readFileSync } from 'node:fs';
+import { constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { copyFile, mkdir, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
@@ -18,6 +18,12 @@ interface Manifest { tool: string; album: number; trip: string; title: string; f
 
 function readManifest(dir: string): Manifest | null {
   try { const m = JSON.parse(readFileSync(join(dir, 'album.json'), 'utf8')); return m.tool === 'photo-album-picker' ? m : null; } catch { return null; }
+}
+
+/** Is this album in its folder, whole, exactly as it stands now? */
+export function copiedOut(p: AlbumPlan, run: Run): boolean {
+  const m = readManifest(p.dir), want = p.items.flatMap((i) => i.files);
+  return !!m?.complete && m.album === p.id && m.trip === run.name && m.files.length === want.length && want.every((w) => m.files.some((f) => f.file === w.to && f.from === w.fingerprint) && statSync(join(p.dir, w.to), { throwIfNoEntry: false })?.size === w.bytes);
 }
 
 export async function planExport(db: Db, run: Run, home: string): Promise<AlbumPlan[]> {

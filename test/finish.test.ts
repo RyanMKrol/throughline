@@ -1,0 +1,81 @@
+import { home, photo } from './helpers.ts';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+const { getRun, openDb, runShots, stagesDone, finishStage } = await import('../src/db.ts');
+const { exportAlbum, planExport } = await import('../src/export.ts');
+const { bin, finishTrip, planFinish } = await import('../src/finish.ts');
+const { previewPath } = await import('../src/images.ts');
+const { Jobs } = await import('../src/jobs.ts');
+const { Log } = await import('../src/log.ts');
+const { act, pickerState, rev } = await import('../src/picker.ts');
+const { prepare } = await import('../src/stages/prepare.ts');
+const { serve } = await import('../src/server.ts');
+
+const db = openDb(), log = new Log('test', true), trash = join(home, 'Bin'); mkdirSync(trash);
+const out = join(home, 'albums');
+let binned: string[] = [], put = 0, last = '';
+bin.move = async (all) => { for (const p of all) { binned.push(p); renameSync(p, last = join(trash, `${++put}`)); } };
+
+/** A trip of three photos, with one album of two of them. */
+async function trip(name: string, seed: number) {
+  const folder = join(home, name); mkdirSync(join(folder, 'day 2'), { recursive: true }); binned = [];
+  for (let i = 0; i < 3; i++) await photo(join(folder, i === 2 ? 'day 2' : '', `F${i}.jpg`), { seed: seed + i * 9, minute: i * 70 });
+  writeFileSync(join(folder, '.DS_Store'), '');
+  const id = await prepare(db, log, folder, name), detail = { films: [], fixes: [], lookInWords: '', pack: '' };
+  const proposal = Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?, ?, 'colour', 1, 0, ?)").run(id, `Album of ${name}`, JSON.stringify(detail)).lastInsertRowid);
+  act(db, { do: 'pick', proposal }, rev(db));
+  const album = pickerState(db, id).proposals[0].album!.id, shots = runShots(db, id);
+  for (const s of shots.slice(0, 2)) act(db, { do: 'add', album, shot: s.id }, rev(db));
+  const run = () => getRun(db, name), copy = async () => { for (const p of await planExport(db, run(), out)) await exportAlbum(log, run(), p); finishStage(db, id, 'export', { albums: 1, home: out }); };
+  return { folder, id, album, shots, run, copy };
+}
+
+test('finish: not before every chosen photo is copied out, as the album stands now', async () => {
+  const t = await trip('waits', 100);
+  assert.match((await planFinish(db, t.run())).problem!, /not copied out/); await assert.rejects(finishTrip(db, log, t.id, false), /not copied out/);
+  await t.copy(); assert.equal((await planFinish(db, t.run())).problem, undefined);
+  act(db, { do: 'add', album: t.album, shot: t.shots[2].id }, rev(db)); assert.match((await planFinish(db, t.run())).problem!, /changed since/);
+  assert.deepEqual(binned, []); assert.ok(existsSync(join(t.folder, 'F0.jpg')));
+  // Moved, then stopped before it was written down: running it again just finishes.
+  await t.copy(); await bin.move([t.folder]); await finishTrip(db, log, t.id, false); assert.ok(stagesDone(t.run()).finish); assert.equal(binned.length, 1);
+});
+
+test('finish: the folder goes, the pictures and decisions stay, and the album copies stay unless you say so', async () => {
+  const t = await trip('whole', 200); await t.copy();
+  await finishTrip(db, log, t.id, false); const was = last;
+  assert.deepEqual(binned, [t.folder]); assert.equal((stagesDone(t.run()).finish as unknown as { files: number }).files, 3);
+  assert.ok(t.shots.every((s) => existsSync(previewPath(s.lead)))); assert.equal(pickerState(db, t.id).proposals[0].album!.shots.length, 2); assert.ok(existsSync(join(out, 'Album of whole')));
+  assert.match((await planFinish(db, t.run())).problem!, /already finished/);
+  // Put back, the trip can be read again and is no longer finished. Half put back, it can't, because it would lose photos.
+  mkdirSync(t.folder); renameSync(join(was, 'F0.jpg'), join(t.folder, 'F0.jpg')); await assert.rejects(prepare(db, log, t.folder, 'whole'), /originals went to the Bin/); assert.equal(runShots(db, t.id).length, 3);
+  renameSync(join(was, 'F1.jpg'), join(t.folder, 'F1.jpg')); renameSync(join(was, 'day 2'), join(t.folder, 'day 2')); await prepare(db, log, t.folder, 'whole'); assert.equal(stagesDone(t.run()).finish, undefined);
+  binned = []; await finishTrip(db, log, t.id, true).catch((e) => assert.fail(e)); assert.equal(binned.length, 2); assert.ok(!existsSync(join(out, 'Album of whole')));
+});
+
+test('finish: anything the tool did not read, or that changed, stays where it is', async () => {
+  const t = await trip('mixed', 300); await t.copy();
+  writeFileSync(join(t.folder, 'film.mov'), 'a video'); const two = join(t.folder, 'day 2', 'F2.jpg');
+  const bytes = (await import('node:fs')).readFileSync(two); bytes[bytes.length - 40] ^= 1; writeFileSync(two, bytes); // same size, different inside
+  assert.match((await planFinish(db, t.run())).lines.join(' '), /film\.mov/);
+  await finishTrip(db, log, t.id, false);
+  assert.deepEqual(binned.sort(), [join(t.folder, 'F0.jpg'), join(t.folder, 'F1.jpg')]); assert.ok(existsSync(two) && existsSync(join(t.folder, 'film.mov')));
+});
+
+test('finish: a photo shared with an unfinished trip stays, and a stopped move carries on', async () => {
+  const t = await trip('shared', 400); await t.copy();
+  const other = await prepare(db, log, t.folder, 'other'); assert.match((await planFinish(db, t.run())).problem!, /other uses some of the same/);
+  db.prepare('DELETE FROM run_shot WHERE run_id = ?').run(other); writeFileSync(join(t.folder, 'notes.txt'), 'x');
+  const move = bin.move; bin.move = async (all) => { await move(all.slice(0, 1)); throw new Error('the Bin is full'); };
+  await assert.rejects(finishTrip(db, log, t.id, false), /the Bin is full/); assert.equal(stagesDone(t.run()).finish, undefined);
+  bin.move = move; await finishTrip(db, log, t.id, false); assert.equal(binned.length, 3); assert.deepEqual(readdirSync(t.folder).sort(), ['.DS_Store', 'day 2', 'notes.txt']);
+});
+
+test('finish: the page has to say the albums are in Lightroom', async () => {
+  const t = await trip('page', 500), jobs = new Jobs(log), s = await serve(db, log, 0, jobs), port = (s.address() as { port: number }).port;
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/api/run`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trip: t.id, step: 'finish' }) });
+    assert.equal(r.status, 400); assert.match(((await r.json()) as { error: string }).error, /in Lightroom first/); assert.equal(jobs.busy, false);
+  } finally { s.closeAllConnections(); s.close(); }
+});

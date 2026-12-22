@@ -27,6 +27,7 @@ The tool was first called photo-album-picker. The data folder, the login file, t
 | `src/stages/films.ts` | Has Lightroom Classic make the previews: writes a job, takes in the pictures. No Claude |
 | `lightroom/AlbumFilms.lrplugin` | The other half, which runs inside Lightroom Classic and does the job |
 | `src/export.ts`, `src/import.ts` | Album folders out; marks and places in |
+| `src/finish.ts` | Ends a trip: moves its originals to the Bin. The archive is the data folder itself: decisions, small pictures, film previews |
 | `src/server.ts`, `src/web/` | The pages. The address holds the page and the trip, such as `#albums/3` |
 | `src/jobs.ts` | Runs a step for the pages, as the same Terminal command in its own process |
 | `src/update.ts` | Keeps the running copy on the newest `main`, and restarts it. Off unless `git config albums.autoupdate true` was run in that copy. The owner's copy has it on, so merging to `main` puts code on their Mac within minutes |
@@ -37,7 +38,7 @@ A **photo** is one picture, perhaps with two files (RAW+JPEG). A **shot** is one
 
 ## Rules that must hold
 
-1. Originals are read-only. Nothing may write, rename or delete outside the data folder, the export folder and `Album film previews` in Pictures, except the one login file in `src/login.ts`.
+1. Originals are read-only. Nothing may write, rename or delete outside the data folder, the export folder and `Album film previews` in Pictures, except the one login file in `src/login.ts`. The one exception is `src/finish.ts`: when the owner presses it, and has said the albums are in Lightroom, a trip's originals go to the Bin. It never deletes them, and leaves anything the tool didn't read, or that changed since.
 2. A shot is in at most one album. `album_shot.shot_id` is the primary key, so the database enforces it. Only choosing a photo takes it: picking a theme doesn't. What is free is worked out from that table and never stored.
 3. Album changes go through `act()`: one transaction, refused when the page is out of date, with a snapshot for undo. Posted albums are locked.
 4. No metadata or coordinates leave the Mac, in pictures or in text.

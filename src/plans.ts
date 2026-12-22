@@ -14,11 +14,11 @@ import { placeGroups } from './stages/suggest.ts';
 
 /** What each step would do, in words. Terminal and the pages show the same plan before anything runs. */
 export interface Plan { lines: string[]; problem?: string }
-export const STEPS = ['prepare', 'look', 'suggest', 'gather', 'steer', 'films', 'export'] as const;
+export const STEPS = ['prepare', 'look', 'suggest', 'gather', 'steer', 'films', 'export', 'finish'] as const;
 export type Step = (typeof STEPS)[number];
 
 export const n = (x: number, one: string, many = `${one}s`) => `${x.toLocaleString('en-GB')} ${x === 1 ? one : many}`;
-export const gb = (b: number) => `${(b / 1e9).toFixed(1)} GB`;
+export const gb = (b: number) => (b < 1e8 ? `${Math.ceil(b / 1e6)} MB` : `${(b / 1e9).toFixed(1)} GB`);
 
 /** A folder as you would type or paste it: ~ for home, and the quotes Finder and Terminal add. */
 export const folderPath = (typed: string) => resolve(typed.trim().replace(/^(['"])(.*)\1$/, '$2').replace(/^~(?=\/|$)/, homedir()));
@@ -86,5 +86,7 @@ export function next(db: Db, r: Run): { command: string; words: string } {
   if (g.hidden) return g.have < g.need ? { command: `serve, then write your own themes (${g.have} of ${g.need})`, words: `write ${n(g.need - g.have, 'theme')} of your own` } : { command: "serve, then see Claude's themes", words: "see Claude's themes" };
   const [picked, chosen] = (["", ' AND a.id IN (SELECT album_id FROM album_shot)'] as const).map((and) => (db.prepare(`SELECT COUNT(*) n FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? AND a.status = 'picked'${and}`).get(r.id) as { n: number }).n);
   if (picked && !chosen) return { command: 'serve, then choose photos for your albums', words: 'choose photos for your albums' };
+  if (done.finish) return { command: 'nothing, this trip is finished', words: 'nothing, this trip is finished' };
+  if (picked && done.export) return { command: 'finish', words: 'finish the trip, once the albums are in Lightroom' };
   return picked ? { command: 'export --go', words: 'copy your albums out for Lightroom' } : { command: 'serve, then pick themes', words: 'pick themes' };
 }

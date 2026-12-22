@@ -2,7 +2,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { config } from '../config.ts';
-import { finishStage, type Db, type Facts } from '../db.ts';
+import { finishStage, stagesDone, type Db, type Facts, type Run } from '../db.ts';
 import { bestBySharpness, groupPhotos } from '../group.ts';
 import { fingerprint, HEIC, isCloudOnly, isPhoto, PLAIN, preparePhoto, previewPath, RAW } from '../images.ts';
 import { pool, type Log } from '../log.ts';
@@ -39,6 +39,9 @@ export async function prepare(db: Db, log: Log, folder: string, name: string): P
   for (const p of found.cloudOnly) log.event('skipped', { file: p, why: 'only in iCloud, not downloaded' });
   if (!found.photos.length) throw new Error(`No photos found in ${folder}`);
 
+  // Reading what is left of a finished trip's folder would drop every photo that went to the Bin.
+  const before = db.prepare('SELECT * FROM run WHERE name = ?').get(name) as Run | undefined, had = before && stagesDone(before) as { finish?: object; prepare?: { photos: number } };
+  if (had?.finish && found.photos.length < (had.prepare?.photos ?? 0)) throw new Refused("This trip is finished, and its originals went to the Bin. Put them back in the folder first, or it would lose those photos.");
   const failed: { file: string; error: string }[] = [];
   const ids = await log.stage('read photos', (progress) => pool(found.photos, config.prepare.workers * 2, async (p): Promise<string | null> => {
     try {
@@ -83,6 +86,7 @@ export async function prepare(db: Db, log: Log, folder: string, name: string): P
     return id;
   })();
   saveOutings(db, runId);
+  if (had?.finish) db.prepare("UPDATE run SET stages = json_remove(stages, '$.finish') WHERE id = ?").run(runId);
   finishStage(db, runId, 'prepare', { photos: photos.length, shots: groups.length, skipped: failed.length + found.cloudOnly.length });
   const gps = photos.filter((p) => p.lat !== null).length;
   log.event('prepared', { photos: photos.length, afterGrouping: groups.length, withGps: gps, outings: (db.prepare('SELECT COUNT(*) n FROM outing WHERE run_id = ?').get(runId) as { n: number }).n, skipped: failed.length + found.cloudOnly.length });

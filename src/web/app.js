@@ -67,7 +67,7 @@ async function post(what, body) {
 }
 
 // ---- running a step ----
-const DOING = { prepare: 'Reading the photos', look: 'Claude is looking', suggest: 'Finding albums', gather: 'Finding photos', steer: 'Finding more themes', films: 'Making film previews', export: 'Copying albums' };
+const DOING = { prepare: 'Reading the photos', look: 'Claude is looking', suggest: 'Finding albums', gather: 'Finding photos', steer: 'Finding more themes', films: 'Making film previews', export: 'Copying albums', finish: 'Finishing the trip' };
 const running = () => job?.state === 'running';
 let timer;
 /** Asks how the running step is getting on, and refreshes the page once it ends. */
@@ -84,7 +84,7 @@ function follow() {
       // A new trip only has a page once its photos are read.
       const made = job.step === 'prepare' && job.trip === null && T.trips.find((t) => t.name === job.name);
       if (made && where().page === 'trips') location.hash = link('home', made.id);
-      toast(`${job.name}: ${{ prepare: 'the photos are ready.', look: 'Claude has looked at every photo.', suggest: S?.gate?.hidden ? "Claude's themes are ready. Write your own to see them." : 'your album ideas are ready.', gather: 'Claude has found the photos that fit.', steer: 'Claude has finished looking.', films: 'your film previews are ready.', export: 'your albums are copied.' }[job.step]}`);
+      toast(`${job.name}: ${{ prepare: 'the photos are ready.', look: 'Claude has looked at every photo.', suggest: S?.gate?.hidden ? "Claude's themes are ready. Write your own to see them." : 'your album ideas are ready.', gather: 'Claude has found the photos that fit.', steer: 'Claude has finished looking.', films: 'your film previews are ready.', export: 'your albums are copied.', finish: 'the originals are in the Bin. Everything else is kept.' }[job.step]}`);
     }
   }, 1000);
 }
@@ -145,7 +145,7 @@ function trips() {
     T.trips.length ? h('ul', { className: 'trips' }, T.trips.map((t) => h('li', {}, h('a', { href: link('home', t.id) },
       h('span', { className: 'covers' }, t.covers.map((s) => h('img', { src: `/photo/${s}/360`, alt: '', loading: 'lazy' }))),
       h('span', { className: 'what' }, h('strong', {}, t.name), h('span', { className: 'small quiet' }, [days(t), count(t.photos, 'photo'), t.picked && `${count(t.picked, 'album')} picked`].filter(Boolean).join(' · ')),
-        h('span', { className: 'small' }, running() && job.trip === t.id ? `${DOING[job.step]}…` : `Next: ${t.next}`))))))
+        h('span', { className: 'small' }, running() && job.trip === t.id ? `${DOING[job.step]}…` : t.finished ? 'Finished' : `Next: ${t.next}`))))))
       : !making && h('p', { className: 'quiet' }, 'None yet. Start with a folder of photos from one trip.'),
     making && h('section', { className: 'new' }, h('h2', {}, `Reading ${job.name}`), h('p', { className: 'small quiet' }, job.folder), progress()),
     !making && newTrip(mine && failed()),
@@ -159,7 +159,7 @@ function newTrip(stopped) {
   const check = async (folder) => { const p = await post('folder', { folder }); if (p) { fresh = p; draw(); } };
   const path = h('input', { type: 'text', id: 'folder', value: f.folder, placeholder: '~/Pictures/Lisbon', spellcheck: false, autocomplete: 'off', onkeydown: (e) => { if (e.key === 'Enter') check(path.value); }, oninput: () => { if (fresh?.lines) { fresh = { folder: path.value }; document.querySelector('.found')?.remove(); } } });
   const name = f.lines && h('input', { type: 'text', id: 'name', value: f.name, maxLength: 80, oninput: () => { fresh.name = name.value; }, onkeydown: (e) => { if (e.key === 'Enter') create(f.folder, name.value); } });
-  return h('section', { className: 'new' }, h('h2', {}, 'Start a new trip'), h('p', { className: 'quiet' }, 'Pick the folder that holds the photos. They are only read, never moved or changed.'),
+  return h('section', { className: 'new' }, h('h2', {}, 'Start a new trip'), h('p', { className: 'quiet' }, 'Pick the folder that holds the photos. They are only read, never changed.'),
     h('div', { className: 'row' }, T.canChoose && h('button', { className: f.lines ? '' : 'main', onclick: async (e) => { e.target.disabled = true; const r = await post('choose', {}); e.target.disabled = false; if (r?.folder) check(r.folder); } }, 'Choose a folder…'),
       h('label', { htmlFor: 'folder', className: 'quiet small' }, T.canChoose ? 'or paste its path' : 'Folder'), path, h('button', { onclick: () => check(path.value) }, 'Look inside')),
     f.lines && h('div', { className: 'found' }, f.lines.map((l) => h('p', {}, l)),
@@ -171,11 +171,12 @@ function newTrip(stopped) {
 async function create(folder, name) { const r = await post('new', { folder, name }); if (r) { fresh = null; job = r.job; follow(); draw(); } }
 
 // ---- steps of one trip ----
+const tick = (key, words) => h('label', { className: 'tickbox' }, h('input', { type: 'checkbox', checked: !!asking[key], onchange: (e) => { asking[key] = e.target.checked; draw(); } }), words);
 function home() {
   const d = S.done, marks = Object.keys(S.marking.marks).length, open = S.places.filter((p) => !p.confirmed).length;
   const good = S.picker.proposals.filter((p) => p.passed && !p.own && !p.cleared), mine = S.picker.proposals.filter((p) => p.album), ready = mine.filter((p) => p.state === 'picked' && p.album.shots.length);
   const steps = [
-    { t: 'Read the photos', done: !!d.prepare, p: d.prepare ? `${d.prepare.photos} photos, ${d.prepare.shots} after grouping near-identical ones. Added more to the folder? Read it again.` : '', run: 'prepare', label: 'Read again' },
+    { t: 'Read the photos', done: !!d.prepare, p: d.prepare ? `${d.prepare.photos} photos, ${d.prepare.shots} after grouping near-identical ones. ${d.finish ? 'If you put the originals back from the Bin, read them again.' : 'Added more to the folder? Read it again.'}` : '', run: 'prepare', label: 'Read again' },
     { t: 'Let Claude look', done: !!d.look, p: d.look ? 'Every photo has a note, and the places have names.' : 'Claude describes every photo, picks the best of near-identical ones and names the places.', run: 'look', label: d.look ? 'Look again' : 'Start' },
     { t: 'Check the places', done: !!d.look && !open, p: !d.look ? 'Claude names them first.' : open ? `${count(open, 'place')} to confirm.` : `${count(S.places.length, 'outing')} confirmed.`, go: ['places', 'Places'] },
     { t: 'Mark some photos', done: marks >= S.marking.enough || !!d.suggest, p: marks >= S.marking.enough ? `${marks} marked, which is enough. You can mark more if you like.` : `${marks} marked. You only need a sample: about ${S.marking.ask} is plenty, and ${S.config.minMarks} is the least Claude can learn from.`, go: ['mark', 'Mark photos'] },
@@ -184,9 +185,10 @@ function home() {
     { t: 'Pick themes', done: mine.length > 0, p: mine.length ? `${mine.length} picked.` : 'Pick the ideas you like, or write your own. Claude then finds every photo that could fit each one.', go: ['albums', 'Themes'] },
     { t: 'Choose the photos', done: ready.length > 0, p: ready.length ? `${ready.map((p) => `${p.title}: ${p.album.shots.length}`).join(' · ')}` : 'Each theme gets its own page of large photos. Nothing is chosen until you choose it.', go: ['albums', 'Your albums'] },
     { t: 'Choose a film', done: ready.length > 0 && ready.every((p) => p.album.film), p: 'Lightroom can put every film you own on three photos from an album, so you can compare them side by side.', go: ['albums', 'Your albums'] },
-    { t: 'Copy them to a folder', done: !!d.export, p: ['Makes a folder per album with copies of only the photos you chose, and the film notes. Nothing goes into Lightroom until you import it yourself.', d.export && ' Last copied to ', d.export && h('code', {}, d.export.home)], run: 'export', label: d.export ? 'Copy again' : 'Copy', wait: !ready.length },
+    { t: 'Copy them to a folder', done: !!d.export, p: ['Makes a folder per album with copies of only the photos you chose, and the film notes. Nothing goes into Lightroom until you import it yourself.', d.export && ' Last copied to ', d.export && h('code', {}, d.export.home)], run: 'export', label: d.export ? 'Copy again' : 'Copy', wait: !ready.length || !!d.finish },
+    { t: 'Finish the trip', done: !!d.finish, p: d.finish ? `${count(d.finish.files, 'original')} went to the Bin on ${new Date(d.finish.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}. Your marks, themes and albums are kept, with a picture of every photo.` : 'Once your albums are in Lightroom, this moves the originals to the Bin. It keeps everything you decided and a picture of every photo.', run: 'finish', label: 'See what goes', wait: !!d.finish || !d.export },
   ];
-  const now = steps.findIndex((s) => !s.done), here = job?.trip === S.trip.id;
+  const now = d.finish ? -1 : steps.findIndex((s) => !s.done), here = job?.trip === S.trip.id;
   show(h('h1', {}, S.trip.name), h('p', { className: 'small quiet' }, S.trip.folder), h('ol', { className: 'steps' }, steps.map((s, i) => {
     const live = here && s.run && job.step === s.run, plan = asking?.step === s.run && s.run && asking;
     return h('li', { className: s.done ? 'done' : i === now ? 'now' : '' },
@@ -194,8 +196,9 @@ function home() {
       h('div', {}, h('h2', {}, s.t, s.done && h('span', { className: 'small quiet' }, ' done')), h('p', { className: 'quiet' }, s.p),
         live && running() && progress(), live && failed() && !plan && ending(),
         plan && h('div', { className: 'found' }, plan.lines.map((l) => h('p', { className: 'lines' }, l)), plan.problem && h('p', { className: 'warn' }, plan.problem),
-          h('div', { className: 'row' }, !plan.problem && h('button', { className: 'main', onclick: () => start(s.run) }, 'Go ahead'), h('button', { onclick: () => { asking = null; draw(); } }, plan.problem ? 'Close' : 'Cancel')))),
-      s.go ? h('a', { className: 'btn', href: link(s.go[0]) }, s.go[1]) : live && running() || plan ? h('span') : h('button', { className: i === now ? 'main' : '', disabled: running() || s.wait, title: running() ? `Wait for ${job.name} to finish first` : '', onclick: () => ask(s.run) }, live && failed() ? 'Try again' : s.label));
+          s.run === 'finish' && !plan.problem && [tick('sure', 'My albums are in Lightroom, and the originals are safe somewhere else, such as Photos.'), plan.albums > 0 && tick('albumsToo', `Move the ${count(plan.albums, 'copied album folder')} to the Bin too. Only do this once Lightroom has finished uploading them.`)],
+          h('div', { className: 'row' }, !plan.problem && h('button', { className: 'main', disabled: s.run === 'finish' && !plan.sure, onclick: () => start(s.run, s.run === 'finish' ? { sure: true, albumsToo: !!plan.albumsToo } : undefined) }, s.run === 'finish' ? 'Move to the Bin' : 'Go ahead'), h('button', { onclick: () => { asking = null; draw(); } }, plan.problem ? 'Close' : 'Cancel')))),
+      s.go ? h('a', { className: 'btn', href: link(s.go[0]) }, s.go[1]) : live && running() || plan || (s.run === 'finish' && s.done) ? h('span') : h('button', { className: i === now ? 'main' : '', disabled: running() || s.wait, title: running() ? `Wait for ${job.name} to finish first` : '', onclick: () => ask(s.run) }, live && failed() ? 'Try again' : s.label));
   })));
 }
 

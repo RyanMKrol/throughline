@@ -21,6 +21,7 @@ It's also meant to be inspiration, not autopilot. Claude suggests themes and gat
 5. **Shows everything that could fit.** Pick a theme and you get a wall of large photos, closest fits first, with nothing chosen. You choose. A photo can be in one album only.
 6. **Compares film looks.** Lightroom Classic puts every film from your RNI pack on three of the album's photos, side by side, so one album can look like one roll. Shortlist the ones you like, and press the space bar to see the photos without their films. This step is optional.
 7. **Exports.** Each album becomes a folder of numbered copies of the originals, with a contact sheet and a short recipe of the film and fixes. The editing is yours to do.
+8. **Finishes.** Once your albums are in Lightroom, the last step moves the trip's originals to the Bin, where you can still put them back. It needs you to have them somewhere else, such as Photos. It checks that every photo you chose was copied out, and leaves any file it didn't read. Your marks, themes, notes and film previews stay, with a 1620 pixel picture of every photo, so new trips go on learning from this one.
 
 ## What you need
 
@@ -70,7 +71,7 @@ That runs whatever is newest here without asking you, so it's off unless you tur
 
 ## What happens to your photos
 
-- Your originals are only ever read. Export makes copies.
+- Your originals are only ever read. Export makes copies. The one exception is the last step, Finish the trip, and only when you press it.
 - **Small copies of your photos are sent to Claude**, with all metadata removed. GPS positions stay on your Mac, but the names of places are sent.
 - Everything else stays in `~/Library/Application Support/photo-album-picker`. The pages answer only to your own Mac.
 
@@ -94,6 +95,7 @@ Each command shows its plan and changes nothing until you add `--go`. If one sto
 | `npm run albums -- gather --go` | Finds every photo that could fit the themes you picked. The page does this by itself when you pick one. |
 | `npm run albums -- films --album <name> --go` | Lightroom makes the film previews. No Claude. |
 | `npm run albums -- export --go` | Makes a folder per album in `~/Pictures/Photo albums`. |
+| | `npm run albums -- finish --go --sure` | Moves the trip's originals to the Bin. |
 | `npm run albums -- status` | Says where each trip is and what to do next. |
 
 Every run keeps its logs in the data folder, under `logs`: `run.log` is what the screen showed, and `journal.jsonl` has one line per event. Claude's raw replies, which describe your photos, are in `claude-calls` next to it.
