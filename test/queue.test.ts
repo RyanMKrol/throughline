@@ -41,9 +41,9 @@ class Pretend extends Jobs {
 }
 const servers: any[] = []; after(() => servers.forEach((s) => { s.closeAllConnections(); s.close(); }));
 async function open() {
-  const jobs = new Pretend(log), s = await serve(db, log, 0, jobs); servers.push(s);
+  const jobs = new Pretend(log), copying = new Pretend(log), s = await serve(db, log, 0, jobs, undefined, copying); servers.push(s);
   const post = async (what: string, body: object) => { const r = await fetch(`http://127.0.0.1:${(s.address() as AddressInfo).port}/api/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trip: run, ...body }) }), data: any = await r.json(); return { ...data, status: r.status }; };
-  return { jobs, post, add: (id: number) => post('run', { step: 'films', album: id }) };
+  return { jobs, copying, post, add: (id: number) => post('run', { step: 'films', album: id }) };
 }
 const queue = () => db.prepare('SELECT proposal_id id, problem FROM film_queue ORDER BY film_queue.id').all() as { id: number; problem: string }[];
 const row = (album: number, kind = 'three') => (db.prepare('SELECT id FROM film_queue WHERE proposal_id = ? AND kind = ?').get(album, kind) as { id: number }).id;
@@ -111,6 +111,13 @@ test('queue: the whole album in some films waits in the same queue, beside the t
   jobs.end('done'); assert.equal(jobs.current!.kind, 'whole'); assert.deepEqual(jobs.current!.looks, [ID]); assert.match((await whole(A, [ID])).error, /already being made/);
   assert.match((await post('film-queue', { remove: row(A, 'whole') })).error, /being made/);
   jobs.end('stopped', { error: 'Lightroom said no' }); assert.deepEqual(jobs.started, [A, A, B]); await post('stop', { all: true });
+});
+
+test('copying: an album is copied out while Lightroom works, but not while the originals are moving', async () => {
+  const { jobs, copying, post, add } = await open(), copy = (id: number) => post('run', { step: 'export', album: id }); await add(A);
+  assert.equal((await copy(B)).copy.title, 'Two'); assert.deepEqual(copying.started, [B]); assert.equal(jobs.current!.album, A);
+  await post('stop', { all: true }); assert.match((await post('run', { step: 'finish', sure: true })).error, /being copied/); copying.end('done');
+  jobs.start({ step: 'finish', name: 'A trip' }); assert.match((await copy(B)).error, /Wait for A trip/); jobs.end('done');
 });
 
 test('queue: a database from before whole albums is brought up to date', () => {

@@ -9,6 +9,7 @@ import { chooseFolder, Jobs } from './jobs.ts';
 import { previewPath, writeAtomic } from './images.ts';
 import type { Log } from './log.ts';
 import { setStartAtLogin, startsAtLogin } from './login.ts';
+import { copies, exportHome } from './export.ts';
 import { planFinish } from './finish.ts';
 import { addDirection, addTheme, compare, directions, gate, reveal, unasked } from './ideas.ts';
 import { markingOrder } from './marking.ts';
@@ -24,7 +25,8 @@ const FILES: Record<string, [string, string]> = { '/': ['index.html', 'text/html
 const SIZES = [360, 900, config.prepare.previewPx];
 
 /** The pages. Answers only to this Mac, and only to requests its own pages make. */
-export function serve(db: Db, log: Log, port: number = config.port, jobs = new Jobs(log), seen = { change: 0 }): Promise<Server> {
+export function serve(db: Db, log: Log, port: number = config.port, jobs = new Jobs(log), seen = { change: 0 }, copying = new Jobs(log)): Promise<Server> {
+  // Copying an album out is quick and only reads the originals, so it has a place of its own and never waits for Lightroom or Claude.
   // Picking or writing a theme sends Claude looking for photos that fit it, and so does giving it a direction. If something else is running, it starts after that.
   const lookNext = (trip: number) => { const step = ungathered(db, trip).length ? 'gather' : unasked(db, trip).length ? 'steer' : null; if (step && !jobs.busy) jobs.start({ step, trip, name: getRun(db, String(trip)).name }); };
   // Film previews wait for that, as it is quicker and you may be waiting for it.
@@ -51,8 +53,8 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         if (film) return await sendPicture(filmPath(film[1], film[2]), `film-${film[1]}-${film[2]}`, Number(film[3]), 'private, max-age=600');
         if (url.pathname === '/api/trips') return send(200, { trips: trips(), job: jobs.current, queue: queue.state, canChoose: process.platform === 'darwin', atLogin: process.platform === 'darwin' ? startsAtLogin() : null });
         if (url.pathname === '/api/version') return send(200, { version: pageVersion() });
-        if (url.pathname === '/api/job') return send(200, { job: jobs.current, last: jobs.last, queue: queue.state });
-        if (url.pathname === '/api/state') return send(200, state(url.searchParams.get('trip') ?? undefined));
+        if (url.pathname === '/api/job') return send(200, { job: jobs.current, last: jobs.last, queue: queue.state, copy: copying.current });
+        if (url.pathname === '/api/state') return send(200, await state(url.searchParams.get('trip') ?? undefined));
         return send(404, { error: 'Not found' });
       }
       if (req.method !== 'POST' || !url.pathname.startsWith('/api/')) return send(405, { error: 'Not allowed' });
@@ -87,8 +89,16 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           log.event('change', { what: 'film-queue', add: album, whole: !!looks });
           return send(200, { job: jobs.current, queue: queue.state });
         }
+        const originals = step === 'finish' || step === 'prepare';
+        if (what === 'run' && originals && copying.busy) throw new Refused('Wait until the album being copied is finished.');
+        if (what === 'run' && step === 'export') {
+          if (jobs.busy && ['finish', 'prepare'].includes(jobs.current!.step)) throw new Refused(`Wait for ${jobs.current!.name} to finish first.`);
+          const album = b.album ? Number(b.album) : undefined, p = await planCopies(db, run, undefined, album);
+          if (p.problem) throw new Refused(p.problem);
+          return send(200, { copy: copying.start({ step, trip: run.id, name: run.name, album, title: p.albums.length === 1 ? p.albums[0].title : undefined }) });
+        }
         if (what === 'run') return send(200, { job: jobs.start({ step, trip: run.id, name: run.name, folder: step === 'prepare' ? run.folder : undefined, albumsToo: step === 'finish' && b.albumsToo === true }) });
-        const p = step === 'prepare' ? await planPrepare(run.folder) : step === 'look' ? planLook(db, run) : step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'films' ? await planFilmPreviews(db, run, Number(b.album)) : step === 'finish' ? await planFinish(db, run) : await planCopies(db, run);
+        const p = step === 'prepare' ? await planPrepare(run.folder) : step === 'look' ? planLook(db, run) : step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'films' ? await planFilmPreviews(db, run, Number(b.album)) : step === 'finish' ? await planFinish(db, run) : await planCopies(db, run, undefined, b.album ? Number(b.album) : undefined);
         return send(200, { lines: p.lines, problem: p.problem ?? null, albums: (p as { albums?: unknown[] }).albums?.length ?? 0 });
       }
       if (what === 'mark') {
@@ -111,7 +121,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         }
       } else if (what === 'film-queue') { if (b.remove) queue.remove(Number(b.remove)); else queue.go(); } else return send(404, { error: 'Not found' });
       log.event('change', { what, ...(b.action ?? b.edit ?? { shot: b.shot, photo: b.photo, mark: b.mark, proposal: b.proposal, verdict: b.verdict }) });
-      return send(200, what === 'mark' ? { ok: true } : state(String(run.id)));
+      return send(200, what === 'mark' ? { ok: true } : await state(String(run.id)));
     } catch (e) {
       const err = e as Error, code = err instanceof Stale ? 409 : 400;
       if (!(err instanceof Stale || err instanceof Refused)) log.event('page-error', { url: req.url, error: err.message });
@@ -151,18 +161,19 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
     });
   }
 
-  function state(trip?: string) {
+  async function state(trip?: string) {
     const runs = db.prepare('SELECT id, name FROM run ORDER BY id DESC').all() as { id: number; name: string }[];
     if (!runs.length) return { trips: [], trip: null, job: jobs.current };
     const run = getRun(db, trip), shots = runShots(db, run.id), order = markingOrder(shots), g = gate(db, run.id), picker = pickerState(db, run.id);
     // Not sent at all, so they can't be seen by accident.
     if (g.hidden) { picker.proposals = picker.proposals.filter((p) => p.own || p.album); picker.leftovers = []; }
+    const at = await copies(db, run, (stagesDone(run).export as { home?: string } | undefined)?.home ?? exportHome(run));
     return {
-      trips: runs, trip: { id: run.id, name: run.name, folder: run.folder }, job: jobs.current, queue: queue.state, done: stagesDone(run), config: { minMarks: config.taste.minMarks },
+      trips: runs, trip: { id: run.id, name: run.name, folder: run.folder }, job: jobs.current, copy: copying.current, queue: queue.state, done: stagesDone(run), config: { minMarks: config.taste.minMarks },
       films: filmPack().films.map((f) => ({ name: f.name, kind: f.kind })), pack: filmPack().pack, looks: looksFound(db), lightroom: isSetUp(), filmSecs: { picture: Number((db.prepare("SELECT value FROM meta WHERE key = 'film-secs'").get() as { value: string } | undefined)?.value ?? 0.63), photo: config.lightroom.photoSecs },
       places: readOutings(db, run.id).map((o) => { const t = o.shots.map((s) => shots.find((x) => x.id === s)?.taken ?? null).filter((x) => x !== null); return { ...o, from: when(t[0] ?? null), to: when(t.at(-1) ?? null) }; }),
       marking: { ask: order.ask, enough: order.enough, order: order.order, marks: Object.fromEntries(shots.filter((s) => s.mark).map((s) => [s.id, s.mark])) },
-      picker, gate: g, compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), rev: rev(db),
+      picker: { ...picker, proposals: picker.proposals.map((p) => ({ ...p, album: p.album && { ...p.album, copy: at.get(p.album.id) ?? null } })) }, gate: g, compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), rev: rev(db),
     };
   }
 

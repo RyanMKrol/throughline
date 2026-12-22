@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 const { Claude, PlanLimit } = await import('../src/claude.ts');
 const { getRun, openDb, runShots } = await import('../src/db.ts');
-const { exportAlbum, planExport } = await import('../src/export.ts');
+const { copies, exportAlbum, planExport } = await import('../src/export.ts');
 const { addDirection, addTheme, compare, directions, gate, reveal, titleOf } = await import('../src/ideas.ts');
 const { importAnswers } = await import('../src/import.ts');
 const { Log } = await import('../src/log.ts');
@@ -146,12 +146,13 @@ test('12. a renamed original is recognised', async () => {
 test('export: copies originals, never overwrites a stranger, and names a missing photo', async () => {
   const trip = getRun(db, 'trip'), one = async () => (await planExport(db, trip, out))[0];
   act(db, { do: 'film', album: pickerState(db, run).proposals.find((x) => x.album)!.album!.id, film: 'Kodak Portra 400' }, rev(db));
-  let p = await one(); await exportAlbum(log, trip, p);
+  let p = await one(); const how = async () => (await copies(db, trip, out)).get(p.id)!.state;
+  assert.equal(await how(), 'none'); await exportAlbum(log, trip, p); assert.equal(await how(), 'done');
   assert.equal(readdirSync(p.dir).length, p.items.length + 3);
   for (const i of p.items) assert.deepEqual(readFileSync(join(p.dir, i.files[0].to)), readFileSync(i.files[0].path));
   assert.match(readFileSync(join(p.dir, 'recipe.md'), 'utf8'), /## Film: Kodak Portra 400[\s\S]*\| \+0\.3 \| −200 K \|/);
   // A new order renames our copies and leaves nothing behind.
-  const a = pickerState(db, run).proposals.find((x) => x.album)!.album!; act(db, { do: 'order', album: a.id, shots: [...a.shots].reverse() }, rev(db));
+  const a = pickerState(db, run).proposals.find((x) => x.album)!.album!; act(db, { do: 'order', album: a.id, shots: [...a.shots].reverse() }, rev(db)); assert.equal(await how(), 'old');
   p = await one(); await exportAlbum(log, trip, p); assert.equal(readdirSync(p.dir).length, p.items.length + 3);
   // Our own copy, edited since: refuse rather than lose the work.
   writeFileSync(join(p.dir, p.items[0].files[0].to), 'edited'); act(db, { do: 'order', album: a.id, shots: a.shots }, rev(db));

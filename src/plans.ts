@@ -69,9 +69,11 @@ export async function planFilmPreviews(db: Db, r: Run, proposal: number, only?: 
   };
 }
 
-export async function planCopies(db: Db, r: Run, to?: string) {
-  const home = to ? folderPath(to) : exportHome(r), albums = await planExport(db, r, home);
-  return { home, albums, lines: albums.map((a) => `${a.title}: ${n(a.items.length, 'photo')}, ${gb(a.bytes)}, film ${a.film || 'not chosen'}\n  to ${a.dir}${a.problems.map((p) => `\n  Problem: ${p}`).join('')}`), problem: albums.length ? undefined : 'No albums to copy out. Pick a theme and choose photos for it first. Albums marked as posted are left alone.' };
+/** Every album with photos, or the one with this theme's number. */
+export async function planCopies(db: Db, r: Run, to?: string, proposal?: number) {
+  const only = proposal && (db.prepare('SELECT id FROM album WHERE proposal_id = ?').get(proposal) as { id: number } | undefined)?.id;
+  const home = to ? folderPath(to) : exportHome(r), albums = (await planExport(db, r, home)).filter((a) => !proposal || a.id === only);
+  return { home, albums, lines: albums.map((a) => `${a.title}: ${n(a.items.length, 'photo')}, ${gb(a.bytes)}, film ${a.film || 'not chosen'}\n  to ${a.dir}${a.problems.map((p) => `\n  Problem: ${p}`).join('')}`), problem: albums.length ? undefined : proposal ? 'Choose some photos for this album first. An album marked as posted is left alone.' : 'No albums to copy out. Pick a theme and choose photos for it first. Albums marked as posted are left alone.' };
 }
 
 /** What to do next: the command for Terminal, and the same in words for the trips page. */
@@ -87,6 +89,6 @@ export function next(db: Db, r: Run): { command: string; words: string } {
   const [picked, chosen] = (["", ' AND a.id IN (SELECT album_id FROM album_shot)'] as const).map((and) => (db.prepare(`SELECT COUNT(*) n FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? AND a.status = 'picked'${and}`).get(r.id) as { n: number }).n);
   if (picked && !chosen) return { command: 'serve, then choose photos for your albums', words: 'choose photos for your albums' };
   if (done.finish) return { command: 'nothing, this trip is finished', words: 'nothing, this trip is finished' };
-  if (picked && done.export) return { command: 'finish', words: 'finish the trip, once the albums are in Lightroom' };
-  return picked ? { command: 'export --go', words: 'copy your albums out for Lightroom' } : { command: 'serve, then pick themes', words: 'pick themes' };
+  if (picked && done.export) return { command: 'finish', words: 'carry on with your albums, or finish the trip' };
+  return picked ? { command: 'export --go', words: 'carry on with your albums' } : { command: 'serve, then pick themes', words: 'pick themes' };
 }
