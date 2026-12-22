@@ -15,7 +15,7 @@ const { openDb, runShots } = await import('../src/db.ts');
 const { Log } = await import('../src/log.ts');
 const { findLooks, parseLook, tableName } = await import('../src/looks.ts');
 const { act, pickerState, rev } = await import('../src/picker.ts');
-const { catalogPath, contrasting, filmPath, keepFilm, setFilmPhoto } = await import('../src/previews.ts');
+const { catalogPath, contrasting, filmPath, keepFilm, setFilmPhotos } = await import('../src/previews.ts');
 const { disk, films, lua, planFilms, toMake } = await import('../src/stages/films.ts');
 const { prepare } = await import('../src/stages/prepare.ts');
 Object.assign(config.lightroom, { pollMs: 20, openMs: 4000, stallMs: 4000 });
@@ -93,7 +93,8 @@ test('films: every film on three photos, with the same brightness under each', {
 
 test('films: only what is missing is made, and Lightroom stays open for it', { skip }, async () => {
   const v = previews(), out = v.photos[0], into = chosen().find((s) => !v.photos.some((p) => p.shot === s))!;
-  setFilmPhoto(db, proposal, chosen(), new Map(runShots(db, run).map((s) => [s.id, s])), out.shot, into);
+  setFilmPhotos(db, proposal, chosen(), v.photos.map((p) => (p === out ? into : p.shot))); assert.deepEqual(previews().photos.map((p) => p.shot), [into, ...v.photos.slice(1).map((p) => p.shot)]); assert.deepEqual(previews().suggested, v.suggested);
+  for (const bad of [[into], [into, into, out.shot], [into, out.shot, 9999]]) assert.throws(() => setFilmPhotos(db, proposal, chosen(), bad));
   assert.equal(previews().status, 'some'); assert.equal(toMake(await planFilms(db, run, proposal)), 3);
   await films(db, log, run, proposal, lightroom()); assert.equal(previews().status, 'ready');
   await films(db, log, run, proposal, { running: async () => { throw new Error('asked for nothing'); }, open: async () => {} });

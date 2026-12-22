@@ -1,0 +1,101 @@
+import { home, photo } from './helpers.ts';
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+const pack = join(home, 'pack');
+process.env.ALBUMS_PACK_FOLDERS = pack; process.env.ALBUMS_LIGHTROOM = join(home, 'lightroom');
+const { config } = await import('../src/config.ts');
+const { getRun, openDb, runShots } = await import('../src/db.ts');
+const { planFinish } = await import('../src/finish.ts');
+const { Jobs } = await import('../src/jobs.ts');
+const { Log } = await import('../src/log.ts');
+const { act, pickerState, rev } = await import('../src/picker.ts');
+const { catalogPath } = await import('../src/previews.ts');
+const { prepare } = await import('../src/stages/prepare.ts');
+const { serve } = await import('../src/server.ts');
+
+const db = openDb(), log = new Log('test', true), folder = join(home, 'photos');
+mkdirSync(pack); mkdirSync(folder); mkdirSync(config.lightroom.folder); writeFileSync(catalogPath(), '');
+writeFileSync(join(pack, 'a.xmp'), '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF><rdf:Description crs:PresetType="Look" crs:Cluster="RNI" crs:UUID="A1"><crs:Name><rdf:Alt><rdf:li xml:lang="x-default">Film A</rdf:li></rdf:Alt></crs:Name><crs:Group><rdf:Alt><rdf:li xml:lang="x-default">RNI Test</rdf:li></rdf:Alt></crs:Group></rdf:Description></rdf:RDF></x:xmpmeta>');
+for (let i = 0; i < 12; i++) await photo(join(folder, `F${i}.jpg`), { seed: 40 + i * 9, minute: i * 70 });
+const run = await prepare(db, log, folder, 'A trip'), shots = runShots(db, run).map((s) => s.id);
+const ids = ['One', 'Two', 'Three'].map((title, i) => {
+  const id = Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?,?,'colour',1,0,'{\"films\":[]}')").run(run, title).lastInsertRowid);
+  db.prepare('INSERT INTO gathered (proposal_id) VALUES (?)').run(id); // or Claude would be sent looking for photos first
+  act(db, { do: 'pick', proposal: id }, rev(db)); const album = pickerState(db, run).proposals.find((p) => p.id === id)!.album!.id;
+  for (const shot of shots.slice(i * 4, i * 4 + 4)) act(db, { do: 'add', album, shot }, rev(db));
+  return id;
+});
+const album = (id: number) => pickerState(db, run).proposals.find((p) => p.id === id)!.album!;
+
+/** Steps that end when the test says so, in place of the real ones. */
+class Pretend extends Jobs {
+  on = false; started: (number | string)[] = []; stops = 0;
+  get busy() { return this.on; }
+  start(what: any) { this.on = true; this.started.push(what.album ?? what.step); this.last = this.current; return this.current = { ...what, folder: null, state: 'running', stage: 'put the films on the photos', done: 0, total: 3, started: `${this.started.length}`, error: '', logs: 'the logs' }; }
+  stop() { this.stops++; this.end('interrupted'); }
+  end(state: any, more = {}) { Object.assign(this.current!, { state, ...more }); this.on = false; this.onEnd(this.current!); }
+}
+const servers: any[] = []; after(() => servers.forEach((s) => { s.closeAllConnections(); s.close(); }));
+async function open() {
+  const jobs = new Pretend(log), s = await serve(db, log, 0, jobs); servers.push(s);
+  const post = async (what: string, body: object) => { const r = await fetch(`http://127.0.0.1:${(s.address() as AddressInfo).port}/api/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trip: run, ...body }) }), data: any = await r.json(); return { ...data, status: r.status }; };
+  return { jobs, post, add: (id: number) => post('run', { step: 'films', album: id }) };
+}
+const queue = () => db.prepare('SELECT proposal_id id, problem FROM film_queue ORDER BY film_queue.id').all() as { id: number; problem: string }[];
+const [A, B, C] = ids;
+
+test('queue: albums are made one after another, and one that fails does not hold up the rest', async () => {
+  const { jobs, add } = await open();
+  for (const id of ids) assert.equal((await add(id)).status, 200);
+  assert.equal((await add(B)).queue.items.length, 3); assert.deepEqual(jobs.started, [A]); // asking twice changes nothing
+  jobs.end('done'); assert.deepEqual(jobs.started, [A, B]);
+  jobs.end('stopped', { error: 'Lightroom said no' }); assert.deepEqual(jobs.started, [A, B, C]); assert.deepEqual(queue(), [{ id: B, problem: 'Lightroom said no' }, { id: C, problem: '' }]);
+  await add(B); assert.deepEqual(queue(), [{ id: C, problem: '' }, { id: B, problem: '' }]); // trying again goes to the end
+  jobs.end('done'); jobs.end('done'); assert.deepEqual(jobs.started, [A, B, C, B]); assert.deepEqual(queue(), []); assert.equal(jobs.busy, false);
+});
+
+test('queue: it waits for another step, and is still there after a restart', async () => {
+  const one = await open(); one.jobs.start({ step: 'look' }); await one.add(A); await one.add(B); assert.deepEqual(one.jobs.started, ['look']);
+  one.jobs.end('done'); assert.deepEqual(one.jobs.started, ['look', A]); one.jobs.onEnd = () => {}; // as if it was closed in the middle of A
+  const two = await open(); assert.deepEqual(two.jobs.started, [A]); two.jobs.end('done'); assert.deepEqual(two.jobs.started, [A, B]); two.jobs.end('done');
+});
+
+test('queue: an album can be taken out, but not while it is being made', async () => {
+  const { jobs, post, add } = await open(); for (const id of ids) await add(id);
+  assert.match((await post('film-queue', { remove: A })).error, /being made/); assert.equal((await post('film-queue', { remove: B })).status, 200);
+  jobs.end('done'); assert.deepEqual(jobs.started, [A, C]); jobs.end('done');
+});
+
+test('queue: Stop goes on to the next album, or empties the queue', async () => {
+  const { jobs, post, add } = await open(); for (const id of ids) await add(id);
+  await post('stop', {}); assert.deepEqual(jobs.started, [A, B]); assert.deepEqual(queue().map((q) => q.id), [B, C]);
+  await post('stop', { all: true }); assert.deepEqual(jobs.started, [A, B]); assert.deepEqual(queue(), []);
+});
+
+test('queue: when Lightroom cannot be opened, every album waits and none is failed', async () => {
+  const { jobs, post, add } = await open(); await add(A); await add(B);
+  jobs.end('stopped', { stage: 'open Lightroom', error: 'It is open with another catalog.' }); assert.deepEqual(jobs.started, [A]);
+  const s = await post('film-queue', { remove: C }); assert.equal(s.queue.held, 'It is open with another catalog.'); assert.deepEqual(queue().map((q) => q.problem), ['', '']);
+  await post('film-queue', {}); assert.deepEqual(jobs.started, [A, A]); jobs.end('done'); jobs.end('done');
+});
+
+test('queue: an album you remove is skipped, and one with a problem is refused at once', async () => {
+  const { jobs, post, add } = await open(); await add(A); await add(B); await add(C);
+  await post('album', { action: { do: 'unpick', album: album(B).id }, rev: rev(db) }); jobs.end('done'); assert.deepEqual(jobs.started, [A, C]); jobs.end('done');
+  await post('album', { action: { do: 'undo' }, rev: rev(db) }); jobs.started = []; db.exec('DELETE FROM film_queue');
+  const all = [...album(B).shots]; for (const shot of all) act(db, { do: 'remove', album: album(B).id, shot }, rev(db));
+  assert.match((await add(B)).error, /Choose some photos/); assert.deepEqual(queue(), []); for (const shot of all) act(db, { do: 'add', album: album(B).id, shot }, rev(db));
+});
+
+test('queue: it uses the photos chosen when the album joined, unless you change them', async () => {
+  const { jobs, post, add } = await open(); await add(A); await add(B);
+  const three = album(B).previews.photos.map((p) => p.shot), other = album(B).shots.find((s) => !three.includes(s))!;
+  act(db, { do: 'remove', album: album(B).id, shot: other }, rev(db)); assert.deepEqual(album(B).previews.photos.map((p) => p.shot), three); act(db, { do: 'add', album: album(B).id, shot: other }, rev(db));
+  assert.equal((await post('film-photos', { proposal: B, shots: [other, three[0], three[1]] })).status, 200); assert.deepEqual(album(B).previews.photos.map((p) => p.shot), [other, three[0], three[1]]);
+  assert.match((await post('film-photos', { proposal: A, shots: album(A).shots.slice(0, 3) })).error, /finished, or stop/); // not under a run
+  assert.match((await planFinish(db, getRun(db, String(run)))).problem!, /waiting for film previews/); // the originals are still needed
+  await post('stop', { all: true });
+});

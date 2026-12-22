@@ -24,6 +24,7 @@ The tool was first called photo-album-picker. The data folder, the login file, t
 | `src/films.ts` | Film names, for Claude's written ideas |
 | `src/looks.ts` | Reads the film profiles installed on the Mac |
 | `src/previews.ts` | Which three photos show the films, what is made, what is shortlisted |
+| `src/queue.ts` | The albums waiting for film previews, made one after another. It shares the one place for a running step with `src/jobs.ts`, and lets Claude's quick searches go first |
 | `src/stages/films.ts` | Has Lightroom Classic make the previews: writes a job, takes in the pictures. No Claude |
 | `lightroom/AlbumFilms.lrplugin` | The other half, which runs inside Lightroom Classic and does the job |
 | `src/export.ts`, `src/import.ts` | Album folders out; marks and places in |
@@ -75,6 +76,8 @@ Not yet known: how well marks from one trip carry over to another.
 - After each run `clear()` takes the photos out of the previews catalog, and `clearUp()` deletes the app's copies. `removeFromCatalog` removes only what is selected, so it needs the Library grid on All Photographs. For a moment afterwards Lightroom still lists the removed photos, with no path.
 - Free disk space comes from macOS's "important usage" figure (`disk.free`). `statfs` and `df` leave out space macOS can free, so they can be far too low.
 - Lightroom's file calls can pause, so use `LrTasks.pcall`. Lua's own `pcall` fails there.
+
+- After a stop, Lightroom finishes the film it was on before it looks for a job. `films()` waits for that, because a new job written sooner looks to it like the old one going on.
 
 ## Changing things
 

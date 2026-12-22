@@ -105,7 +105,6 @@ export async function films(db: Db, log: Log, runId: number, proposal: number, l
   });
 
   const id = `${Date.now()}`, used = plan.looks.filter((l) => plan.photos.some((p) => p.todo.includes(l.id))), number = new Map(used.map((l, i) => [l.id, i + 1]));
-  await rm(at.out(), { recursive: true, force: true }); await mkdir(at.out(), { recursive: true });
   // The plug-in stops as soon as the job is gone, however this ends.
   const cancel = () => rmSync(at.job(), { force: true });
   process.once('exit', cancel);
@@ -119,7 +118,11 @@ export async function films(db: Db, log: Log, runId: number, proposal: number, l
       const until = Date.now() + config.lightroom.openMs;
       while (!await fresh()) { if (Date.now() > until) throw new Error(`${config.lightroom.app} opened, but its preview plug-in didn't answer. Look at Lightroom: it may be asking you something.`); await wait(config.lightroom.pollMs); }
       if (pairs(await readFile(at.alive(), 'utf8')).version !== VERSION) throw new Error(`The preview plug-in has been updated. Quit ${config.lightroom.app}, then try again.`);
+      // After a stop, Lightroom first finishes the film it was on. A new job before that would look to it like the old one going on.
+      const free = Date.now() + config.lightroom.stallMs;
+      while (pairs(await readFile(at.alive(), 'utf8').catch(() => 'state=working')).state === 'working') { if (Date.now() > free) throw new Error(`${config.lightroom.app} is still busy with other film previews. Try again once it has finished.`); await wait(config.lightroom.pollMs); }
     });
+    await rm(at.out(), { recursive: true, force: true }); await mkdir(at.out(), { recursive: true });
     await writeAtomic(at.job(), `return ${lua({ id, out: at.out(), px: config.lightroom.px, looks: used.map((l) => ({ id: l.id, settings: l.settings })), photos: plan.photos.map((p) => ({ id: p.photo, path: copyOf(p), base: p.base, picture: p.picture, looks: Object.fromEntries(p.todo.map((t) => [`n${number.get(t)}`, true])) })) })}\n`);
     await log.stage('put the films on the photos', (progress) => collect(db, plan, id, total, progress));
     // The previews are safe by now, so trouble here is noted and doesn't spoil the run. The next run clears what is left.
