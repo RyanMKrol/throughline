@@ -1,0 +1,84 @@
+# Throughline
+
+A local tool that turns a folder of holiday photos into Instagram album ideas. TypeScript run by `tsx`, SQLite, plain HTML pages, and Claude through `claude -p` on the owner's plan. README.md says how to use it. Update both files in the same change as the code they describe.
+
+This repo is public. Never commit photos, run data, or anything from a real trip: places, dates, file names, marks or verdicts. That goes for tests, examples, screenshots and pull requests too. Nothing about the owner's Mac or accounts belongs here either. Leave links to Claude sessions and projects out of commits and pull requests.
+
+The tool was first called photo-album-picker. The data folder, the login file, the plug-in's identifier and the marker in exported albums keep that name on purpose: changing them would lose people's trips or their setup.
+
+## Layout
+
+| Path | Job |
+| --- | --- |
+| `src/cli.ts` | Commands. Each shows a plan unless given `--go` |
+| `src/config.ts` | Every tunable number, and where data lives |
+| `src/stages/prepare.ts` | Read, copy, group, split into outings. No Claude |
+| `src/stages/look.ts` | Keepers, a note per photo, scenes, place names |
+| `src/stages/suggest.ts` | Predict taste, suggest, check, save. The prompts are here |
+| `src/stages/gather.ts` | Finds every photo that could fit a picked theme, or one the owner wrote |
+| `src/ideas.ts` | The owner's own themes, and the directions they give Claude. `steer` in `suggest.ts` answers those |
+| `src/group.ts`, `src/outings.ts` | Near-identical photos; time and GPS splits |
+| `src/claude.ts` | One call to Claude: cache, receipt check, retries, plan limit |
+| `src/picker.ts` | Every album action, and what the page shows |
+| `src/places.ts`, `src/marking.ts` | Corrections to outings; which photos to ask about |
+| `src/films.ts` | Film names, for Claude's written ideas |
+| `src/looks.ts` | Reads the film profiles installed on the Mac |
+| `src/previews.ts` | Which three photos show the films, what is made, what is shortlisted |
+| `src/stages/films.ts` | Has Lightroom Classic make the previews: writes a job, takes in the pictures. No Claude |
+| `lightroom/AlbumFilms.lrplugin` | The other half, which runs inside Lightroom Classic and does the job |
+| `src/export.ts`, `src/import.ts` | Album folders out; marks and places in |
+| `src/server.ts`, `src/web/` | The pages. The address holds the page and the trip, such as `#albums/3` |
+| `src/jobs.ts` | Runs a step for the pages, as the same Terminal command in its own process |
+| `src/update.ts` | Keeps the running copy on the newest `main`, and restarts it. Off unless `git config albums.autoupdate true` was run in that copy. The owner's copy has it on, so merging to `main` puts code on their Mac within minutes |
+| `src/login.ts` | Starts the pages at login, through a LaunchAgent. It only writes or removes that file, and never touches the running copy |
+| `src/plans.ts` | What a step would do, in words, for Terminal and the pages; what to do next |
+
+A **photo** is one picture, perhaps with two files (RAW+JPEG). A **shot** is one or more near-identical photos, and is what Claude sees and albums hold. A **run** is a trip. A **proposal** is a theme, and never changes. Claude suggested it, with example photos, or the owner wrote it (`axis` is `own`): then it has no examples of its own, and the closest fits stand in. The pages call it a theme. A **direction** is a way the owner asked Claude to look, and what comes of it has the axis `asked`. An **album** is a proposal that was picked. It starts empty and holds only what the owner chose. A **fit** is how well a shot suits a theme.
+
+## Rules that must hold
+
+1. Originals are read-only. Nothing may write, rename or delete outside the data folder, the export folder and `Album film previews` in Pictures, except the one login file in `src/login.ts`.
+2. A shot is in at most one album. `album_shot.shot_id` is the primary key, so the database enforces it. Only choosing a photo takes it: picking a theme doesn't. What is free is worked out from that table and never stored.
+3. Album changes go through `act()`: one transaction, refused when the page is out of date, with a snapshot for undo. Posted albums are locked.
+4. No metadata or coordinates leave the Mac, in pictures or in text.
+5. Every photo sent has a code burned into a strip below it, and Claude must list the codes. Above roughly 24 MB of images in one request, photos were silently dropped, so this check and the 15 MB limit both matter. Claude sometimes misreads a code (HKK for HNQ), which `lostPictures` tells apart from a lost photo by counting.
+6. Raw replies are saved before they are read. A finished call is never repeated. The plan limit pauses the run and is never retried.
+7. `ANTHROPIC_API_KEY` is removed before calling Claude, so nothing is billed by accident. `--bare` can't be used, because it ignores the plan sign-in.
+8. Each run logs its start, every stage and how it ended.
+9. Films are never copied or imitated. Their licence forbids it. Previews are made by the owner's own Lightroom from the pack installed there. The settings are read on the Mac and stay there: nothing from the pack goes in this repo, in tests or to Claude.
+10. A verdict or note goes into the next `suggest` through `verdictText`. With none, the prompt is unchanged, so earlier answers are reused. "Cleared" is worked out from a "no" verdict and never stored.
+11. The owner chooses the photos. Claude suggests and sorts, and never fills an album. It never rewrites, scores or corrects a theme the owner wrote.
+12. No film is marked as a favourite or chosen in advance. The owner picks from the previews.
+13. The plug-in works only in the catalog named `Album film previews.lrcat`, so it can't touch the owner's own.
+14. Use model aliases (`opus`), not versions.
+
+## What the trials taught
+
+Measured on one trip of 600 photos.
+
+- A good album has a link you can see at a glance, a new picture on every swipe, and photos the owner likes. Scoring only how well photos match gives the same picture six times.
+- The model that knows the title overrates abstract ideas. That is why a separate call judges the photos with no title. With both gates at 7, the owner would post 7 of 8 albums, against 2 of 8 before.
+- Showing Claude the owner's marked photos ranks a real yes above the rest 80% of the time. A general quality score manages 70%.
+- A 45 minute gap splits outings best. Longer gaps joined different places.
+
+Not yet known: how well marks from one trip carry over to another.
+
+## Lightroom Classic, as found by trying it
+
+- A film is put on with `applyDevelopSettings` and the whole `Look` table from its profile. The name or UUID alone does nothing.
+- The colour table's name in a pack file is made up. Lightroom knows the table by the MD5 of its bytes, and ignores any other name without an error, leaving only the film's sliders. `tableName` works it out.
+- Auto works only on the photo open in Develop, and takes a moment. Only its brightness changes are kept.
+- Films go on a copy of Lightroom's Smart Preview, not the full file: about 7 minutes for 207 films on three photos, against about 37. It is still raw data (16-bit, lightly compressed), only 2560 pixels wide, so the film is applied before anything becomes a JPEG. Compared on 40 films and four photos at 1620 pixels: no colour or brightness change could be seen, the average shift was at most 0.3 in lightness, and each small picture was closer to its own film on the full file than to any other, 160 times out of 160. A few near-twin films differ by about as much as the small copy does, so a preview can't settle a choice between those.
+- Lightroom loads the plug-in only when it draws a menu that names it. The File entry makes it start in every view, even with Lightroom in the background.
+- After each run `clear()` takes the photos out of the previews catalog, and `clearUp()` deletes the app's copies. `removeFromCatalog` removes only what is selected, so it needs the Library grid on All Photographs. For a moment afterwards Lightroom still lists the removed photos, with no path.
+- Free disk space comes from macOS's "important usage" figure (`disk.free`). `statfs` and `df` leave out space macOS can free, so they can be far too low.
+- Lightroom's file calls can pause, so use `LrTasks.pcall`. Lua's own `pcall` fails there.
+
+## Changing things
+
+- **Look at every visual change before signing it off.** Take screenshots of the running page and open each one: at the top, just after scrolling starts, part-way and at the bottom; at about 1,530 pixels wide (the owner's window), narrower and wider; at the smallest, middle and largest photo sizes. Look for overlaps, cut-off text and hidden controls. Measuring positions in a script is not looking. An outline once went live running behind the pinned controls: the script passed, and nobody had opened the screenshot of the top of the page.
+- `test/pages.test.ts` checks the films pages for overlaps in a real browser. It is skipped without Playwright. Add new pinned or floating parts to it.
+- Run `npm run typecheck` and `npm test`. The numbered cases in `test/picker.test.ts` and `test/pipeline.test.ts` are the agreed behaviour of the picker.
+- After any change to the plug-in, raise `VERSION` in both `Start.lua` and `src/stages/films.ts`. The app copies the new files over, but Lightroom has to be reopened to load them, and the version is how the app knows.
+- Editing a prompt, picture size or answer shape changes the cache key, so those calls run again on the next use.
+- Pages build elements with `h()`, which adds text as text. Never use `innerHTML`: titles and notes come from a model.

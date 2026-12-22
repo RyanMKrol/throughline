@@ -1,0 +1,62 @@
+import Database from 'better-sqlite3';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { config, paths } from './config.ts';
+
+export type Db = Database.Database;
+
+export function openDb(file = paths.db()): Db {
+  if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
+  const db = new Database(file);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  db.pragma('busy_timeout = 5000');
+  db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+  db.exec('DROP TABLE IF EXISTS album_removed'); // from before albums started empty; it would block putting an album back
+  return db;
+}
+
+export interface Run { id: number; name: string; folder: string; created: string; stages: string }
+export interface Facts { sharp: number; blown: number; black: number; light: number; contrast: number; colour: number; warmth: number }
+export interface Note {
+  subject: string; description: string; place_guess: string; scene_label: string; composition: string;
+  light: string; what_is_interesting: string; problems: string; clear_failure: boolean; interest: number; craft: number;
+}
+export type Tier = 'YES' | 'LIKELY YES' | 'MAYBE' | 'POSSIBLE' | 'NO' | 'UNLIKELY' | 'UNKNOWN';
+export interface Shot {
+  id: number; lead: string; name: string; taken: number | null; lat: number | null; lon: number | null;
+  width: number; height: number; facts: Facts; note: Note | null; scene: string | null;
+  mark: 'yes' | 'maybe' | 'no' | null; predicted: number | null; tier: Tier;
+}
+
+export function tierOf(mark: string | null, predicted: number | null): Tier {
+  if (mark) return ({ yes: 'YES', maybe: 'MAYBE', no: 'NO' } as const)[mark as 'yes' | 'maybe' | 'no'];
+  if (predicted === null) return 'UNKNOWN';
+  return predicted >= config.taste.likelyYes ? 'LIKELY YES' : predicted >= config.taste.possible ? 'POSSIBLE' : 'UNLIKELY';
+}
+
+const SHOT_SQL = `SELECT s.id, s.lead_id AS lead, p.name, p.taken, p.lat, p.lon, p.width, p.height, p.facts, s.note, s.scene, t.mark, t.predicted
+  FROM shot s JOIN photo p ON p.id = s.lead_id LEFT JOIN taste t ON t.shot_id = s.id`;
+const toShot = (r: any): Shot => ({ ...r, facts: JSON.parse(r.facts), note: r.note ? JSON.parse(r.note) : null, tier: tierOf(r.mark, r.predicted) });
+
+export const runShots = (db: Db, runId: number): Shot[] =>
+  db.prepare(`${SHOT_SQL} JOIN run_shot rs ON rs.shot_id = s.id WHERE rs.run_id = ? ORDER BY rs.position`).all(runId).map(toShot);
+
+/** Marks from other trips, newest first: extra examples of your taste. */
+export const otherMarks = (db: Db, runId: number, limit: number): Shot[] =>
+  db.prepare(`${SHOT_SQL} WHERE t.mark IS NOT NULL AND s.id NOT IN (SELECT shot_id FROM run_shot WHERE run_id = ?) ORDER BY s.id DESC LIMIT ?`).all(runId, limit).map(toShot);
+
+export function getRun(db: Db, which?: string): Run {
+  const row = (which
+    ? db.prepare('SELECT * FROM run WHERE name = ? OR CAST(id AS TEXT) = ? ORDER BY id DESC').get(which, which)
+    : db.prepare('SELECT * FROM run ORDER BY id DESC').get()) as Run | undefined;
+  if (!row) throw new Error(which ? `No trip called "${which}". Run "status" to see them.` : 'No trips yet. Start with: npm run albums -- prepare <folder> --go');
+  return row;
+}
+
+export function finishStage(db: Db, runId: number, stage: string, info: Record<string, unknown> = {}): void {
+  const s = JSON.parse((db.prepare('SELECT stages FROM run WHERE id = ?').get(runId) as Run).stages);
+  s[stage] = { at: new Date().toISOString(), ...info };
+  db.prepare('UPDATE run SET stages = ? WHERE id = ?').run(JSON.stringify(s), runId);
+}
+export const stagesDone = (run: Run): Record<string, { at: string }> => JSON.parse(run.stages);

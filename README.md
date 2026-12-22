@@ -1,0 +1,118 @@
+# Throughline
+
+Finds the Instagram albums hiding in a folder of holiday photos.
+
+You come home with 600 photos. Somewhere in there are eight that belong together because they're all lit by the same evening sun, or all circles, or all one long wet walk. Finding those sets by hand means holding hundreds of pictures in your head at once. Throughline does that part, then hands the choosing back to you.
+
+It runs on your Mac, uses Claude through your own Claude plan, and only ever reads your originals.
+
+## Why it exists
+
+Good albums are about more than good photos. They need a link you can see at a glance, and something new on every swipe. Sorting by date or by "best" gives you neither.
+
+It's also meant to be inspiration, not autopilot. Claude suggests themes and gathers the photos that could fit. It never fills an album, never picks a film for you and never edits anything. Your taste decides.
+
+## What it does
+
+1. **Reads the trip.** Groups near-identical frames, so a burst counts as one photo, and splits the trip into outings by time and GPS.
+2. **Learns your taste.** You mark a sample of about 140 photos yes, maybe or no.
+3. **Suggests themes.** Claude looks for links in colour, light, shape, subject and place. You can also write a theme of your own, which it never rewrites or scores, or give it a direction to look in.
+4. **Tests the themes it suggests.** A second Claude sees the photos shuffled, with no title, and says what connects them. If it can't tell, a stranger scrolling past won't either, so the theme doesn't pass.
+5. **Shows everything that could fit.** Pick a theme and you get a wall of large photos, closest fits first, with nothing chosen. You choose. A photo can be in one album only.
+6. **Compares film looks.** Lightroom Classic puts every film from your RNI pack on three of the album's photos, side by side, so one album can look like one roll. Shortlist the ones you like, and press the space bar to see the photos without their films. This step is optional.
+7. **Exports.** Each album becomes a folder of numbered copies of the originals, with a contact sheet and a short recipe of the film and fixes. The editing is yours to do.
+
+## What you need
+
+| | |
+| --- | --- |
+| A Mac | Photos are read with tools built into macOS. |
+| [Node](https://nodejs.org) 22 or newer | |
+| [Claude Code](https://code.claude.com/docs/en/overview), installed and signed in | Uses your Claude plan's allowance. No API key, and no separate bill. |
+| Lightroom Classic 14.3 or newer | Only for film previews. |
+| [RNI All Films 5 Pro](https://reallyniceimages.com/products/rni-all-films-5-pro-for-adobe-lightroom.html) | Only for film previews. Bought separately from RNI. Nothing from the pack is in this repo. |
+
+## Getting started
+
+```sh
+git clone https://github.com/RyanMKrol/throughline
+cd throughline
+npm install
+npm run albums -- check ~/Pictures/Holiday   # looks at the folder and tests the sign-in
+npm run albums -- serve
+```
+
+Open http://localhost:4850, start a trip by choosing its folder, and follow the steps. Each step says what it will do before it starts, shows how far it is, and can be stopped and carried on.
+
+To have it running whenever you're logged in, tick "Start this tool when I log in to my Mac" at the bottom of the first page.
+
+### Film previews
+
+These need setting up once:
+
+1. In Lightroom Classic, choose File > New Catalog. Name it `Album film previews` and save it in Pictures.
+2. Copy `lightroom/AlbumFilms.lrplugin` into `~/Pictures/Album film previews`. The tool keeps that copy up to date from then on.
+3. In Lightroom Classic, choose File > Plug-in Manager > Add, and choose that copy.
+
+The plug-in works on copies of your photos and only in that catalog, never in your own. If Lightroom Classic is open with another catalog, it asks you to quit first. When a run finishes, it takes the photos out of that catalog and deletes its copies. Afterwards, File > Open Recent goes back to your own catalog. About 200 films on three photos takes roughly 7 minutes.
+
+Claude can also suggest films in words. To use another pack for those, put a `films.json` in the data folder with the same shape as the list in [`src/films.ts`](src/films.ts).
+
+### Keeping it up to date
+
+Run `git pull`, then `npm install`. To have it update itself from this repo every two minutes while it's idle, run this in its folder:
+
+```sh
+git config albums.autoupdate true
+```
+
+That runs whatever is newest here without asking you, so it's off unless you turn it on.
+
+## What happens to your photos
+
+- Your originals are only ever read. Export makes copies.
+- **Small copies of your photos are sent to Claude**, with all metadata removed. GPS positions stay on your Mac, but the names of places are sent.
+- Everything else stays in `~/Library/Application Support/photo-album-picker`. The pages answer only to your own Mac.
+
+## Limits
+
+- It was tuned on one trip of 600 photos by one person. How well it does on another trip, or for someone else's taste, isn't known yet.
+- A trip that size used about 160 Claude calls and 2 million tokens, which is a noticeable part of a plan's allowance.
+- Canon CR3 and JPEG are tested on real photos. PNG, HEIC and other RAW files should work, but haven't been. Photos that are only in iCloud are listed and skipped.
+- The exposure and white balance fixes are Claude's estimates from small copies. Treat them as a starting point.
+
+## The same steps in Terminal
+
+Each command shows its plan and changes nothing until you add `--go`. If one stops partway, run it again, and it carries on without repeating finished work.
+
+| Command | What happens |
+| --- | --- |
+| `npm run albums -- prepare <folder> --go` | Reads the photos, makes small copies, groups near-identical ones, splits the trip into outings. No Claude. |
+| `npm run albums -- look --go` | Claude describes every photo, picks the best of each near-identical set, and names the places. |
+| `npm run albums -- serve` | Opens the pages, where you confirm places, mark photos, pick themes and choose photos. |
+| `npm run albums -- suggest --go` | Claude learns your taste from the marks, suggests themes and checks each one. |
+| `npm run albums -- gather --go` | Finds every photo that could fit the themes you picked. The page does this by itself when you pick one. |
+| `npm run albums -- films --album <name> --go` | Lightroom makes the film previews. No Claude. |
+| `npm run albums -- export --go` | Makes a folder per album in `~/Pictures/Photo albums`. |
+| `npm run albums -- status` | Says where each trip is and what to do next. |
+
+Every run keeps its logs in the data folder, under `logs`: `run.log` is what the screen showed, and `journal.jsonl` has one line per event. Claude's raw replies, which describe your photos, are in `claude-calls` next to it.
+
+## How it's built
+
+TypeScript, SQLite and plain HTML pages, plus a small Lightroom Classic plug-in in Lua. Claude is called through the `claude` command. The two halves of the film previews talk through files: the app writes a job, and the plug-in puts each film on each photo and saves a picture.
+
+```sh
+npm run typecheck
+npm test   # uses made-up photos, and stand-ins for Claude and Lightroom (the Lightroom tests need lua5.1)
+```
+
+[CLAUDE.md](CLAUDE.md) has the layout, the rules the code has to keep and what the trials taught. It was built with Claude Code.
+
+## Licence
+
+[MIT](LICENSE). It covers this code only, not the RNI films or Lightroom.
+
+---
+
+Not connected with Instagram, Adobe, Really Nice Images, Anthropic or any film maker named here. Their names belong to them.

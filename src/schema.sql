@@ -1,0 +1,132 @@
+-- One picture. Usually one file; a RAW+JPEG pair is one photo with two files.
+CREATE TABLE IF NOT EXISTS photo (
+  id TEXT PRIMARY KEY,            -- fingerprint of the file that was analysed
+  name TEXT NOT NULL,             -- file name without its extension
+  taken REAL,                     -- seconds on the camera's own clock; null when unknown
+  lat REAL, lon REAL,             -- never leaves this Mac
+  width INTEGER NOT NULL, height INTEGER NOT NULL,
+  facts TEXT NOT NULL             -- measured light, colour and sharpness (JSON)
+);
+CREATE TABLE IF NOT EXISTS photo_file (
+  fingerprint TEXT PRIMARY KEY,
+  photo_id TEXT NOT NULL REFERENCES photo(id),
+  path TEXT NOT NULL,             -- last known place; follows renames and moves
+  bytes INTEGER NOT NULL
+);
+-- One or more near-identical photos. The unit Claude sees and albums hold.
+CREATE TABLE IF NOT EXISTS shot (
+  id INTEGER PRIMARY KEY,
+  lead_id TEXT NOT NULL REFERENCES photo(id),
+  lead_by TEXT NOT NULL DEFAULT 'measured' CHECK (lead_by IN ('measured','claude','you')),
+  note TEXT,                      -- Claude's catalogue note (JSON)
+  scene TEXT                      -- shots of the same real-world subject share this
+);
+CREATE TABLE IF NOT EXISTS shot_photo (
+  photo_id TEXT PRIMARY KEY REFERENCES photo(id),   -- a photo is in one shot only
+  shot_id INTEGER NOT NULL REFERENCES shot(id)
+);
+CREATE TABLE IF NOT EXISTS run (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL, folder TEXT NOT NULL,
+  created TEXT NOT NULL DEFAULT (datetime('now')),
+  stages TEXT NOT NULL DEFAULT '{}'                  -- finished stages and when (JSON)
+);
+CREATE TABLE IF NOT EXISTS run_shot (
+  run_id INTEGER NOT NULL REFERENCES run(id),
+  shot_id INTEGER NOT NULL REFERENCES shot(id),
+  position INTEGER NOT NULL,      -- by capture time
+  PRIMARY KEY (run_id, shot_id)
+);
+-- A stretch of photos with no long gap, tied to one place. It runs from start_shot to the next outing's start.
+CREATE TABLE IF NOT EXISTS outing (
+  run_id INTEGER NOT NULL REFERENCES run(id),
+  start_shot INTEGER NOT NULL REFERENCES shot(id),
+  name TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'time' CHECK (source IN ('time','gps','claude','you')),
+  why TEXT NOT NULL DEFAULT '',
+  sure INTEGER NOT NULL DEFAULT 0,
+  confirmed INTEGER NOT NULL DEFAULT 0,
+  same_as INTEGER,                -- start_shot of an earlier outing at the same place
+  maybe_same_as INTEGER,          -- a suggestion from GPS, for you to accept
+  PRIMARY KEY (run_id, start_shot)
+);
+CREATE TABLE IF NOT EXISTS taste (
+  shot_id INTEGER PRIMARY KEY REFERENCES shot(id),
+  mark TEXT CHECK (mark IN ('yes','maybe','no')),
+  predicted INTEGER,              -- chance of a yes, 0 to 100
+  reason TEXT
+);
+-- A theme Claude suggested, with example photos. Never changes after it is saved.
+CREATE TABLE IF NOT EXISTS proposal (
+  id INTEGER PRIMARY KEY,
+  run_id INTEGER NOT NULL REFERENCES run(id),
+  title TEXT NOT NULL, axis TEXT NOT NULL,
+  passed INTEGER NOT NULL,        -- 1 when it passed both gates
+  rank REAL NOT NULL,
+  detail TEXT NOT NULL            -- what stays the same, what changes, scores, films, fixes (JSON)
+);
+CREATE TABLE IF NOT EXISTS proposal_shot (
+  proposal_id INTEGER NOT NULL REFERENCES proposal(id),
+  shot_id INTEGER NOT NULL REFERENCES shot(id),
+  role TEXT NOT NULL CHECK (role IN ('member','spare')),
+  position INTEGER NOT NULL,
+  PRIMARY KEY (proposal_id, shot_id)
+);
+-- A way you asked Claude to look for more themes. found is how many came of it, or null while it is still to do.
+CREATE TABLE IF NOT EXISTS direction (
+  id INTEGER PRIMARY KEY,
+  run_id INTEGER NOT NULL REFERENCES run(id),
+  text TEXT NOT NULL, found INTEGER
+);
+-- A theme you picked. It starts empty, and holds only the photos you choose.
+CREATE TABLE IF NOT EXISTS album (
+  id INTEGER PRIMARY KEY,
+  proposal_id INTEGER NOT NULL UNIQUE REFERENCES proposal(id),
+  title TEXT NOT NULL,
+  film TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'picked' CHECK (status IN ('picked','posted'))
+);
+CREATE TABLE IF NOT EXISTS album_shot (
+  shot_id INTEGER PRIMARY KEY REFERENCES shot(id),   -- the rule: one photo, one album
+  album_id INTEGER NOT NULL REFERENCES album(id),
+  position INTEGER NOT NULL
+);
+-- Every photo Claude found that could fit a picked theme.
+CREATE TABLE IF NOT EXISTS gathered (
+  proposal_id INTEGER PRIMARY KEY REFERENCES proposal(id),
+  at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS fit (
+  proposal_id INTEGER NOT NULL REFERENCES proposal(id),
+  shot_id INTEGER NOT NULL REFERENCES shot(id),
+  score INTEGER NOT NULL,         -- how well it fits, 0 to 10
+  PRIMARY KEY (proposal_id, shot_id)
+);
+-- What you thought of a suggestion. The measure of whether suggestions are any good.
+CREATE TABLE IF NOT EXISTS verdict (
+  proposal_id INTEGER PRIMARY KEY REFERENCES proposal(id),
+  verdict TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT ''
+);
+-- Every picker action, with the albums as they stood before it, so the latest can be undone.
+CREATE TABLE IF NOT EXISTS event (
+  id INTEGER PRIMARY KEY,
+  at TEXT NOT NULL DEFAULT (datetime('now')),
+  action TEXT NOT NULL, detail TEXT NOT NULL,
+  before TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0
+);
+-- The films found in the Lightroom pack on this Mac. Names only: their settings are read from the pack each time.
+CREATE TABLE IF NOT EXISTS look (id TEXT PRIMARY KEY, name TEXT NOT NULL, grp TEXT NOT NULL, position INTEGER NOT NULL);
+-- The brightness every film of a photo starts from, so that films differ only by the film.
+CREATE TABLE IF NOT EXISTS film_base (photo_id TEXT PRIMARY KEY REFERENCES photo(id), base TEXT NOT NULL);
+-- A photo with a film on it, made by Lightroom. The picture is films/<photo>/<look>.jpg. problem is set when it didn't work.
+CREATE TABLE IF NOT EXISTS film_render (
+  photo_id TEXT NOT NULL REFERENCES photo(id), look_id TEXT NOT NULL,
+  problem TEXT NOT NULL DEFAULT '', PRIMARY KEY (photo_id, look_id)
+);
+-- The photos you chose to preview films on, and the films you are considering. Kept by theme, so undo can't lose them.
+CREATE TABLE IF NOT EXISTS film_photo (
+  proposal_id INTEGER NOT NULL REFERENCES proposal(id), shot_id INTEGER NOT NULL REFERENCES shot(id), position INTEGER NOT NULL,
+  PRIMARY KEY (proposal_id, shot_id)
+);
+CREATE TABLE IF NOT EXISTS film_kept (proposal_id INTEGER NOT NULL REFERENCES proposal(id), look_id TEXT NOT NULL, PRIMARY KEY (proposal_id, look_id));
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);

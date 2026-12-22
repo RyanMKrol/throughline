@@ -1,0 +1,11 @@
+node_modules/
+.DS_Store
+*.log
+*.sqlite*
+.env
+# Photos and run data never belong in this repo
+*.jpg
+*.jpeg
+*.heic
+*.CR3
+*.webp

@@ -1,0 +1,89 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+/**
+ * Every tunable number lives here. The ones marked "trial" were measured on the
+ * first real holiday (600 photos); the rest are starting points.
+ */
+export const config = {
+  /** App data: database, small copies, Claude's replies and logs. Outside the repo and any synced folder. */
+  home: process.env.ALBUMS_HOME ?? join(homedir(), 'Library', 'Application Support', 'photo-album-picker'),
+  port: Number(process.env.ALBUMS_PORT ?? 4850),
+  claudeBin: process.env.ALBUMS_CLAUDE_BIN ?? 'claude',
+
+  prepare: {
+    previewPx: 1620,
+    maxUnreadable: 0.1, // more than this share unreadable stops the run
+    workers: 4,
+  },
+  group: {
+    windowSecs: 300, // trial: only compare photos taken within 5 minutes
+    lookAhead: 12,
+    minInliers: 20,
+    minOverlap: 0.6,
+    minHalf: 0.5, // a photo joins a group when it matches at least half of it
+  },
+  outings: {
+    gapMinutes: 45, // trial: 16 outings, 1 mixed. 2 to 3 hours gave 14 outings, 2 mixed
+    splitKm: 1, // an outing spread wider than this is split at its biggest jump
+    minJumpKm: 0.5,
+    samePlaceKm: 0.6, // outings this close are suggested as the same place
+  },
+  claude: {
+    // Aliases, so the tool follows the newest model of each kind.
+    strong: process.env.ALBUMS_MODEL ?? 'opus',
+    parallel: 6,
+    timeoutMs: 15 * 60_000,
+    // Above about 24 MB Claude silently drops the first photos. Stay well under.
+    maxImageBytes: 15_000_000,
+    retries: 3,
+    retryWaitMs: 5_000,
+  },
+  taste: {
+    markTarget: 140,
+    enough: 0.9, // of the target. A skipped photo or two shouldn't keep you from being done
+    likelyYes: 70, // trial: 80 and up was right 19 times in 20
+    possible: 52,
+    minMarks: 30,
+  },
+  albums: {
+    min: 5,
+    max: 20, // Instagram's limit
+    gate: 7, // both "obvious without a title" and "variety" must reach this
+    poolMax: 250, // most photos shown to Claude at once
+    blindRuns: 3,
+    fitStrong: 7, // photos this close to a theme are shown first
+    fitLoose: 5, // from here up they are behind "Show more"; below, only in "All other photos"
+    gatherBatch: 120,
+    examples: 6, // photos shown with a theme you wrote yourself
+    mergeOverlap: 0.6, // two suggestions sharing this much are one idea. 0.7 let two albums called "Still Water" through
+  },
+  lightroom: {
+    app: 'Adobe Lightroom Classic',
+    /** The plug-in works only in a catalog of this name, so it can never touch your own. */
+    catalog: 'Album film previews.lrcat',
+    folder: process.env.ALBUMS_LIGHTROOM ?? join(homedir(), 'Pictures', 'Album film previews'),
+    pack: /\bRNI\b/i, // which installed profiles are the films
+    packFolders: process.env.ALBUMS_PACK_FOLDERS?.split(':') ?? [
+      ...['CameraRaw', 'Lightroom', 'Lightroom CC'].map((x) => join(homedir(), 'Library', 'Application Support', 'Adobe', x)),
+      '/Library/Application Support/Adobe/CameraRaw',
+    ],
+    photos: 3,
+    px: 1620, // long edge of a preview
+    openMs: 180_000, // how long Lightroom may take to open and answer
+    stallMs: 180_000, // no new picture for this long means something is wrong
+    pollMs: 1_000,
+    clearMs: 60_000, // how long clearing up may take
+    spareBytes: 3e9, // disk space to leave free, over what a run needs. Lightroom keeps caches of its own
+    aliveMs: 20_000, // the plug-in says it is there every few seconds
+  },
+} as const;
+
+export const paths = {
+  db: () => join(config.home, 'albums.sqlite'),
+  previews: () => join(config.home, 'previews'),
+  copies: () => join(config.home, 'copies'),
+  calls: () => join(config.home, 'claude-calls'),
+  logs: () => join(config.home, 'logs'),
+  films: () => join(config.home, 'films'),
+};

@@ -1,0 +1,135 @@
+import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { parseArgs, promisify } from 'node:util';
+import { bool, Claude, obj, PlanLimit } from './claude.ts';
+import { config, paths } from './config.ts';
+import { finishStage, getRun, openDb, runShots, stagesDone } from './db.ts';
+import { exportAlbum } from './export.ts';
+import { importAnswers, readAnswers } from './import.ts';
+import { Jobs } from './jobs.ts';
+import { Log } from './log.ts';
+import { n, next, planCopies, planFilmPreviews, planGather, planLook, planPrepare, planSteer, planSuggest } from './plans.ts';
+import { serve } from './server.ts';
+import { films } from './stages/films.ts';
+import { gather } from './stages/gather.ts';
+import { look } from './stages/look.ts';
+import { keepUpdated, supervise } from './update.ts';
+import { prepare } from './stages/prepare.ts';
+import { steer, suggest } from './stages/suggest.ts';
+
+const HELP = `Finds Instagram album ideas in a folder of holiday photos.
+
+  npm run albums -- <command>
+
+  check <folder>            Look at a folder and test the Claude sign-in. Changes nothing.
+  prepare <folder>          Read the photos, make small copies, group near-identical ones. No Claude.
+  look                      Claude describes every photo and names the places.
+  serve                     Open the pages. Everything can be done from there, new trips included.
+  suggest                   Claude learns your taste, then suggests and checks themes for albums.
+  gather                    Claude finds every photo that could fit the themes you picked or wrote.
+  steer                     Claude looks for more themes in the directions you gave on the Themes page.
+  films                     Lightroom Classic puts every film in your pack on three photos of an album. No Claude.
+  export                    Copy the photos you chose for each album into folders, with film and edit notes.
+  status                    Show each trip and what to do next.
+  import <file>             Load marks and places you already gave, matched by file name.
+
+  prepare, look, suggest, gather, steer, films, export and import only show their plan until you add --go.
+
+  --go           do it
+  --trip <name>  which trip (default: the newest)
+  --album <name> which album, for films
+  --name <name>  name for a new trip (default: the folder's name)
+  --to <folder>  where export puts albums (default: ~/Pictures/Photo albums/<trip>)
+`;
+const run = promisify(execFile);
+const say = (...lines: string[]) => console.log(lines.join('\n'));
+
+/** Runs the work with a log, and always records how it ended. */
+async function logged(command: string, work: (log: Log) => Promise<void>): Promise<void> {
+  const log = new Log(command);
+  for (const s of ['SIGINT', 'SIGTERM'] as const) process.once(s, () => { log.end('interrupted'); say('', `Stopped. Finished work is kept, so the same command carries on from here.\nLogs: ${log.dir}`); process.exit(130); });
+  // Started from a page: when the page's server goes, stop too, along with any copy of Claude still running.
+  if (process.env.ALBUMS_FROM_PAGE) { process.once('disconnect', () => process.kill(-process.pid, 'SIGINT')); process.channel?.unref(); }
+  try {
+    await work(log);
+    log.end('done');
+  } catch (e) {
+    const err = e as Error;
+    if (err instanceof PlanLimit) { log.end('paused', { why: err.message }); say('', `Paused: your Claude plan's allowance is used up for now (${err.message}).`, 'Finished work is kept. Run the same command again once it resets.'); process.exitCode = 75; }
+    else { log.end('stopped', { error: err.message }); say('', `Stopped: ${err.message}`, 'Finished work is kept, so the same command carries on from here.'); process.exitCode = 1; }
+  }
+  say(`Logs: ${log.dir}`);
+}
+const spent = (log: Log, c: Claude) => log.event('claude-total', c.used, `${n(c.used.calls, 'call')}, ${n(c.used.cached, 'answer')} reused, ${c.used.tokensIn.toLocaleString('en-GB')} tokens in, ${c.used.tokensOut.toLocaleString('en-GB')} out`);
+
+async function main(): Promise<void> {
+  const { values: o, positionals: [command, target] } = parseArgs({ allowPositionals: true, options: { go: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, trip: { type: 'string' }, album: { type: 'string' }, name: { type: 'string' }, to: { type: 'string' } } });
+  if (!command || o.help) return say(HELP);
+  if (command === 'serve' && !process.env.ALBUMS_SERVING) return supervise();
+  const needs = (what: string) => { if (!target) throw new Error(`Say which ${what}: npm run albums -- ${command} <${what}>`); return target; };
+  const plan = (...lines: string[]) => say(...lines, '', 'This is only the plan. Nothing has changed. Add --go to do it.');
+
+  if (command === 'check' || command === 'prepare') {
+    const { folder, name: own, lines, problem } = await planPrepare(needs('folder')), name = o.name ?? own;
+    if (command === 'prepare') {
+      if (!o.go) return plan(...lines, ...(problem ? [problem] : []), `Trip name: ${name}`, 'Would read the photos (never change them), make small copies without location data, group near-identical ones and split the trip into outings.');
+      if (problem) throw new Error(problem);
+      const db = openDb();
+      await logged('prepare', async (log) => { await prepare(db, log, folder, name); });
+      return process.exitCode ? undefined : say(`Next: npm run albums -- ${next(db, getRun(db, name)).command}`);
+    }
+    say(...lines);
+    const version = await run(config.claudeBin, ['--version']).then((r) => r.stdout.trim(), () => null);
+    if (!version) { process.exitCode = 1; return say('Claude Code was not found. Install it and sign in.'); }
+    return logged('check', async (log) => { await new Claude(log).ask({ name: 'sign-in', model: config.claude.strong, effort: 'low', system: 'Answer briefly.', text: `Set ok to true. (${new Date().toISOString()})`, schema: obj({ ok: bool }) }); say(`Claude Code ${version} is signed in and answering.`); });
+  }
+
+  const db = openDb();
+  if (command === 'status') {
+    const runs = db.prepare('SELECT name FROM run ORDER BY id DESC').all() as { name: string }[];
+    if (!runs.length) return say('No trips yet. Start with: npm run albums -- prepare <folder> --go');
+    for (const { name } of runs) { const r = getRun(db, name), done = stagesDone(r), shots = runShots(db, r.id); say(`${r.name}: ${n(shots.length, 'photo')} after grouping, ${shots.filter((s) => s.mark).length} marked`, `  finished: ${Object.entries(done).map(([k, v]) => `${k} (${v.at.slice(0, 16).replace('T', ' ')} UTC)`).join(', ') || 'nothing yet'}`, `  next: ${next(db, r).command}`); }
+    return say(`Data: ${config.home}`, `Logs: ${paths.logs()}`);
+  }
+  if (!['serve', 'look', 'suggest', 'gather', 'steer', 'films', 'export', 'import'].includes(command)) throw new Error(`There is no command called "${command}". Run it with --help to see them all.`);
+  if (command === 'serve') {
+    const log = new Log('serve'), jobs = new Jobs(log), seen = { change: 0 }, server = await serve(db, log, config.port, jobs, seen);
+    say('', `Open http://localhost:${(server.address() as { port: number }).port}`, 'Press Ctrl+C to stop.', `Logs: ${log.dir}`);
+    for (const s of ['SIGINT', 'SIGTERM'] as const) process.once(s, () => { log.end('stopped'); process.exit(0); });
+    keepUpdated(log, () => !jobs.busy && Date.now() - seen.change > 20_000, () => log.end('done', { why: 'restarting with a new version' }));
+    return;
+  }
+  const r = getRun(db, o.trip);
+  if (command === 'import') {
+    const answers = readAnswers(JSON.parse(readFileSync(needs('file'), 'utf8')));
+    if (!o.go) return plan(`Would load ${n(Object.keys(answers.marks).length, 'mark')} and ${n(answers.places.length, 'place')} into ${r.name}. Existing marks on the same photos are replaced, and so are its outings.`);
+    return logged('import', (log) => log.stage('import', async () => { const x = importAnswers(db, r.id, answers); log.event('imported', x); }));
+  }
+  if (command === 'films') {
+    const albums = db.prepare('SELECT p.id, p.title FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? ORDER BY a.id').all(r.id) as { id: number; title: string }[];
+    const a = albums.find((x) => String(x.id) === o.album || x.title.toLowerCase() === o.album?.toLowerCase());
+    if (!a) throw new Error(`Say which album with --album. ${albums.length ? `You have: ${albums.map((x) => x.title).join(', ')}` : 'You have none yet.'}`);
+    if (!o.go) { const p = await planFilmPreviews(db, r, a.id); return plan(...p.lines, ...(p.problem ? [p.problem] : [])); }
+    return logged('films', (log) => films(db, log, r.id, a.id));
+  }
+  if (command === 'export') {
+    const { home, albums, lines, problem } = await planCopies(db, r, o.to);
+    if (problem) return say(problem);
+    if (!o.go) return plan(...lines);
+    return logged('export', async (log) => {
+      const failed: string[] = [];
+      // One album's missing photo shouldn't hold up the others.
+      for (const a of albums) await log.stage(`export ${a.title}`, () => exportAlbum(log, r, a)).catch((e) => { failed.push(`${a.title}: ${e.message}`); });
+      if (failed.length) throw new Error(`${failed.length} of ${albums.length} albums were not exported. ${failed.join(' ')}`);
+      finishStage(db, r.id, 'export', { albums: albums.length, home });
+      say('', `Your albums are in ${home}`);
+    });
+  }
+  const work = { look, suggest, gather, steer }[command as 'look' | 'suggest' | 'gather' | 'steer'], p = { look: planLook, suggest: planSuggest, gather: planGather, steer: planSteer }[command as 'look' | 'suggest' | 'gather' | 'steer'](db, r);
+  if (p.problem) return say(p.problem);
+  if (!o.go) return plan(`Trip: ${r.name}`, ...p.lines);
+  await logged(command, async (log) => { const c = new Claude(log); try { await work(db, log, c, r.id); } finally { spent(log, c); } });
+  if (!process.exitCode) say(`Next: npm run albums -- ${next(db, getRun(db, String(r.id))).command}`);
+}
+
+main().catch((e) => { console.error((e as Error).message); process.exitCode = 1; });

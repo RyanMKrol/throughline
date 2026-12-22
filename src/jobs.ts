@@ -1,0 +1,71 @@
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import type { Log } from './log.ts';
+import { Refused } from './picker.ts';
+import type { Step } from './plans.ts';
+
+export interface Job {
+  step: Step; trip: number | null; name: string; folder: string | null; album?: number; // album is the theme's number
+  state: 'running' | 'done' | 'paused' | 'stopped' | 'interrupted';
+  stage: string; done: number; total: number; started: string; error: string; logs: string;
+}
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+
+/**
+ * Runs a step for the pages, one at a time. It is the same command you would type in Terminal, in a process
+ * of its own, so it keeps its own log and a crash can't take the pages down. It ends when the pages do.
+ */
+export class Jobs {
+  current: Job | null = null;
+  private child: ChildProcess | null = null;
+  /** Called after a step ends, once another could start. */
+  onEnd: (job: Job) => void = () => {};
+  constructor(private log: Log) {}
+
+  start(what: { step: Step; trip: number | null; name: string; folder?: string; album?: number }): Job {
+    if (this.child) throw new Refused(`Wait for ${this.current!.name} to finish first, or stop it.`);
+    const args = what.step === 'prepare' ? ['prepare', what.folder!, `--name=${what.name}`] : [what.step, `--trip=${what.trip}`, ...(what.album ? [`--album=${what.album}`] : [])];
+    const job: Job = this.current = { ...what, folder: what.folder ?? null, state: 'running', stage: 'starting', done: 0, total: 0, started: new Date().toISOString(), error: '', logs: '' };
+    const child = this.child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', ...args, '--go'], { cwd: ROOT, env: { ...process.env, ALBUMS_FROM_PAGE: '1' }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], detached: true });
+    this.log.event('job-start', { step: what.step, trip: what.name, pid: child.pid });
+    let stderr = '', how = '';
+    child.stderr!.setEncoding('utf8').on('data', (d) => { stderr = (stderr + d).slice(-2000); });
+    child.on('message', (m: any) => {
+      if (m.event === 'run-start') job.logs = m.dir;
+      else if (m.event === 'stage-start') Object.assign(job, { stage: m.stage, done: 0, total: 0 });
+      else if (m.event === 'step') Object.assign(job, { done: m.done, total: m.total });
+      else if (m.event === 'run-end') { how = m.how; job.error = m.error ?? m.why ?? ''; }
+    });
+    const ended = (code: number | null) => {
+      if (this.child !== child) return;
+      this.child = null;
+      job.state = code === 0 ? 'done' : code === 75 || how === 'paused' ? 'paused' : code === 130 || code === null || how === 'interrupted' ? 'interrupted' : 'stopped';
+      if (job.state === 'stopped') job.error ||= stderr.trim() || `It ended with code ${code}.`;
+      this.log.event('job-end', { step: job.step, trip: job.name, how: job.state, error: job.error || undefined, logs: job.logs });
+      this.onEnd(job);
+    };
+    child.on('error', (e) => { stderr = e.message; ended(1); });
+    child.on('close', ended);
+    return job;
+  }
+
+  get busy(): boolean { return !!this.child; }
+
+  /** Stops the step and any copy of Claude it started. Finished work is kept. */
+  stop(): void {
+    if (!this.child?.pid) throw new Refused('Nothing is running.');
+    process.kill(-this.child.pid, 'SIGINT');
+  }
+}
+
+let choosing = false;
+/** The Mac's own folder window. A web page can't learn where a folder is, but this can. Null when cancelled. */
+export async function chooseFolder(): Promise<string | null> {
+  if (process.platform !== 'darwin') throw new Refused('Type or paste the folder instead.');
+  if (choosing) throw new Refused('The folder window is already open. It may be behind this one.');
+  choosing = true;
+  try {
+    return await new Promise((ok, no) => execFile('osascript', ['-e', 'activate', '-e', 'POSIX path of (choose folder with prompt "Choose a folder of photos")'], (e, out, err) =>
+      (!e ? ok(out.trim().replace(/(.)\/$/, '$1')) : /-128/.test(err) ? ok(null) : no(new Refused('The folder window could not be opened. Type or paste the folder instead.')))));
+  } finally { choosing = false; }
+}

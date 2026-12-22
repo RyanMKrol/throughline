@@ -1,0 +1,152 @@
+import { createReadStream, existsSync, readFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server } from 'node:http';
+import { join } from 'node:path';
+import sharp from 'sharp';
+import { config, paths } from './config.ts';
+import { getRun, runShots, stagesDone, type Db, type Run } from './db.ts';
+import { filmPack } from './films.ts';
+import { chooseFolder, Jobs } from './jobs.ts';
+import { previewPath, writeAtomic } from './images.ts';
+import type { Log } from './log.ts';
+import { setStartAtLogin, startsAtLogin } from './login.ts';
+import { addDirection, addTheme, directions, unasked } from './ideas.ts';
+import { markingOrder } from './marking.ts';
+import { act, pickerState, Refused, rev, setFrame, setVerdict, Stale, ungathered } from './picker.ts';
+import { editPlace, readOutings } from './places.ts';
+import { folderPath, next, planCopies, planFilmPreviews, planGather, planSteer, planLook, planPrepare, planSuggest, STEPS, type Step } from './plans.ts';
+import { filmPath, isSetUp, keepFilm, looksFound, setFilmPhoto } from './previews.ts';
+import { when } from './stages/look.ts';
+import { pageVersion } from './update.ts';
+
+const FILES: Record<string, [string, string]> = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'] };
+const SIZES = [360, 900, config.prepare.previewPx];
+
+/** The pages. Answers only to this Mac, and only to requests its own pages make. */
+export function serve(db: Db, log: Log, port: number = config.port, jobs = new Jobs(log), seen = { change: 0 }): Promise<Server> {
+  // Picking or writing a theme sends Claude looking for photos that fit it, and so does giving it a direction. If something else is running, it starts after that.
+  const lookNext = (trip: number) => { const step = ungathered(db, trip).length ? 'gather' : unasked(db, trip).length ? 'steer' : null; if (step && !jobs.busy) jobs.start({ step, trip, name: getRun(db, String(trip)).name }); };
+  jobs.onEnd = (job) => { if (job.trip !== null && job.state === 'done') lookNext(job.trip); };
+  const server = createServer(async (req, res) => {
+    const send = (code: number, body: unknown) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
+    try {
+      const own = (server.address() as { port: number }).port, hosts = [`127.0.0.1:${own}`, `localhost:${own}`];
+      // A website you visit could point its own name at this Mac. Checking the name it asked for stops that.
+      if (!hosts.includes(req.headers.host ?? '')) return send(403, { error: 'This page only works from this Mac.' });
+      res.setHeader('content-security-policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
+      res.setHeader('x-content-type-options', 'nosniff');
+      res.setHeader('cross-origin-resource-policy', 'same-origin');
+      const url = new URL(req.url ?? '/', `http://${hosts[0]}`);
+      if (req.method === 'GET') {
+        const page = FILES[url.pathname];
+        if (page) { res.writeHead(200, { 'content-type': page[1], 'cache-control': 'no-cache' }); return void res.end(readFileSync(new URL(`./web/${page[0]}`, import.meta.url))); }
+        const photo = url.pathname.match(/^\/photo\/(\d+)\/(\d+)$/);
+        if (photo) return await sendPhoto((db.prepare('SELECT lead_id FROM shot WHERE id = ?').get(Number(photo[1])) as { lead_id: string } | undefined)?.lead_id, Number(photo[2]));
+        const frame = url.pathname.match(/^\/frame\/(\w+)\/(\d+)$/);
+        if (frame) return await sendPhoto((db.prepare('SELECT id FROM photo WHERE id = ?').get(frame[1]) as { id: string } | undefined)?.id, Number(frame[2]), true);
+        const film = url.pathname.match(/^\/film\/(\w+)\/(\w+)\/(\d+)$/);
+        if (film) return await sendPicture(filmPath(film[1], film[2]), `film-${film[1]}-${film[2]}`, Number(film[3]), 'private, max-age=600');
+        if (url.pathname === '/api/trips') return send(200, { trips: trips(), job: jobs.current, canChoose: process.platform === 'darwin', atLogin: process.platform === 'darwin' ? startsAtLogin() : null });
+        if (url.pathname === '/api/version') return send(200, { version: pageVersion() });
+        if (url.pathname === '/api/job') return send(200, { job: jobs.current });
+        if (url.pathname === '/api/state') return send(200, state(url.searchParams.get('trip') ?? undefined));
+        return send(404, { error: 'Not found' });
+      }
+      if (req.method !== 'POST' || !url.pathname.startsWith('/api/')) return send(405, { error: 'Not allowed' });
+      const origin = req.headers.origin;
+      if ((origin && !hosts.some((h) => origin === `http://${h}`)) || !req.headers['content-type']?.startsWith('application/json')) return send(403, { error: 'Not allowed' });
+      seen.change = Date.now();
+      const b = await readJson(req), what = url.pathname.slice(5);
+      if (what === 'login') { if (process.platform !== 'darwin') throw new Refused('This only works on a Mac.'); await setStartAtLogin(b.on === true); log.event('change', { what, on: b.on === true }); return send(200, { atLogin: startsAtLogin() }); }
+      if (what === 'choose') return send(200, { folder: await chooseFolder() });
+      if (what === 'stop') { jobs.stop(); return send(200, { ok: true }); }
+      if (what === 'folder') {
+        const typed = String(b.folder ?? ''); if (!typed.trim()) throw new Refused('Choose a folder first.');
+        const p = await planPrepare(typed), same = db.prepare('SELECT id, name FROM run WHERE folder = ?').get(p.folder);
+        return send(200, { ...p, same: same ?? null });
+      }
+      if (what === 'new') {
+        const name = String(b.name ?? '').trim().slice(0, 80);
+        if (!name) throw new Refused('Give the trip a name.');
+        // Preparing under a name that exists would replace that trip's photos.
+        if (db.prepare('SELECT 1 FROM run WHERE name = ? COLLATE NOCASE').get(name)) throw new Refused(`You already have a trip called ${name}. Choose another name.`);
+        return send(200, { job: jobs.start({ step: 'prepare', trip: null, name, folder: folderPath(String(b.folder ?? '')) }) });
+      }
+      const run = getRun(db, String(b.trip));
+      if (what === 'plan' || what === 'run') {
+        const step = b.step as Step; if (!STEPS.includes(step)) throw new Refused('Unknown step.');
+        if (what === 'run') return send(200, { job: jobs.start({ step, trip: run.id, name: run.name, folder: step === 'prepare' ? run.folder : undefined, album: step === 'films' ? Number(b.album) : undefined }) });
+        const p = step === 'prepare' ? await planPrepare(run.folder) : step === 'look' ? planLook(db, run) : step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'films' ? await planFilmPreviews(db, run, Number(b.album)) : await planCopies(db, run);
+        return send(200, { lines: p.lines, problem: p.problem ?? null });
+      }
+      if (what === 'mark') {
+        if (![null, 'yes', 'maybe', 'no'].includes(b.mark)) throw new Refused('Unknown mark.');
+        if (!db.prepare('SELECT 1 FROM run_shot WHERE run_id = ? AND shot_id = ?').get(run.id, b.shot)) throw new Refused('That photo is not in this trip.');
+        db.prepare('INSERT INTO taste (shot_id, mark) VALUES (?,?) ON CONFLICT(shot_id) DO UPDATE SET mark = excluded.mark').run(b.shot, b.mark);
+      } else if (what === 'place') editPlace(db, run.id, b.edit);
+      else if (what === 'album') { act(db, b.action, Number(b.rev)); if (b.action.do === 'pick') lookNext(run.id); }
+      else if (what === 'theme') { addTheme(db, run.id, b.text); lookNext(run.id); }
+      else if (what === 'direction') { if (!stagesDone(run).suggest) throw new Refused('Get album ideas first. Then you can ask for more.'); addDirection(db, run.id, b.text); lookNext(run.id); }
+      else if (what === 'frame') setFrame(db, Number(b.shot), String(b.photo));
+      else if (what === 'verdict') setVerdict(db, Number(b.proposal), String(b.verdict ?? ''), String(b.note ?? ''));
+      else if (what === 'film-photo' || what === 'film-keep') {
+        const p = pickerState(db, run.id).proposals.find((x) => x.id === b.proposal && x.album);
+        if (!p) throw new Refused('That album is no longer picked.');
+        if (what === 'film-keep') keepFilm(db, p.id, String(b.look), !!b.keep);
+        else setFilmPhoto(db, p.id, p.album!.shots, new Map(runShots(db, run.id).map((s) => [s.id, s])), Number(b.out), Number(b.into));
+      } else return send(404, { error: 'Not found' });
+      log.event('change', { what, ...(b.action ?? b.edit ?? { shot: b.shot, photo: b.photo, mark: b.mark, proposal: b.proposal, verdict: b.verdict }) });
+      return send(200, what === 'mark' ? { ok: true } : state(String(run.id)));
+    } catch (e) {
+      const err = e as Error, code = err instanceof Stale ? 409 : 400;
+      if (!(err instanceof Stale || err instanceof Refused)) log.event('page-error', { url: req.url, error: err.message });
+      if (!res.headersSent) send(code, { error: err.message }); else res.destroy();
+    }
+
+    async function sendPhoto(lead: string | undefined, want: number, fixed = false): Promise<void> {
+      if (!lead) return send(404, { error: 'Not found' });
+      // One frame never changes. The best of a near-identical set can, so that is kept only briefly.
+      return sendPicture(previewPath(lead), `${lead}-page`, want, fixed ? 'private, max-age=31536000, immutable' : 'private, max-age=600');
+    }
+
+    async function sendPicture(file: string, name: string, want: number, cache: string): Promise<void> {
+      if (!SIZES.includes(want) || !existsSync(file)) return send(404, { error: 'Not found' });
+      if (want !== config.prepare.previewPx) {
+        const small = join(paths.copies(), `${name}-${want}.jpg`);
+        if (!existsSync(small)) await writeAtomic(small, await sharp(file).resize(want, want, { fit: 'inside' }).jpeg({ quality: 80 }).toBuffer());
+        file = small;
+      }
+      res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': cache });
+      createReadStream(file).on('error', () => res.destroy()).pipe(res);
+    }
+  });
+
+  function trips() {
+    return (db.prepare('SELECT * FROM run ORDER BY id DESC').all() as Run[]).map((r) => {
+      const t = db.prepare('SELECT MIN(p.taken) a, MAX(p.taken) b, COUNT(*) n FROM run_shot x JOIN shot s ON s.id = x.shot_id JOIN photo p ON p.id = s.lead_id WHERE x.run_id = ?').get(r.id) as { a: number | null; b: number | null; n: number };
+      const covers = (db.prepare("SELECT x.shot_id id FROM run_shot x LEFT JOIN taste t ON t.shot_id = x.shot_id WHERE x.run_id = ? ORDER BY t.mark = 'yes' DESC, t.predicted DESC, x.position LIMIT 4").all(r.id) as { id: number }[]).map((x) => x.id);
+      const picked = (db.prepare('SELECT COUNT(*) n FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ?').get(r.id) as { n: number }).n;
+      return { id: r.id, name: r.name, folder: r.folder, photos: (stagesDone(r).prepare as { photos?: number } | undefined)?.photos ?? t.n, from: when(t.a), to: when(t.b), covers, picked, next: next(db, r).words };
+    });
+  }
+
+  function state(trip?: string) {
+    const runs = db.prepare('SELECT id, name FROM run ORDER BY id DESC').all() as { id: number; name: string }[];
+    if (!runs.length) return { trips: [], trip: null, job: jobs.current };
+    const run = getRun(db, trip), shots = runShots(db, run.id), order = markingOrder(shots);
+    return {
+      trips: runs, trip: { id: run.id, name: run.name, folder: run.folder }, job: jobs.current, done: stagesDone(run), config: { minMarks: config.taste.minMarks },
+      films: filmPack().films.map((f) => ({ name: f.name, kind: f.kind })), pack: filmPack().pack, looks: looksFound(db), lightroom: isSetUp(),
+      places: readOutings(db, run.id).map((o) => { const t = o.shots.map((s) => shots.find((x) => x.id === s)?.taken ?? null).filter((x) => x !== null); return { ...o, from: when(t[0] ?? null), to: when(t.at(-1) ?? null) }; }),
+      marking: { ask: order.ask, enough: order.enough, order: order.order, marks: Object.fromEntries(shots.filter((s) => s.mark).map((s) => [s.id, s.mark])) },
+      picker: pickerState(db, run.id), directions: directions(db, run.id), rev: rev(db),
+    };
+  }
+
+  return new Promise((resolve, reject) => { server.once('error', (e: NodeJS.ErrnoException) => reject(e.code === 'EADDRINUSE' ? new Error(`Port ${port} is in use. The tool may already be open at http://localhost:${port}. To use another port, set ALBUMS_PORT.`) : e)); server.listen(port, '127.0.0.1', () => resolve(server)); });
+}
+
+async function readJson(req: IncomingMessage): Promise<any> {
+  let body = '';
+  for await (const chunk of req) { body += chunk; if (body.length > 100_000) throw new Refused('That request is too large.'); }
+  try { return JSON.parse(body); } catch { throw new Refused('That request could not be read.'); }
+}

@@ -1,0 +1,167 @@
+import { failure, fakeClaude, home, photo } from './helpers.ts';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
+const { Claude, PlanLimit } = await import('../src/claude.ts');
+const { getRun, openDb, runShots } = await import('../src/db.ts');
+const { exportAlbum, planExport } = await import('../src/export.ts');
+const { addDirection, addTheme, directions, titleOf } = await import('../src/ideas.ts');
+const { importAnswers } = await import('../src/import.ts');
+const { Log } = await import('../src/log.ts');
+const { act, pickerState, rev, setVerdict } = await import('../src/picker.ts');
+const { editPlace, readOutings } = await import('../src/places.ts');
+const { serve } = await import('../src/server.ts');
+const { gather } = await import('../src/stages/gather.ts');
+const { look } = await import('../src/stages/look.ts');
+const { prepare } = await import('../src/stages/prepare.ts');
+const { readVerdicts, steer, suggest, verdictText } = await import('../src/stages/suggest.ts');
+
+const folder = join(home, 'trip'), db = openDb(), log = new Log('test', true), out = join(home, 'out');
+mkdirSync(folder);
+for (let i = 0; i < 44; i++) await photo(join(folder, `P${String(i).padStart(3, '0')}.jpg`), { seed: 100 + i, minute: i < 22 ? i * 2 : 200 + i * 2 });
+await photo(join(folder, 'P000b.jpg'), { seed: 100, minute: 0.1, shift: 8 }); // near-identical to P000
+writeFileSync(join(folder, 'broken.jpg'), 'not a photo');
+const before = readdirSync(folder).map((f) => [f, statSync(join(folder, f)).mtimeMs]);
+let run = 0;
+
+test('prepare: groups, splits into outings, skips one broken file', async () => {
+  run = await prepare(db, log, folder, 'trip');
+  assert.equal(runShots(db, run).length, 44); assert.equal(readOutings(db, run).length, 2);
+});
+
+test('look: stops at the plan limit, then carries on without repeating a finished call', async () => {
+  const limited = fakeClaude((kind, n) => (kind === 'notes' && n === 3 ? { stdout: failure("You've reached your usage limit") } : undefined));
+  await assert.rejects(look(db, log, new Claude(log, limited.send), run), PlanLimit);
+  const again = fakeClaude(); await look(db, log, new Claude(log, again.send), run);
+  assert.deepEqual(again.asked, ['notes', 'scenes', 'places']);
+  assert.equal(runShots(db, run).find((s) => s.name.startsWith('P000'))!.name, 'P000b'); // Claude chose B
+  assert.equal(readOutings(db, run)[0].name, 'Place 0, Town');
+});
+
+test('a corrected place survives another prepare', async () => {
+  const [a, b] = readOutings(db, run); editPlace(db, run, { do: 'name', start: a.start, name: 'My place' }); editPlace(db, run, { do: 'split', at: a.shots[4] }); editPlace(db, run, { do: 'same', start: b.start, as: a.start });
+  await prepare(db, log, folder, 'trip');
+  assert.deepEqual(readOutings(db, run).map((o) => o.name), ['My place', '', 'My place']);
+  editPlace(db, run, { do: 'join', start: a.shots[4] }); assert.equal(readOutings(db, run).length, 2);
+  assert.throws(() => editPlace(db, run, { do: 'join', start: a.start }), /nothing before/);
+});
+
+test('suggest: needs marks, then saves albums that passed and ones that did not', async () => {
+  await assert.rejects(suggest(db, log, new Claude(log, fakeClaude().send), run), /Mark at least 30/);
+  const r = importAnswers(db, run, { marks: Object.fromEntries([...Array(32)].map((_, i) => [`p${String(i).padStart(3, '0')}`, 'yes' as const]).concat([['nope', 'no']])), places: [] });
+  assert.equal(r.marks, 32); assert.deepEqual(r.notFound, ['nope']);
+  // The second album can't be checked. The first is still saved, and the next run gets both.
+  const flaky = fakeClaude((kind) => (kind === 'check' && flaky.asked.filter((k) => k === 'check').length > 1 ? { stdout: failure('something odd') } : undefined));
+  await suggest(db, log, new Claude(log, flaky.send), run); assert.equal(pickerState(db, run).proposals.length, 1);
+  await suggest(db, log, new Claude(log, fakeClaude().send), run);
+  const [bright, dull] = pickerState(db, run).proposals;
+  assert.equal(bright.title, 'Bright'); assert.ok(bright.passed); assert.equal(bright.members.length, 6); assert.equal(bright.spares.length, 3);
+  assert.equal(dull.passed, false); assert.match(dull.detail.failedWhy, /too alike/); assert.match(bright.detail.films[0].reason, /^warm like P\d+b?$/); assert.match(bright.detail.weakest, /^P\d+b? is soft$/);
+});
+
+test('verdicts: a no clears the album and is never offered again, and the next suggestions hear what you said', async () => {
+  const [bright, dull] = pickerState(db, run).proposals;
+  assert.equal(verdictText([], runShots(db, run)), '');
+  setVerdict(db, bright.id, 'no', ''); assert.equal(pickerState(db, run).proposals.find((p) => p.id === bright.id)!.cleared, true);
+  await suggest(db, log, new Claude(log, fakeClaude().send), run);
+  assert.equal(pickerState(db, run).proposals.filter((p) => p.title === 'Bright').length, 1);
+  // Nearly right: a changed version may sit next to it, but not the very same photos.
+  setVerdict(db, bright.id, 'nearly', 'more like P003'); setVerdict(db, dull.id, '', '');
+  assert.equal(pickerState(db, run).proposals.find((p) => p.id === bright.id)!.cleared, false);
+  const text = verdictText(readVerdicts(db, run), runShots(db, run)); assert.match(text, /NEARLY: "Bright"\. one\.? ?Photos: [A-Z, ]+\. They wrote: "more like [A-Z]{3}"/);
+  await suggest(db, log, new Claude(log, fakeClaude().send), run);
+  assert.equal(pickerState(db, run).proposals.filter((p) => p.title === 'Bright').length, 1);
+  setVerdict(db, bright.id, '', '');
+});
+
+test('gather: finds more photos for a picked theme, once', async () => {
+  const p = pickerState(db, run).proposals[0]; act(db, { do: 'pick', proposal: p.id }, rev(db));
+  const claude = fakeClaude(); await gather(db, log, new Claude(log, claude.send), run); await gather(db, log, new Claude(log, claude.send), run);
+  assert.deepEqual(claude.asked, ['fits']);
+  const a = pickerState(db, run).proposals.find((x) => x.id === p.id)!.album!; assert.ok(a.gathered); assert.ok(a.strong.length > p.members.length + 3); assert.ok(a.loose.length > 0); assert.deepEqual(a.shots, []);
+  for (const s of [...p.members.slice(0, 5), a.strong.find((x) => !p.members.includes(x))!]) act(db, { do: 'add', album: a.id, shot: s }, rev(db));
+  assert.match(verdictText(readVerdicts(db, run), []), /BUILT: "Bright"\..* They built it from: thing [A-Z]{3}; .* They passed over: thing/);
+});
+
+test('another run leaves out photos already in an album, and keeps that album', async () => {
+  const p = pickerState(db, run).proposals.find((x) => x.album)!; act(db, { do: 'post', album: p.album!.id }, rev(db));
+  await suggest(db, log, new Claude(log, fakeClaude().send), run);
+  const now = pickerState(db, run).proposals, mine = now.find((x) => x.id === p.id)!;
+  assert.equal(mine.state, 'posted'); assert.ok(now.length > 1);
+  for (const o of now) if (o !== mine) assert.ok([...o.members, ...o.spares].every((s) => !mine.album!.shots.includes(s)));
+  act(db, { do: 'unpost', album: mine.album!.id }, rev(db));
+});
+
+test('your own theme: kept in your words, filled by Claude, and left alone by the next suggestions', async () => {
+  const words = 'Quiet corners. Nobody in them, a bit lonely.', id = addTheme(db, run, `  ${words} `), see = () => pickerState(db, run).proposals.find((p) => p.id === id)!;
+  assert.equal(see().title, 'Quiet corners'); assert.equal(see().detail.same, words); assert.equal(see().gathered, false); assert.deepEqual(see().examples, []);
+  assert.throws(() => addTheme(db, run, 'quiet corners, nobody in them; a bit LONELY'), /already have/); assert.throws(() => addTheme(db, run, ' ... '), /few words/);
+  assert.ok(titleOf('one two three '.repeat(12)).length <= 60);
+  // It is looked for without being picked, its photos stand for it, and nothing is chosen.
+  const claude = fakeClaude(); await gather(db, log, new Claude(log, claude.send), run); assert.deepEqual(claude.asked, ['fits']);
+  assert.ok(see().gathered); assert.equal(see().examples.length, 6); assert.ok(see().fitting > 6); assert.equal(see().album, null);
+  assert.equal(verdictText(readVerdicts(db, run), []).includes('Quiet corners'), false);
+  await suggest(db, log, new Claude(log, fakeClaude().send), run); assert.ok(see().gathered);
+  // Put away, it is not looked for again.
+  setVerdict(db, id, 'no', ''); assert.ok(see().cleared); db.prepare('DELETE FROM gathered WHERE proposal_id = ?').run(id);
+  const quiet = fakeClaude(); await gather(db, log, new Claude(log, quiet.send), run); assert.deepEqual(quiet.asked, []);
+});
+
+test('a direction: adds checked themes to the ones you have, and says when there were none', async () => {
+  const before = pickerState(db, run).proposals.map((p) => p.id), go = () => steer(db, log, new Claude(log, fakeClaude().send), run);
+  addDirection(db, run, 'something calmer'); assert.throws(() => addDirection(db, run, 'Something calmer!'), /already going/);
+  await go(); const now = pickerState(db, run).proposals; assert.ok(before.every((id) => now.some((p) => p.id === id)));
+  assert.deepEqual(now.filter((p) => p.axis === 'asked').map((p) => [p.title, p.detail.asked]), [['Asked', 'something calmer']]);
+  addDirection(db, run, 'nothing at all'); await go(); assert.deepEqual(directions(db, run).map((d) => d.found), [1, 0]);
+  await suggest(db, log, new Claude(log, fakeClaude().send), run); assert.ok(pickerState(db, run).proposals.some((p) => p.title === 'Asked'));
+});
+
+test('12. a renamed original is recognised', async () => {
+  const n = (db.prepare('SELECT COUNT(*) n FROM photo').get() as { n: number }).n;
+  renameSync(join(folder, 'P001.jpg'), join(folder, 'holiday.jpg')); await prepare(db, log, folder, 'trip');
+  assert.equal((db.prepare('SELECT COUNT(*) n FROM photo').get() as { n: number }).n, n); assert.equal(runShots(db, run).length, 44);
+});
+
+test('export: copies originals, never overwrites a stranger, and names a missing photo', async () => {
+  const trip = getRun(db, 'trip'), one = async () => (await planExport(db, trip, out))[0];
+  act(db, { do: 'film', album: pickerState(db, run).proposals.find((x) => x.album)!.album!.id, film: 'Kodak Portra 400' }, rev(db));
+  let p = await one(); await exportAlbum(log, trip, p);
+  assert.equal(readdirSync(p.dir).length, p.items.length + 3);
+  for (const i of p.items) assert.deepEqual(readFileSync(join(p.dir, i.files[0].to)), readFileSync(i.files[0].path));
+  assert.match(readFileSync(join(p.dir, 'recipe.md'), 'utf8'), /## Film: Kodak Portra 400[\s\S]*\| \+0\.3 \| −200 K \|/);
+  // A new order renames our copies and leaves nothing behind.
+  const a = pickerState(db, run).proposals.find((x) => x.album)!.album!; act(db, { do: 'order', album: a.id, shots: [...a.shots].reverse() }, rev(db));
+  p = await one(); await exportAlbum(log, trip, p); assert.equal(readdirSync(p.dir).length, p.items.length + 3);
+  // Our own copy, edited since: refuse rather than lose the work.
+  writeFileSync(join(p.dir, p.items[0].files[0].to), 'edited'); act(db, { do: 'order', album: a.id, shots: a.shots }, rev(db));
+  await assert.rejects(exportAlbum(log, trip, await one()), /was changed after it was exported/); assert.equal(readFileSync(join(p.dir, p.items[0].files[0].to), 'utf8'), 'edited');
+  // A folder we did not make gets a neighbour, not our files.
+  rmSync(p.dir, { recursive: true }); mkdirSync(p.dir); writeFileSync(join(p.dir, 'mine.txt'), 'x'); p = await one(); assert.match(p.dir, / 2$/);
+  renameSync(p.items[0].files[0].path, join(home, 'gone.jpg')); await assert.rejects(exportAlbum(log, trip, await one()), /is missing/); assert.ok(!existsSync(p.dir));
+  renameSync(join(home, 'gone.jpg'), p.items[0].files[0].path);
+});
+
+test('the pages answer only to this Mac and their own requests', async () => {
+  const s = await serve(db, log, 0), port = (s.address() as { port: number }).port; after(() => s.close());
+  const get = (path: string, o: { method?: string; headers?: Record<string, string>; body?: string } = {}) => new Promise<{ code: number; type: string; body: string }>((ok, no) => { const r = request({ port, host: '127.0.0.1', path, method: o.method, headers: { host: `localhost:${port}`, ...o.headers }, agent: false }, (x) => { let b = ''; x.on('data', (d) => { b += d; }); x.on('end', () => ok({ code: x.statusCode!, type: String(x.headers['content-type']), body: b })); }); r.on('error', no); r.end(o.body); });
+  assert.equal((await get('/')).code, 200); assert.equal((await get('/', { headers: { host: 'evil.example' } })).code, 403); assert.equal((await get('/../../package.json')).code, 404);
+  const st = await get('/api/state'); assert.equal(st.code, 200); assert.ok(!/"lat"|"lon"/.test(st.body));
+  // A new trip, started from the page, in a process of its own.
+  const small = join(home, 'small'); mkdirSync(small); for (let i = 0; i < 3; i++) await photo(join(small, `S${i}.jpg`), { seed: 700 + i, minute: i });
+  const send = async (what: string, body: object) => { const r = await get(`/api/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { code: r.code, ...JSON.parse(r.body) }; };
+  assert.match((await send('folder', { folder: '/nowhere' })).error, /not a folder/); assert.equal((await send('folder', { folder: `'${small}'` })).name, 'small');
+  assert.match((await send('new', { folder: small, name: 'TRIP' })).error, /already have a trip/);
+  assert.equal((await send('new', { folder: small, name: '--go' })).job.state, 'running'); assert.match((await send('run', { trip: run, step: 'look' })).error, /Wait for/);
+  let job; for (let i = 0; i < 200 && (job = JSON.parse((await get('/api/job')).body).job).state === 'running'; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(job.state, 'done', job.error); assert.ok(existsSync(join(job.logs, 'journal.jsonl')));
+  const made = JSON.parse((await get('/api/trips')).body).trips[0]; assert.equal(made.name, '--go'); assert.equal(made.photos, 3); assert.equal((await get(`/photo/${made.covers[0]}/360`)).code, 200);
+  assert.ok((await send('plan', { trip: made.id, step: 'export' })).problem);
+  const shot = runShots(db, run)[0].id, mark = (headers: Record<string, string>) => get('/api/mark', { method: 'POST', headers, body: JSON.stringify({ trip: run, shot, mark: 'no' }) });
+  assert.equal((await get(`/photo/${shot}/360`)).type, 'image/jpeg'); assert.equal((await get(`/photo/${shot}/99999`)).code, 404);
+  assert.equal((await mark({ 'content-type': 'text/plain' })).code, 403); assert.equal((await mark({ 'content-type': 'application/json', origin: 'http://evil.example' })).code, 403);
+  assert.equal((await mark({ 'content-type': 'application/json', origin: `http://localhost:${port}` })).code, 200); assert.equal(runShots(db, run)[0].mark, 'no');
+});
+
+test('the originals were never touched', () => { for (const [f, t] of before) if (existsSync(join(folder, f as string))) assert.equal(statSync(join(folder, f as string)).mtimeMs, t); });

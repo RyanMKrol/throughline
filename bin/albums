@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs the tool from any folder, even through a link.
+root=$(dirname "$(dirname "$(readlink -f "$0")")")
+exec "$root/node_modules/.bin/tsx" "$root/src/cli.ts" "$@"

@@ -1,0 +1,30 @@
+{
+  "name": "throughline",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Finds Instagram album ideas in a folder of holiday photos, using Claude on your own plan. Runs locally.",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "albums": "./bin/albums"
+  },
+  "scripts": {
+    "albums": "tsx src/cli.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@techstark/opencv-js": "^5.0.0-release.1",
+    "better-sqlite3": "^13.2.0",
+    "sharp": "^0.35.6",
+    "tsx": "^4.23.16"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.20.8",
+    "typescript": "^7.1.2"
+  }
+}

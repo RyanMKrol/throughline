@@ -1,0 +1,88 @@
+import { mkdir, statfs } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { basename, resolve } from 'node:path';
+import { config } from './config.ts';
+import { runShots, stagesDone, type Db, type Run } from './db.ts';
+import { exportHome, planExport } from './export.ts';
+import { unasked } from './ideas.ts';
+import { markingOrder } from './marking.ts';
+import { ungathered } from './picker.ts';
+import { readOutings } from './places.ts';
+import { planFilms, toMake } from './stages/films.ts';
+import { scan } from './stages/prepare.ts';
+import { placeGroups } from './stages/suggest.ts';
+
+/** What each step would do, in words. Terminal and the pages show the same plan before anything runs. */
+export interface Plan { lines: string[]; problem?: string }
+export const STEPS = ['prepare', 'look', 'suggest', 'gather', 'steer', 'films', 'export'] as const;
+export type Step = (typeof STEPS)[number];
+
+export const n = (x: number, one: string, many = `${one}s`) => `${x.toLocaleString('en-GB')} ${x === 1 ? one : many}`;
+export const gb = (b: number) => `${(b / 1e9).toFixed(1)} GB`;
+
+/** A folder as you would type or paste it: ~ for home, and the quotes Finder and Terminal add. */
+export const folderPath = (typed: string) => resolve(typed.trim().replace(/^(['"])(.*)\1$/, '$2').replace(/^~(?=\/|$)/, homedir()));
+
+export async function planPrepare(typed: string): Promise<Plan & { folder: string; name: string }> {
+  const folder = folderPath(typed), found = await scan(folder);
+  await mkdir(config.home, { recursive: true });
+  const disk = await statfs(config.home), free = disk.bavail * disk.bsize, need = found.photos.length * 1_500_000;
+  const formats = Object.entries(found.formats).map(([k, v]) => `${v} ${k.slice(1).toUpperCase()}`).join(', ');
+  return {
+    folder, name: basename(folder),
+    lines: [`${n(found.photos.length, 'photo')} in ${folder}${formats ? ` (${formats}, ${gb(found.bytes)})` : ''}`,
+      ...(found.cloudOnly.length ? [`${n(found.cloudOnly.length, 'photo')} only in iCloud will be skipped. Download them in Finder first to include them.`] : []),
+      `Working copies need about ${gb(need)}. ${gb(free)} free.`],
+    problem: !found.photos.length ? 'There are no photos in this folder.' : free < need * 1.2 ? `Not enough disk space: about ${gb(need)} needed, ${gb(free)} free.` : undefined,
+  };
+}
+
+export function planLook(db: Db, r: Run): Plan {
+  const left = runShots(db, r.id).filter((s) => !s.note).length;
+  const groups = (db.prepare("SELECT COUNT(*) n FROM shot s JOIN run_shot x ON x.shot_id = s.id WHERE x.run_id = ? AND s.lead_by = 'measured' AND (SELECT COUNT(*) FROM shot_photo p WHERE p.shot_id = s.id) > 1").get(r.id) as { n: number }).n;
+  return { lines: [`Would send small copies (no location data) of ${n(left, 'photo')} to Claude on your plan, in about ${n(Math.ceil(left / 18) + Math.ceil(groups / 8) + 2, 'call')}.`, 'Claude picks the best of each near-identical set, describes every photo, and names the places from those descriptions.'] };
+}
+
+export function planSuggest(db: Db, r: Run): Plan {
+  const shots = runShots(db, r.id), marked = shots.filter((s) => s.mark).length, unmarked = shots.length - marked, places = placeGroups(readOutings(db, r.id), new Map(shots.map((s) => [s.id, s]))).length;
+  return { lines: [`${n(marked, 'photo')} marked${marked < config.taste.minMarks ? `. At least ${config.taste.minMarks} are needed, counting other trips` : ''}. A sample of about ${markingOrder(shots).ask} is enough.`,
+    `Would ask Claude to predict the other ${unmarked} (about ${n(Math.ceil(unmarked / 28), 'call')}), suggest albums (4 calls, plus ${places ? `about ${places}` : 'one'} for places) and check each one (4 calls per album). Usually 100 to 150 calls in all, on your plan.`,
+    'Themes you wrote, asked for, picked, or gave a verdict or note, stay. The others are replaced.'] };
+}
+
+export function planGather(db: Db, r: Run): Plan {
+  const left = ungathered(db, r.id), calls = Math.ceil(runShots(db, r.id).length / config.albums.gatherBatch);
+  return { lines: left.length ? [`Would ask Claude which photos could fit ${left.map((x) => x.title).join(', ')}. Up to ${n(calls, 'call')} each, on your plan.`] : [], problem: left.length ? undefined : 'Claude has already looked for photos for every theme you picked or wrote.' };
+}
+
+export function planSteer(db: Db, r: Run): Plan {
+  const left = unasked(db, r.id);
+  return { lines: left.length ? [`Would ask Claude for themes in ${n(left.length, 'direction')} you gave: ${left.map((d) => d.text).join('; ')}. One call each, then 4 for every theme it finds (up to 3), on your plan.`, 'They are added to the themes you have.'] : [], problem: left.length ? undefined : 'Write what you would like more of in the box on the Themes page first.' };
+}
+
+export async function planFilmPreviews(db: Db, r: Run, proposal: number): Promise<Plan> {
+  const p = await planFilms(db, r.id, proposal), left = toMake(p), secs = Number((db.prepare("SELECT value FROM meta WHERE key = 'film-secs'").get() as { value: string } | undefined)?.value ?? 0.63);
+  return {
+    lines: [`${p.title}: ${n(p.looks.length, 'film')} from your Lightroom pack on ${n(p.photos.length, 'photo')}${p.photos.length ? ` (${p.photos.map((x) => x.name).join(', ')})` : ''}.`,
+      ...(p.photos.length && p.looks.length ? [left ? `Lightroom Classic would open in the background and make ${n(left, 'picture')}, in about ${n(Math.max(1, Math.round(left * secs / 60)), 'minute')}. It works on copies. Claude is not used.` : 'All of them are already made.'] : [])],
+    problem: p.problem,
+  };
+}
+
+export async function planCopies(db: Db, r: Run, to?: string) {
+  const home = to ? folderPath(to) : exportHome(r), albums = await planExport(db, r, home);
+  return { home, albums, lines: albums.map((a) => `${a.title}: ${n(a.items.length, 'photo')}, ${gb(a.bytes)}, film ${a.film || 'not chosen'}\n  to ${a.dir}${a.problems.map((p) => `\n  Problem: ${p}`).join('')}`), problem: albums.length ? undefined : 'No albums to copy out. Pick a theme and choose photos for it first. Albums marked as posted are left alone.' };
+}
+
+/** What to do next: the command for Terminal, and the same in words for the trips page. */
+export function next(db: Db, r: Run): { command: string; words: string } {
+  const done = stagesDone(r), marked = (db.prepare('SELECT COUNT(*) n FROM run_shot x JOIN taste t ON t.shot_id = x.shot_id WHERE x.run_id = ? AND t.mark IS NOT NULL').get(r.id) as { n: number }).n;
+  const unsure = (db.prepare('SELECT COUNT(*) n FROM outing WHERE run_id = ? AND confirmed = 0').get(r.id) as { n: number }).n;
+  if (!done.look) return { command: 'look --go', words: 'let Claude look at the photos' };
+  if (!done.suggest) return marked < config.taste.minMarks
+    ? { command: `serve, then mark photos (${marked} marked so far${unsure ? `, ${n(unsure, 'place')} to confirm` : ''})`, words: unsure ? 'check the places, then mark some photos' : 'mark some photos' }
+    : { command: 'suggest --go', words: 'get album ideas' };
+  const [picked, chosen] = (["", ' AND a.id IN (SELECT album_id FROM album_shot)'] as const).map((and) => (db.prepare(`SELECT COUNT(*) n FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? AND a.status = 'picked'${and}`).get(r.id) as { n: number }).n);
+  if (picked && !chosen) return { command: 'serve, then choose photos for your albums', words: 'choose photos for your albums' };
+  return picked ? { command: 'export --go', words: 'copy your albums out for Lightroom' } : { command: 'serve, then pick themes', words: 'pick themes' };
+}

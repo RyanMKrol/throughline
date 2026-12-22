@@ -1,0 +1,65 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { config, paths } from './config.ts';
+import type { Db, Facts, Shot } from './db.ts';
+import { Refused } from './refused.ts';
+
+export const catalogPath = () => join(config.lightroom.folder, config.lightroom.catalog);
+export const filmPath = (photo: string, look: string) => join(paths.films(), photo, `${look}.jpg`);
+
+/**
+ * Photos that differ most from each other in light, contrast and colour, so a film that suits them all suits the album.
+ * Starts from the most typical one, then adds whichever is least like those already in.
+ */
+export function contrasting(shots: Pick<Shot, 'id' | 'facts'>[], want: number, start: number[] = []): number[] {
+  const keys = ['light', 'contrast', 'colour', 'warmth'] as const satisfies (keyof Facts)[];
+  const spread = keys.map((k) => { const v = shots.map((s) => s.facts[k] ?? 0), mean = v.reduce((a, b) => a + b, 0) / (v.length || 1); return { mean, by: Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / (v.length || 1)) || 1 }; });
+  const at = new Map(shots.map((s) => [s.id, keys.map((k, i) => ((s.facts[k] ?? 0) - spread[i].mean) / spread[i].by)]));
+  const far = (a: number[], b: number[]) => Math.hypot(...a.map((x, i) => x - b[i])), out = start.filter((s) => at.has(s)).slice(0, want);
+  while (out.length < Math.min(want, shots.length)) {
+    const score = (id: number) => (out.length ? Math.min(...out.map((o) => far(at.get(id)!, at.get(o)!))) : -Math.hypot(...at.get(id)!));
+    out.push(shots.map((s) => s.id).filter((id) => !out.includes(id)).reduce((a, b) => (score(b) > score(a) ? b : a)));
+  }
+  return out;
+}
+
+export interface LookRow { id: string; name: string; grp: string }
+export const looksFound = (db: Db) => db.prepare('SELECT id, name, grp FROM look ORDER BY position').all() as LookRow[];
+
+/** The photos to try films on: the ones you chose, if they are still in the album, made up to three. */
+export function filmShots(db: Db, proposal: number, chosen: number[], shots: Map<number, Shot>): number[] {
+  const mine = (db.prepare('SELECT shot_id FROM film_photo WHERE proposal_id = ? ORDER BY position').all(proposal) as { shot_id: number }[]).map((r) => r.shot_id).filter((s) => chosen.includes(s));
+  return contrasting(chosen.flatMap((s) => shots.get(s) ?? []), config.lightroom.photos, mine);
+}
+
+/** What the pages show about an album's film previews. Whether they are ready is worked out here, never stored. */
+export function filmState(db: Db, proposal: number, chosen: number[], shots: Map<number, Shot>, looks = looksFound(db)) {
+  const using = filmShots(db, proposal, chosen, shots), known = new Set(looks.map((l) => l.id));
+  const photos = using.map((shot) => {
+    const photo = shots.get(shot)!.lead, base = db.prepare('SELECT base FROM film_base WHERE photo_id = ?').get(photo) as { base: string } | undefined;
+    const rows = (db.prepare('SELECT look_id, problem FROM film_render WHERE photo_id = ?').all(photo) as { look_id: string; problem: string }[]).filter((r) => known.has(r.look_id));
+    return { shot, photo, base: base ? JSON.parse(base.base) as Record<string, number> : null, done: rows.filter((r) => !r.problem).map((r) => r.look_id), failed: rows.filter((r) => r.problem).map((r) => r.look_id) };
+  });
+  const made = photos.reduce((n, p) => n + p.done.length, 0), tried = made + photos.reduce((n, p) => n + p.failed.length, 0), all = photos.length * looks.length;
+  return { photos, made, all, status: !made ? 'none' as const : tried < all ? 'some' as const : 'ready' as const, kept: (db.prepare('SELECT look_id FROM film_kept WHERE proposal_id = ?').all(proposal) as { look_id: string }[]).map((r) => r.look_id) };
+}
+
+/** Uses another of the album's photos in one of the three places. */
+export function setFilmPhoto(db: Db, proposal: number, chosen: number[], shots: Map<number, Shot>, out: number, into: number): void {
+  if (!chosen.includes(into)) throw new Refused('That photo is not in this album.');
+  const now = filmShots(db, proposal, chosen, shots);
+  if (!now.includes(out)) throw new Refused('The photos for the previews changed. Try again.');
+  if (now.includes(into)) throw new Refused('That photo is already one of the three.');
+  db.transaction(() => {
+    db.prepare('DELETE FROM film_photo WHERE proposal_id = ?').run(proposal);
+    now.map((s) => (s === out ? into : s)).forEach((s, i) => db.prepare('INSERT INTO film_photo (proposal_id, shot_id, position) VALUES (?,?,?)').run(proposal, s, i));
+  })();
+}
+
+export function keepFilm(db: Db, proposal: number, look: string, keep: boolean): void {
+  if (!db.prepare('SELECT 1 FROM look WHERE id = ?').get(look)) throw new Refused('That film is no longer in your pack.');
+  if (keep) db.prepare('INSERT OR IGNORE INTO film_kept (proposal_id, look_id) VALUES (?,?)').run(proposal, look);
+  else db.prepare('DELETE FROM film_kept WHERE proposal_id = ? AND look_id = ?').run(proposal, look);
+}
+
+export const isSetUp = () => existsSync(catalogPath());
