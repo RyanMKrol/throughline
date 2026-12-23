@@ -196,7 +196,7 @@ function newTrip(stopped) {
       f.problem ? h('p', { className: 'warn' }, f.problem) : [
         f.same && h('p', { className: 'warn' }, 'This folder is already in ', h('a', { href: link('home', f.same.id) }, f.same.name), '. A new trip would share its photos, including the ones already in albums.'),
         h('div', { className: 'row' }, h('label', { htmlFor: 'name' }, 'Name'), name, h('button', { className: 'main', disabled: running(), onclick: () => create(f.folder, name.value) }, 'Read the photos')),
-        h('p', { className: 'small quiet' }, running() ? `Wait for ${job.name} to finish first.` : 'This makes small copies and groups near-identical photos. Nothing goes to Claude yet.')]));
+        h('p', { className: 'small quiet' }, running() ? `Wait for ${job.name} to finish first.` : 'This makes a small JPEG of every photo and groups near-identical ones. Nothing goes to Claude yet.')]));
 }
 async function create(folder, name) { const r = await post('new', { folder, name }); if (r) { fresh = null; job = r.job; follow(); draw(); } }
 
@@ -221,7 +221,7 @@ function setupSteps() {
     { page: 'read', t: 'Read the photos', done: !!d.prepare, say: busy('prepare') ? 'Reading' : d.prepare ? `${d.prepare.photos} photos` : 'Not read yet', work: busy('prepare') },
     { page: 'look', t: 'Let Claude look', done: !!d.look, say: busy('look') ? 'Claude is looking' : d.look ? 'Every photo has a note' : 'Claude describes every photo', work: busy('look') },
     { page: 'places', t: 'Check the places', done: !!d.look && !open, say: !d.look ? 'Claude names them first' : open ? `${open} to confirm` : `${count(S.places.length, 'outing')} confirmed` },
-    { page: 'mark', t: 'Mark what you like', done: marks >= S.marking.enough || !!d.suggest, say: marks >= S.marking.enough || d.suggest ? `${marks} marked` : `${marks} of about ${S.marking.ask}` },
+    { page: 'mark', t: 'Mark what you like', done: marks >= S.marking.enough || !!d.suggest, say: marks >= S.marking.enough || d.suggest ? `${marks} marked` : !d.look && !marks ? 'Best once Claude has looked' : `${marks} of about ${S.marking.ask}` },
     { page: 'ideas', t: ready() && !S.gate.revealed ? 'Get album ideas' : `Write ${S.gate.need} ideas of your own`, done: ready(), say: busy('suggest') ? `${S.gate.have} written. Claude is working on its own` : ready() ? "Claude's themes are ready" : `${S.gate.have} written so far`, work: busy('suggest') },
   ];
 }
@@ -233,12 +233,16 @@ function onward(page) {
 function readPage() {
   const d = S.done.prepare;
   show(h('h1', {}, 'Read the photos'), h('p', { className: 'small quiet' }, S.trip.folder),
-    h('p', {}, d ? `${d.photos} photos, ${d.shots} after grouping near-identical ones. ${S.done.finish ? 'If you put the originals back from the Bin, read them again.' : 'Added more to the folder? Read it again.'}` : 'This makes small copies and groups near-identical photos.'),
+    h('p', {}, d ? `${d.photos} photos, ${d.shots} after grouping near-identical ones. ${S.done.finish ? 'If you put the originals back from the Bin, read them again.' : 'Added more to the folder? Read it again.'}` : 'This makes a small JPEG of every photo and groups near-identical ones.'),
     runner('prepare', d ? 'Read again' : 'Read the photos', { look: d ? '' : 'main' }), onward('read'));
 }
 function lookPage() {
-  const d = S.done.look;
-  show(h('h1', {}, 'Let Claude look'), h('p', {}, d ? 'Every photo has a note, and the places have names.' : 'Claude describes every photo, picks the best of near-identical ones and names the places. The next steps need this, so it comes first. You can leave this page while it works.'),
+  const d = S.done.look, read = S.done.prepare;
+  show(h('h1', {}, 'Let Claude look'),
+    // Lightroom's own progress sits beside this step, so it has to be clear that nothing here waits for it.
+    !d && read && h('p', {}, h('strong', {}, `Your ${count(read.photos, 'photo')} ${read.photos === 1 ? 'has' : 'have'} been read, so ${running() ? 'the photos are ready for this step' : 'you can start this now'}.`), ` Reading them made a small JPEG of each one, and those are what Claude looks at.${read.shots < read.photos ? ` Near-identical photos count as one, which leaves ${read.shots}.` : ''}`),
+    !d && readying() && h('p', { className: 'quiet' }, 'Lightroom is still getting photos ready for films. That is separate, and this step doesn\'t wait for it.'),
+    h('p', {}, d ? 'Every photo has a note, and the places have names.' : 'Claude describes every photo, picks the best of near-identical ones and names the places. The next steps need this, so it comes first. You can leave this page while it works.'),
     runner('look', d ? 'Look again' : 'Start', { look: d ? '' : 'main' }), onward('look'));
 }
 
@@ -876,7 +880,7 @@ function readyNote() {
   if (r.state === 'off') return box('', h('strong', {}, 'Films not ready yet'), say('Lightroom can get every photo ready in the background, so film previews start right away.'), press(true, `Start, about ${span(r.mins)}`));
   if (r.state === 'stopped') return box('', h('strong', {}, `Stopped at ${of} photos`), bar, h('p', { className: 'small warn' }, r.problem), press(true, 'Try again'));
   if (r.state === 'paused') return box('', h('strong', {}, `Paused at ${of} photos`), bar, press(true, 'Carry on'));
-  return box('on', h('strong', {}, 'Getting photos ready for films'), bar, h('p', { className: 'small count' }, `${of} photos`), r.problem ? h('p', { className: 'small warn' }, `${r.problem} It tries again by itself.`) : say(r.state === 'waiting' ? (making_() ? 'Waiting while your film previews are made.' : 'Starting.') : `About ${span(r.mins)} left. You can carry on with everything else.`), press(false, 'Pause'));
+  return box('on', h('strong', {}, 'Getting photos ready for films'), bar, h('p', { className: 'small count' }, `${of} photos`), r.problem ? h('p', { className: 'small warn' }, `${r.problem} It tries again by itself.`) : say(r.state === 'waiting' ? (making_() ? 'Waiting while your film previews are made.' : 'Starting.') : `About ${span(r.mins)} left. Only film previews need this, so you can carry on with everything else.`), press(false, 'Pause'));
 }
 const span = (mins) => (mins < 90 ? count(mins, 'minute') : `${Math.round(mins / 30) / 2} hours`);
 /** The same for the photos the films would go on, where you ask for them. */

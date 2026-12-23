@@ -84,6 +84,10 @@ test('films pages: nothing covers anything else, at any width, size or place on 
     assert.equal(await page.locator('main .job p').innerText(), said); assert.match(await page.locator('#side .work .machine').innerText(), stage === 'read photos' ? /312 of 600 photos$/ : /, 38%$/); assert.equal(await page.locator('#ready .count').innerText(), '212 of 410 photos');
     if (process.env.SHOTS) for (const width of [1000, 1530]) { await page.setViewportSize({ width, height: 900 }); await page.screenshot({ path: `${process.env.SHOTS}/${step}-${done}-${width}.png` }); }
   }
+  // Lightroom's progress beside it must not look like something this step waits for.
+  mock = { ready: { state: 'working' }, job: null }; await page.goto(`${at}#look/${run}`); await page.reload(); await page.getByText('you can start this now').waitFor(); await page.getByText("this step doesn't wait for it").waitFor();
+  if (process.env.SHOTS) for (const width of [390, 1000, 1382, 2200]) { await page.setViewportSize({ width, height: 900 }); await page.screenshot({ path: `${process.env.SHOTS}/look-ready-${width}.png` }); }
+  await page.setViewportSize({ width: 1530, height: 900 }); await page.getByRole('button', { name: 'Start', exact: true }).click(); await page.getByRole('button', { name: 'Go ahead' }).waitFor(); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/look-plan.png` });
   mock = {}; await page.unroute(/api\/(state|job)/);
 
   // Space shows every photo without its film, and moves nothing. It still works after a click on a button, but a button reached with Tab keeps its own Space.
