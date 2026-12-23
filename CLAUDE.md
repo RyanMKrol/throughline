@@ -16,7 +16,7 @@ The tool was first called photo-album-picker. The data folder, the login file, t
 | `src/stages/look.ts` | Keepers, a note per photo, scenes, place names |
 | `src/stages/suggest.ts` | Predict taste, suggest, check, save. The prompts are here |
 | `src/stages/gather.ts` | Finds every photo that could fit a picked theme, or one the owner wrote |
-| `src/ideas.ts` | The owner's own themes, what keeps Claude's hidden until there are three, where the two overlap, and the directions they give Claude. `steer` in `suggest.ts` answers those |
+| `src/ideas.ts` | The owner's own themes, what keeps Claude's hidden until there are three, where the two overlap, and the directions they give Claude. It also keeps which trips wait for Claude's own search (`themes-wait`): it can be asked for while another step runs, and `themesNext` in `server.ts` starts it once that ends, after the photos for the owner's own themes. `steer` in `suggest.ts` answers those |
 | `src/group.ts`, `src/outings.ts` | Near-identical photos; time and GPS splits |
 | `src/claude.ts` | One call to Claude: cache, receipt check, retries, plan limit |
 | `src/picker.ts` | Every album action, and what the page shows |
