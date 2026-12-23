@@ -30,7 +30,7 @@ The tool was first called photo-album-picker. The data folder, the login file, t
 | `lightroom/AlbumFilms.lrplugin` | The other half, which runs inside Lightroom Classic and does the job |
 | `src/export.ts`, `src/import.ts` | Album folders out; marks and places in |
 | `src/finish.ts` | Ends a trip: moves its originals to the Bin. The archive is the data folder itself: decisions, small pictures, film previews |
-| `src/server.ts`, `src/web/` | The pages. The address holds the page, the trip and the album, such as `#films/3/12`. `standing()` in `app.js` works out each album's step and whose turn it is, and `passed()` which steps have something in them. Set-up pages (`read`, `look`, `places`, `mark`, `ideas`) are once per trip and use the same side panel. `#home/3` opens whatever waits for the owner |
+| `src/server.ts`, `src/web/` | The pages. The address holds the page, the trip and the album, such as `#films/3/12`. `standing()` in `app.js` works out each album's step and whose turn it is, and `passed()` which steps have something in them. Set-up pages (`read`, `look`, `places`, `mark`, `ideas`) are once per trip and use the same side panel. `#home/3` opens whatever waits for the owner. `statusBox()` is the one place that says what the tool is doing: every running step has an entry there with how far it is and what waits for it (`waitsFor`), also when that is nothing. Give a new kind of work an entry too |
 | `src/jobs.ts` | Runs a step for the pages, as the same Terminal command in its own process. The server has three, which never wait for each other: one for Claude's steps, one for Lightroom (`films` and `ready`), and one for copying albums out |
 | `src/update.ts` | Keeps the running copy on the newest `main`, and restarts it. Off unless `git config albums.autoupdate true` was run in that copy. The owner's copy has it on, so merging to `main` puts code on their Mac within minutes |
 | `src/login.ts` | Starts the pages at login, through a LaunchAgent. It only writes or removes that file, and never touches the running copy |
@@ -93,4 +93,6 @@ Not yet known: how well marks from one trip carry over to another.
 - Run `npm run typecheck` and `npm test`. The numbered cases in `test/picker.test.ts` and `test/pipeline.test.ts` are the agreed behaviour of the picker.
 - After any change to the plug-in, raise `VERSION` in both `Start.lua` and `src/stages/films.ts`. The app copies the new files over, but Lightroom has to be reopened to load them, and the version is how the app knows.
 - Editing a prompt, picture size or answer shape changes the cache key, so those calls run again on the next use.
+- A running step shows a count only when it counts something the owner knows, such as photos, and names it (`COUNTS` in `app.js`). Batches and comparisons show a percentage: "1300 of 3359" was read as a number of photos.
+- A change under `src/` outside `src/web/` restarts the running copy, which cuts into getting photos ready in the background. A change to the pages alone doesn't.
 - Pages build elements with `h()`, which adds text as text. Never use `innerHTML`: titles and notes come from a model.
