@@ -118,7 +118,7 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   assert.equal(await film(), 'BW2,BW2,BW2'); await page.locator('.turn.next').click(); await page.locator('.where', { hasText: '2/3' }).waitFor();
   await page.keyboard.press('3'); assert.equal(await film(), 'Negative3,Negative3,Negative3'); assert.equal(await place(), '2/3');
   await page.locator('.one .slide').nth(1).click(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('2'); await page.keyboard.press('Escape'); await page.locator('.where', { hasText: '3/3' }).waitFor(); assert.equal(await film(), 'Instant1,Instant1,Instant1');
-  await page.getByRole('button', { name: 'Use this film' }).click(); await page.locator('#wholeuse', { hasText: 'Instant' }).or(page.locator('#wholeuse [aria-pressed=true]')).first().waitFor(); assert.equal(pickerState(db, run).proposals[0].album!.film, 'Made-up Instant 1'); assert.equal(await place(), '3/3');
+  await page.getByRole('button', { name: 'Use this film' }).click(); await page.locator('#wholeuse', { hasText: 'Instant' }).or(page.locator('#wholeuse [aria-pressed=true]')).first().waitFor(); assert.equal(pickerState(db, run).proposals[0].album!.film, 'Made-up Instant 1'); await page.locator('.where', { hasText: '3/3' }).waitFor();
   assert.equal(wrong.join('\n'), '');
 });
 
