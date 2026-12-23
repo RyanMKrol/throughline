@@ -80,8 +80,8 @@ export async function planCopies(db: Db, r: Run, to?: string, proposal?: number)
 
 /** What to do next: the command for Terminal, and the same in words for the trips page. */
 export function planReady(db: Db, r: Run): Plan {
-  const { rows, left } = readyOrder(db, r.id), mins = Math.max(1, Math.round((left.length * readySecs(db)) / 60));
-  return { lines: left.length ? [`Lightroom Classic would open in the background and get ${n(left.length, 'photo')} ready for films, in about ${n(mins, 'minute')}. After that a film picture takes under a second. It works on copies, and keeps about ${gb(left.length * config.lightroom.rawBytes)}. Claude is not used.`] : [], problem: !isSetUp() ? 'Lightroom needs a one-off setup on this Mac first.' : left.length ? undefined : `All ${rows.length} photos are ready for films.` };
+  const { rows, left: main, spares } = readyOrder(db, r.id), left = [...main, ...spares], mins = Math.max(1, Math.round((left.length * readySecs(db)) / 60));
+  return { lines: left.length ? [`Lightroom Classic would open in the background and get ${n(left.length, 'photo')} ready for films${spares.length ? `, with ${spares.length} spare frames of near-identical ones last` : ''}, in about ${n(mins, 'minute')}. After that a film picture takes under a second. It works on copies, and keeps about ${gb(left.length * config.lightroom.rawBytes)}. Claude is not used.`] : [], problem: !isSetUp() ? 'Lightroom needs a one-off setup on this Mac first.' : left.length ? undefined : `All ${rows.length} photos are ready for films.` };
 }
 
 export function next(db: Db, r: Run): { command: string; words: string } {

@@ -139,9 +139,18 @@ test('ready: every photo of the trip, once, and films then need only the small c
   const shots = runShots(db, run), was = config.lightroom.batch; db.prepare("INSERT INTO taste (shot_id, mark) VALUES (?,'no'), (?,'yes') ON CONFLICT DO UPDATE SET mark = excluded.mark").run(shots[0].id, shots[4].id);
   for (const s of chosen()) act(db, { do: 'remove', album, shot: s }, rev(db)); act(db, { do: 'add', album, shot: shots[2].id }, rev(db));
   const order = readyOrder(db, run).left.map((r) => r.photo); assert.deepEqual([order[0], order[1], order[4]], [shots[2].lead, shots[4].lead, shots[0].lead]); // chosen, then yes, and no last
+  // Which of these near-identical photos to keep is still open, so they come last, even though it is marked yes.
+  const lend = db.prepare('UPDATE shot_photo SET shot_id = ? WHERE photo_id = ?'); lend.run(shots[4].id, shots[0].lead); assert.equal(readyOrder(db, run).left.at(-1)!.photo, shots[4].lead);
+  db.prepare("UPDATE shot SET lead_by = 'claude' WHERE id = ?").run(shots[4].id); assert.equal(readyOrder(db, run).left[1].photo, shots[4].lead); lend.run(shots[0].id, shots[0].lead);
   Object.assign(config.lightroom, { batch: 2 }); await ready(db, log, run, lightroom()); Object.assign(config.lightroom, { batch: was });
   assert.equal(readyOrder(db, run).left.length, 0); assert.equal(readdirSync(paths.raw()).length, 5); assert.deepEqual(readdirSync(join(config.lightroom.folder, 'photos')), []); assert.equal(readFileSync(`${catalogPath()}.contents.txt`, 'utf8'), '/elsewhere/mine.jpg\n');
   await ready(db, log, run, { running: async () => { throw new Error('asked for nothing'); }, open: async () => {} });
+  // The other frame of a near-identical pair comes after everything else, and is ready when you swap it in.
+  const pos = (db.prepare('SELECT position FROM run_shot WHERE run_id = ? AND shot_id = ?').get(run, shots[0].id) as { position: number }).position; db.prepare('DELETE FROM run_shot WHERE run_id = ? AND shot_id = ?').run(run, shots[0].id);
+  lend.run(shots[4].id, shots[0].lead); rmSync(join(paths.raw(), `${shots[0].lead}.dng`)); let o = readyOrder(db, run); assert.deepEqual([o.rows.length, o.left.length, o.spares.map((s) => s.photo)], [4, 0, [shots[0].lead]]);
+  await ready(db, log, run, lightroom()); db.prepare('UPDATE shot SET lead_id = ? WHERE id = ?').run(shots[0].lead, shots[4].id); o = readyOrder(db, run); assert.deepEqual([o.left.length, o.spares.length], [0, 0]);
+  rmSync(join(paths.raw(), `${shots[0].lead}.dng`)); o = readyOrder(db, run); assert.deepEqual([o.left.map((s) => s.photo), o.spares.length], [[shots[0].lead], 0]); // swapped in before it was done: it goes first
+  await ready(db, log, run, lightroom()); db.prepare('UPDATE shot SET lead_id = ? WHERE id = ?').run(shots[4].lead, shots[4].id); lend.run(shots[0].id, shots[0].lead); db.prepare('INSERT INTO run_shot (run_id, shot_id, position) VALUES (?,?,?)').run(run, shots[0].id, pos);
   for (const s of shots) if (s !== shots[2]) act(db, { do: 'add', album, shot: s.id }, rev(db));
   assert.ok(previews().photos.every((p) => p.ready && !p.done.length)); await films(db, log, run, proposal, lightroom()); assert.equal(previews().made, 9); db.exec('DELETE FROM taste');
 });

@@ -41,7 +41,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
     if (job.trip !== null) lookNext(job.trip);
   };
   /** Lightroom's part of what the pages show: film previews being made, what waits, and the photos being got ready. */
-  const films = (trip?: number) => ({ filming: lightroom.current?.step === 'films' ? lightroom.current : null, queue: { ...queue.state, ready: trip ? preparer.state(trip) : null } });
+  const films = (trip?: number) => ({ filming: lightroom.current?.step === 'films' ? lightroom.current : null, queue: { ...queue.state, ready: preparer.state(trip) } });
   const server = createServer(async (req, res) => {
     const send = (code: number, body: unknown) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
     try {
