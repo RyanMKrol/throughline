@@ -112,12 +112,15 @@ function tick() {
   if ($('ready')) $('ready').replaceWith(readyNote());
   if ($('jobsay')) $('jobsay').textContent = jobWords();
 }
-/** The running step in a few words, such as "Making previews, 384 of 621". */
-const doing = (j) => `${j.step === 'films' ? (j.stage === 'get the photos ready' ? 'Getting its photos ready' : j.kind === 'whole' ? 'Making the whole album' : 'Making previews') : DOING[j.step]}${j.total ? `, ${j.done} of ${j.total}` : ''}`;
+/** The stages that count things you know, and what those are. The rest count batches or comparisons, which look like a wrong number of photos, so they show a percentage. */
+const COUNTS = { 'read photos': 'photos', 'get the photos ready': 'photos', 'put the films on the photos': 'pictures', 'check every original': 'files', 'move to the Bin': 'files' };
+const howFar = (j) => (!j.total ? '' : COUNTS[j.stage] ? `${j.done} of ${j.total} ${COUNTS[j.stage]}` : `${Math.floor((100 * j.done) / j.total)}%`);
+/** The running step in a few words, such as "Making previews, 384 of 621 pictures". */
+const doing = (j) => `${j.step === 'films' ? (j.stage === 'get the photos ready' ? 'Getting its photos ready' : j.kind === 'whole' ? 'Making the whole album' : 'Making previews') : DOING[j.step]}${j.total ? `, ${howFar(j)}` : ''}`;
 const stop = (j, all) => post('stop', { films: j.step === 'films', all });
 function progress(j = job) {
   const mins = Math.round((Date.now() - new Date(j.started)) / 60000), stage = j.stage[0].toUpperCase() + j.stage.slice(1);
-  return h('div', { className: 'job', 'data-of': j.step === 'films' ? 'films' : 'job' }, h('p', {}, `${stage}${j.total ? `: ${j.done} of ${j.total}` : ''}`, h('span', { className: 'quiet' }, mins ? ` · ${count(mins, 'minute')} so far` : '')),
+  return h('div', { className: 'job', 'data-of': j.step === 'films' ? 'films' : 'job' }, h('p', {}, `${stage}${j.total ? `: ${howFar(j)}` : ''}`, h('span', { className: 'quiet' }, mins ? ` · ${count(mins, 'minute')} so far` : '')),
     h('div', { className: 'row' }, h('progress', { ...(j.total ? { max: j.total, value: j.done } : {}), 'aria-label': stage }), h('button', { onclick: () => stop(j) }, 'Stop')));
 }
 /** How the last try ended, when it didn't finish. */
@@ -873,7 +876,7 @@ function readyNote() {
   if (r.state === 'off') return box('', h('strong', {}, 'Films not ready yet'), say('Lightroom can get every photo ready in the background, so film previews start right away.'), press(true, `Start, about ${span(r.mins)}`));
   if (r.state === 'stopped') return box('', h('strong', {}, `Stopped at ${of} photos`), bar, h('p', { className: 'small warn' }, r.problem), press(true, 'Try again'));
   if (r.state === 'paused') return box('', h('strong', {}, `Paused at ${of} photos`), bar, press(true, 'Carry on'));
-  return box('on', h('strong', {}, 'Getting photos ready for films'), bar, h('p', { className: 'small count' }, of), r.problem ? h('p', { className: 'small warn' }, `${r.problem} It tries again by itself.`) : say(r.state === 'waiting' ? (making_() ? 'Waiting while your film previews are made.' : 'Starting.') : `About ${span(r.mins)} left. You can carry on with everything else.`), press(false, 'Pause'));
+  return box('on', h('strong', {}, 'Getting photos ready for films'), bar, h('p', { className: 'small count' }, `${of} photos`), r.problem ? h('p', { className: 'small warn' }, `${r.problem} It tries again by itself.`) : say(r.state === 'waiting' ? (making_() ? 'Waiting while your film previews are made.' : 'Starting.') : `About ${span(r.mins)} left. You can carry on with everything else.`), press(false, 'Pause'));
 }
 const span = (mins) => (mins < 90 ? count(mins, 'minute') : `${Math.round(mins / 30) / 2} hours`);
 /** The same for the photos the films would go on, where you ask for them. */
@@ -895,7 +898,7 @@ function panel(page) {
         h('div', { className: 'ways' }, ready() && h('a', { className: 'btn', href: link('themes'), 'aria-current': page === 'themes' ? 'page' : null }, list.length ? 'Start another album' : 'Start an album'), ready() && h('a', { className: 'soft', href: link('places') }, 'Set-up: places and marks'), h('a', { className: 'soft', href: link('finish') }, 'Finish the trip'))]).filter(Boolean), ...[work()].filter(Boolean));
   box.scrollTop = y;
 }
-const jobWords = () => { const n = waiting().length, now = [job, filming].filter(live), r = queue.ready; return now.length || n ? `${now.length ? now.map(doing).join('. ') : 'Queue stopped'}${n ? `, and ${n} waiting` : ''}` : r?.state === 'done' ? '✓ Films ready' : `Ready for films: ${r.done} of ${r.total}${{ paused: ', paused', stopped: ', stopped' }[r.state] ?? ''}`; };
+const jobWords = () => { const n = waiting().length, now = [job, filming].filter(live), r = queue.ready; return now.length || n ? `${now.length ? now.map(doing).join('. ') : 'Queue stopped'}${n ? `, and ${n} waiting` : ''}` : r?.state === 'done' ? '✓ Films ready' : `Ready for films: ${r.done} of ${r.total} photos${{ paused: ', paused', stopped: ', stopped' }[r.state] ?? ''}`; };
 /** The top of the page: the album's five steps, and a way back to the panel when it is hidden. */
 function header(page) {
   const p = ALBUM[page] && album_(), hidden = page !== 'trips' && folded(), done = p && passed(p), busy = hidden && (running() || making_() || waiting().length > 0 || queue.ready && queue.ready.state !== 'off');

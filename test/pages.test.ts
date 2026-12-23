@@ -76,7 +76,15 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   mock = { ready: { state: 'working' }, filming: { ...now, step: 'films', stage: 'put on the films', kind: 'three', album: proposal, title: 'Faces That Look Back' } };
   await page.goto(`${at}#look/${run}`); await page.reload(); await page.waitForSelector('#ready.on'); assert.equal(await page.getByRole('button', { name: 'Start', exact: true }).isEnabled(), true);
   mock = { ready: { state: 'done', done: 410 } }; await page.waitForSelector('#ready.all'); await page.getByText('every photo is ready for films').waitFor();
-  await page.unroute(/api\/(state|job)/);
+  // A count says what it counts. Comparisons and batches show a percentage, because they would be read as photos.
+  for (const [step, stage, said] of [['prepare', 'read photos', 'Read photos: 312 of 600 photos'], ['prepare', 'group near-identical photos', 'Group near-identical photos: 38%'], ['look', 'describe every photo', 'Describe every photo: 38%']]) {
+    const [done, total] = stage === 'read photos' ? [312, 600] : [1300, 3359];
+    mock = { ready: { state: 'working' }, job: { ...now, step, stage, done, total } };
+    await page.goto(`${at}#${step === 'prepare' ? 'read' : 'look'}/${run}`); await page.reload(); await page.waitForSelector('.job p');
+    assert.equal(await page.locator('main .job p').innerText(), said); assert.match(await page.locator('#side .work .machine').innerText(), stage === 'read photos' ? /312 of 600 photos$/ : /, 38%$/); assert.equal(await page.locator('#ready .count').innerText(), '212 of 410 photos');
+    if (process.env.SHOTS) for (const width of [1000, 1530]) { await page.setViewportSize({ width, height: 900 }); await page.screenshot({ path: `${process.env.SHOTS}/${step}-${done}-${width}.png` }); }
+  }
+  mock = {}; await page.unroute(/api\/(state|job)/);
 
   // Space shows every photo without its film, and moves nothing. It still works after a click on a button, but a button reached with Tab keeps its own Space.
   const state = () => page.evaluate("[document.body.classList.contains('filmsoff'), scrollY, ...[...document.querySelectorAll('.pic')].map((x) => JSON.stringify(x.getBoundingClientRect()))]");

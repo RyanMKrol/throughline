@@ -93,4 +93,6 @@ Not yet known: how well marks from one trip carry over to another.
 - Run `npm run typecheck` and `npm test`. The numbered cases in `test/picker.test.ts` and `test/pipeline.test.ts` are the agreed behaviour of the picker.
 - After any change to the plug-in, raise `VERSION` in both `Start.lua` and `src/stages/films.ts`. The app copies the new files over, but Lightroom has to be reopened to load them, and the version is how the app knows.
 - Editing a prompt, picture size or answer shape changes the cache key, so those calls run again on the next use.
+- A running step shows a count only when it counts something the owner knows, such as photos, and names it (`COUNTS` in `app.js`). Batches and comparisons show a percentage: "1300 of 3359" was read as a number of photos.
+- A change under `src/` outside `src/web/` restarts the running copy, which cuts into getting photos ready in the background. A change to the pages alone doesn't.
 - Pages build elements with `h()`, which adds text as text. Never use `innerHTML`: titles and notes come from a model.
