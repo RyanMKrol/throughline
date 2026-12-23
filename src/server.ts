@@ -159,7 +159,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           setFilmPhotos(db, Number(b.proposal), album.shots, (Array.isArray(b.shots) ? b.shots : []).map(Number));
         }
       } else if (what === 'ready') preparer.set(run.id, b.on === true);
-      else if (what === 'film-queue') { if (b.remove) queue.remove(Number(b.remove)); else queue.go(); } else return send(404, { error: 'Not found' });
+      else if (what === 'film-queue') { if (b.remove) queue.remove(Number(b.remove)); else if (b.move) { if (!['up', 'down', 'now'].includes(b.to)) throw new Refused('Unknown move.'); queue.move(Number(b.move), b.to); } else queue.go(); } else return send(404, { error: 'Not found' });
       log.event('change', { what, ...(b.action ?? b.edit ?? { shot: b.shot, photo: b.photo, mark: b.mark, proposal: b.proposal, verdict: b.verdict }) });
       return send(200, what === 'mark' ? { ok: true } : await state(String(run.id)));
     } catch (e) {

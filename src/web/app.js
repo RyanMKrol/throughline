@@ -632,7 +632,15 @@ const waiting = () => queue.items.filter((q) => !q.problem && !making(q));
 const nth = (n) => `${n}${n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th'}`;
 /** An album at the step its films belong to. */
 const toFilms = (q) => `#${q.kind === 'whole' ? 'whole' : 'films'}/${q.trip}/${q.album}`;
-async function queued(change) { const s = await post('film-queue', change); if (s) { S = s; job = s.job; filming = s.filming; queue = s.queue; follow(); draw(); } }
+async function queued(change) { const s = await post('film-queue', change); if (s) { S = s; job = s.job; filming = s.filming; queue = s.queue; follow(); draw(); } return s; }
+/** Changes an album's turn. The focus goes along with it, so pressing again moves the same one. */
+async function turn(q, to) {
+  const s = await queued({ move: q.id, to, ...ofTrip(q.trip) }); if (!s) return;
+  const row = document.querySelector(`#status li[data-of="${q.id}"]`); (row?.querySelector(`[data-turn=${to}]:not(:disabled)`) ?? row?.querySelector('[data-turn]:not(:disabled)'))?.focus({ preventScroll: true });
+  if (to === 'now' && making_() && queue.yielding) toast(`${q.title} goes next. ${filming.title} carries on after it.`);
+}
+/** On the album's own page: its turn is up, whatever is being made. */
+const makeNow = (q) => !queue.held && !queue.yielding && h('button', { onclick: () => turn(q, 'now') }, 'Make it now');
 async function enqueue(p, looks) { const r = await start('films', { album: p.id, looks }), at = waiting().findIndex((q) => q.album === p.id && q.kind === (looks ? 'whole' : 'three')); if (r && at >= 0) toast(`${p.title} is ${at ? `${nth(at + 1)} in the queue` : 'next in the queue'}.`); }
 /** The top of the film step: which photos the films go on, and whether previews are not made, being made or ready. */
 function filmPanel(p, a) {
@@ -655,7 +663,7 @@ function filmPanel(p, a) {
       plan && [plan.lines.map((l) => h('p', { className: 'lines' }, l)), plan.problem && h('p', { className: 'warn' }, plan.problem)],
       !pick && h('div', { className: 'row' }, plan ? [!plan.problem && h('button', { className: 'main', onclick: () => enqueue(p) }, 'Go ahead'), h('button', { onclick: () => { asking = null; draw(); } }, plan.problem ? 'Close' : 'Cancel')]
         : [live && h('button', { onclick: () => load().then(draw) }, 'Show the ones made so far'), !a.shots.length && h('a', { className: 'btn main', href: albumLink(p) }, 'Choose photos'),
-          wait ? [queue.held && h('button', { className: 'main', onclick: () => queued({}) }, 'Try again'), h('button', { onclick: () => queued({ remove: waiting()[at].id }) }, 'Take out of the queue')]
+          wait ? [queue.held && h('button', { className: 'main', onclick: () => queued({}) }, 'Try again'), makeNow(waiting()[at]), h('button', { onclick: () => queued({ remove: waiting()[at].id }) }, 'Take out of the queue')]
             // During a run there is nothing to weigh up: it only joins the queue, and can be taken out again.
             : !live && a.shots.length > 0 && S.lightroom && v.status !== 'ready' && h('button', { className: v.made ? '' : 'main', onclick: () => (making_() ? enqueue(p) : ask('films', more)) }, making_() ? v.made ? 'Add the rest to the queue' : 'Add to the queue' : v.made ? 'Make the rest' : 'Make film previews')]));
 }
@@ -875,7 +883,7 @@ function wholePage() {
   if (!looks.length || !w.photos.length) return show(h('p', {}, !p.album.shots.length ? 'Choose some photos for this album first.' : 'Shortlist the films you like first. Then Lightroom can put them on every photo here, so you can compare the album from start to end.'), h('a', { className: 'btn main', href: p.album.shots.length ? filmLink(p) : albumLink(p) }, p.album.shots.length ? 'Compare films' : 'Choose photos'));
   const box = live ? [h('p', { className: 'state-line' }, 'Lightroom is making the whole album. You can work on another one.'), progress(filming), h('button', { onclick: () => load().then(draw) }, 'Show the ones made so far')]
     : wait ? [h('p', { className: 'state-line' }, `${at ? `${nth(at + 1)} in the queue` : 'Next in the queue'}, in ${count(waiting()[at].looks.length, 'film')}. ${queue.held ? 'The queue has stopped.' : 'It starts by itself.'}`), queue.held && h('p', { className: 'warn' }, queue.held),
-      h('div', { className: 'row' }, queue.held && h('button', { className: 'main', onclick: () => queued({}) }, 'Try again'), h('button', { onclick: () => queued({ remove: waiting()[at].id }) }, 'Take out of the queue'))]
+      h('div', { className: 'row' }, queue.held && h('button', { className: 'main', onclick: () => queued({}) }, 'Try again'), makeNow(waiting()[at]), h('button', { onclick: () => queued({ remove: waiting()[at].id }) }, 'Take out of the queue'))]
     : need.pictures ? [broke ? ending({ state: 'stopped', error: broke.problem, logs: broke.logs }) : filmJob(p, 'whole') && failed(filming) && ending(filming),
       h('p', {}, `${looks.length > 1 ? `All ${looks.length} films` : lookName(S.looks.find((x) => x.id === looks[0]))} on ${count(w.photos.length, 'photo')}: ${words(looks, need)} still to make. Lightroom does it in the background.`),
       readyHere(p, w.photos), h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => enqueue(p, looks) }, add), looks.length > 1 && just?.pictures > 0 && h('button', { onclick: () => enqueue(p, [own]) }, `Only ${p.album.film} (${words([own], just)})`))] : null;
@@ -965,7 +973,7 @@ function jobEntry(j) {
   const theme = j.step === 'gather' && /^find photos for (.+)$/s.exec(j.stage)?.[1], stage = theme ? '' : stageOf(j), here = where().page !== 'trips' && j.trip === S.trip.id;
   const about = j.title ?? theme ?? (here ? '' : j.name), title = titleOf(j);
   return entry(j.step === 'export' ? 'copy' : j.step === 'films' ? 'films' : 'job', 'on', title, { about: about && h('a', { className: 'small', href: toJob(j) }, about), bar: j,
-    far: !j.total ? stage : COUNTS[j.stage] || !stage ? howFar(j) : `${stage}: ${howFar(j)}`, say: waitsFor(j), more: carryOn(j), actions: [j.step !== 'export' && small('Stop', () => stop(j))] });
+    far: !j.total ? stage : COUNTS[j.stage] || !stage ? howFar(j) : `${stage}: ${howFar(j)}`, say: j.step === 'films' && queue.yielding ? `Pausing, so ${waiting()[0]?.title ?? 'another album'} can go first. Its finished pictures are kept, and it carries on after that.` : waitsFor(j), more: carryOn(j), actions: [j.step !== 'export' && small('Stop', () => stop(j))] });
 }
 /** A step of Claude's that stopped by itself. You may have been away when it did. */
 function stoppedEntry(j) {
@@ -992,14 +1000,16 @@ function spareEntry({ spares: s, problem }) {
   if (s.state === 'waiting') return entry('spares', 'calm', 'Spare photos: waiting', { far, actions: [getReady(false, 'Pause')] });
   return entry('spares', 'calm', 'Getting spare photos ready', { bar: s, far, say: `In the background, about ${span(s.mins)} left. ${what} Nothing waits for them, unless you swap one into an album.`, actions: [getReady(false, 'Pause')] });
 }
-let queueOpen = false;
+let queueOpen = true;
 /** The albums that come next. Lightroom takes them one at a time. */
 function queueEntry() {
   const list = waiting();
   if (!list.length) return null;
   return h('div', { className: 'entry', 'data-of': 'queue' }, queue.held && h('p', { className: 'small warn' }, queue.held, ' ', small('Try again', () => queued(ofTrip(list[0].trip)))),
     h('details', { open: queueOpen, ontoggle: (e) => { queueOpen = e.target.open; } }, h('summary', {}, `${count(list.length, 'album')} waiting`, h('span', { className: 'small' }, `Next: ${list[0].title}`)),
-      h('ol', {}, list.map((q) => h('li', { 'data-of': q.id }, h('span', {}, h('a', { href: toFilms(q) }, q.title), h('span', { className: 'small' }, q.kind === 'whole' ? `Whole album in ${count(q.looks.length, 'film')}` : 'Film previews')), h('button', { className: 'plain small', 'aria-label': `Take ${q.title} out of the queue`, onclick: () => queued({ remove: q.id, ...ofTrip(q.trip) }) }, 'Take out')))),
+      h('ol', {}, list.map((q, i) => h('li', { 'data-of': q.id }, h('span', {}, h('a', { href: toFilms(q) }, q.title), h('span', { className: 'small' }, `${q.kind === 'whole' ? `Whole album in ${count(q.looks.length, 'film')}` : 'Film previews'}${q.togo ? `. Paused, ${count(q.togo, 'picture')} to go` : ''}`)),
+        h('div', { className: 'turns' }, list.length > 1 && [['up', '↑', !i], ['down', '↓', i === list.length - 1]].map(([to, sign, disabled]) => h('button', { className: 'arrow', 'data-turn': to, disabled, 'aria-label': `Move ${q.title} ${to}`, title: `Move ${to}`, onclick: () => turn(q, to) }, sign)),
+          !queue.held && !queue.yielding && h('button', { className: 'plain small', 'data-turn': 'now', 'aria-label': `Make ${q.title} now`, onclick: () => turn(q, 'now') }, 'Make now'), h('button', { className: 'plain small', 'aria-label': `Take ${q.title} out of the queue`, onclick: () => queued({ remove: q.id, ...ofTrip(q.trip) }) }, 'Take out'))))),
       making_() && small('Stop, and empty the queue', () => stop(filming, true))));
 }
 /** Claude's own themes, waiting for the step that is running. */
