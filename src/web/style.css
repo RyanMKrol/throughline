@@ -94,7 +94,10 @@ img { display: block; background: var(--sink); }
 /* places */
 .place { padding: 18px 0; border-top: 1px solid var(--line); }
 .place .row { margin-bottom: 10px; }
-.place input[type=text] { flex: 1 1 240px; font-weight: 600; }
+.placename { flex: 1 1 240px; position: relative; } .placename input { width: 100%; font-weight: 600; }
+.offers { scroll-margin: 16px; position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; margin: 0; padding: 4px; list-style: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgb(0 0 0 / .16); max-height: 336px; overflow-y: auto; }
+.offers li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; padding: 8px 10px; border-radius: 6px; cursor: pointer; } .offers li:hover, .offers [aria-selected=true] { background: var(--sink); }
+.names, .meant { gap: 8px; } .place p.meant { margin: 0 0 10px; } .name { font-size: .875rem; min-height: 32px; padding: 4px 12px; border-radius: 99px; } .meant .name { border-color: var(--red); color: var(--red-ink); font-weight: 600; }
 .warn { color: var(--red-ink); }
 .splitting .ph:not(:first-child):hover { outline: 3px solid var(--red); }
 

@@ -75,6 +75,7 @@ That runs whatever is newest here without asking you, so it's off unless you tur
 
 - Your originals are only ever read. Export makes copies. The one exception is the last step, Finish the trip, and only when you press it.
 - **Small copies of your photos are sent to Claude**, with all metadata removed. GPS positions stay on your Mac, but the names of places are sent.
+- **A list of real places is downloaded once per country**, the first time you open the places page. It comes from [GeoNames](https://www.geonames.org) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and is kept on your Mac, where all the looking up happens. GeoNames sees which country's list was asked for, and nothing about your photos. The page offers the nearest places and suggests names as you type, also when they are misspelled. Your own words always work.
 - Everything else stays in `~/Library/Application Support/photo-album-picker`. The pages answer only to your own Mac.
 
 ## Limits

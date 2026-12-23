@@ -3,6 +3,9 @@ const $ = (id) => document.getElementById(id);
 const main = $('main');
 let S = null;            // the state from the server
 let splitting = null;    // outing being split
+let typed = null;        // a place name being typed, kept when the page is drawn again: { start, text }
+let drawing = false;     // the page is being drawn again, which takes the focus out of a box without anyone leaving it
+let listAsked = 0;       // the trip whose place list was asked for since this page opened
 let markAt = null;       // position in the marking order
 let idea = '';           // what is typed in the box on the themes page
 let markMore = false;    // carry on marking after there are enough
@@ -267,19 +270,62 @@ function finishPage() {
 }
 
 // ---- places ----
+/** Names the outing, which confirms it too. */
+const nameIt = (o, name) => { if (typed?.start === o.start) typed = null; return place({ do: 'name', start: o.start, name }); };
+const nameButton = (o, x) => h('button', { className: 'name', title: x.kind ? `${x.kind}, ${x.away}` : null, onmousedown: (e) => e.preventDefault(), onclick: () => nameIt(o, x.name) }, x.name);
+/** The name of an outing. As you type it offers real places, and forgives a wrong letter or two. What you type yourself is always fine. */
+function placeInput(o) {
+  const id = `names-${o.start}`, list = h('ul', { id, className: 'offers', role: 'listbox', hidden: true, 'aria-label': 'Places' });
+  let at = -1, all = [], wait, asked = 0, done = false;
+  const shut = () => { clearTimeout(wait); asked++; list.hidden = true; at = -1; box.setAttribute('aria-expanded', 'false'); box.removeAttribute('aria-activedescendant'); };
+  const commit = async (name) => { done = true; shut(); box.value = name; if (await nameIt(o, name)) return; done = false; typed = { start: o.start, text: name }; }; // not saved, so what you typed stays
+  const pick = (x) => commit(x.name);
+  const mark = (i) => { at = i; [...list.children].forEach((li, n) => li.setAttribute('aria-selected', String(n === at))); if (at < 0) box.removeAttribute('aria-activedescendant'); else { box.setAttribute('aria-activedescendant', `${id}-${at}`); list.children[at].scrollIntoView({ block: 'nearest' }); } };
+  const look = async () => {
+    const mine = ++asked, q = box.value.trim(); if (q.length < 2) return shut();
+    try { const r = await fetch(`/api/names?trip=${S.trip.id}&start=${o.start}&q=${encodeURIComponent(q)}`); if (!r.ok || mine !== asked) return; const found = await r.json(); if (mine !== asked) return; all = found; } catch { return; }
+    if (!all.length || !box.isConnected || document.activeElement !== box) return shut();
+    // Pressing one must not leave the box first, or the half-typed name would be saved.
+    list.replaceChildren(...all.map((x, i) => h('li', { id: `${id}-${i}`, role: 'option', 'aria-selected': 'false', onmousedown: (e) => e.preventDefault(), onclick: () => pick(x) }, h('span', {}, x.name), h('span', { className: 'small quiet' }, [x.kind, x.away].filter(Boolean).join(', ')))));
+    list.hidden = false; at = -1; box.setAttribute('aria-expanded', 'true'); list.scrollIntoView({ block: 'nearest' });
+  };
+  const save = () => { if (done || drawing) return; shut(); const name = box.value.trim(); if (name === o.name) typed = null; else commit(name); };
+  const box = h('input', { type: 'text', value: typed?.start === o.start ? typed.text : o.name, placeholder: 'Name this place', 'data-name': o.start, autocomplete: 'off', spellCheck: 'false', role: 'combobox', 'aria-expanded': 'false', 'aria-autocomplete': 'list', 'aria-controls': id, 'aria-label': `Place for ${o.from}`,
+    oninput: () => { typed = { start: o.start, text: box.value }; clearTimeout(wait); wait = setTimeout(look, 150); },
+    onblur: () => { if (document.hasFocus()) save(); }, // going to another window isn't finishing
+    onkeydown: (e) => {
+      if (e.isComposing) return;
+      if (['ArrowDown', 'ArrowUp'].includes(e.key) && !list.hidden) { e.preventDefault(); const n = all.length; mark(e.key === 'ArrowDown' ? (at + 1 >= n ? -1 : at + 1) : at < 0 ? n - 1 : at - 1); }
+      else if (e.key === 'Enter') { if (at >= 0 && !list.hidden) pick(all[at]); else save(); }
+      else if (e.key === 'Escape') { if (!list.hidden) shut(); else { typed = null; box.value = o.name; } }
+    } });
+  return h('div', { className: 'placename' }, box, list);
+}
+/** Gets the list of real places the first time a trip needs it. The page can be used meanwhile. */
+async function getPlaceList() { const trip = S.trip.id; listAsked = trip; S.placeList = { state: 'getting' }; draw(); const s = await post('place-list', {}); if (S?.trip?.id === trip) { if (s) S = s; else S.placeList = { state: 'failed', problem: 'the tool did not answer' }; if (where().page === 'places') draw(); } }
+function placeList() {
+  const l = S.placeList, got = l.state === 'ready';
+  if (l.state === 'none' && listAsked !== S.trip.id) setTimeout(() => { if (where().page === 'places' && listAsked !== S.trip.id) getPlaceList(); });
+  return h('p', { className: 'small quiet' }, l.state === 'failed' ? ['The list of real places could not be fetched, so there are no suggestions: ', l.problem, '. ', h('button', { className: 'plain small', onclick: getPlaceList }, 'Try again')]
+    : got ? ['Start typing and it suggests real places. Your own words are fine too. The list is kept on this Mac, and comes from ', h('a', { href: 'https://www.geonames.org', target: '_blank', rel: 'noreferrer' }, 'GeoNames'), ' (', h('a', { href: 'https://creativecommons.org/licenses/by/4.0/', target: '_blank', rel: 'noreferrer' }, 'CC BY 4.0'), ').']
+    : 'Fetching a list of real places for this country, once. Where your photos were taken stays on this Mac.');
+}
 function places() {
   const open = S.places.filter((p) => !p.confirmed).length;
   show(h('h1', {}, 'Where was this?'),
     h('p', {}, 'Each row is one outing: photos with no long gap between them. Fix any name that is wrong. Place albums are built from these.'),
     h('p', { className: 'quiet' }, open ? `${open} of ${S.places.length} still to confirm.` : 'All confirmed.', ' ', open > 1 && h('button', { onclick: async () => { for (const o of S.places.filter((p) => !p.confirmed && p.name)) if (!await place({ do: 'confirm', start: o.start, confirmed: true })) return; } }, 'Confirm all named ones')),
+    placeList(),
     S.places.map((o, i) => {
       const cut = splitting === o.start, firsts = S.places.slice(0, i).filter((x) => x.sameAs === null), near = o.maybeSameAs && firsts.find((x) => x.start === o.maybeSameAs);
       return h('section', { className: 'place', 'aria-label': o.name || 'Unnamed place' },
         h('div', { className: 'row' },
-          h('input', { type: 'text', value: o.name, placeholder: 'Name this place', 'aria-label': `Place for ${o.from}`, onchange: (e) => place({ do: 'name', start: o.start, name: e.target.value }) }),
+          placeInput(o),
           h('button', { ariaPressed: String(o.confirmed), disabled: !o.name, onclick: () => place({ do: 'confirm', start: o.start, confirmed: !o.confirmed }) }, o.confirmed ? '✓ Confirmed' : 'Confirm')),
         h('p', { className: 'small quiet' }, `${o.from} to ${o.to.slice(0, -5) === o.from.slice(0, -5) ? o.to.slice(-5) : o.to} · ${count(o.shots.length, 'photo')}`, o.sameAs !== null && ' · a return visit'),
         !o.confirmed && o.why && h('p', { className: 'small warn' }, o.why),
+        o.meant && h('p', { className: 'row meant' }, h('span', {}, 'Did you mean'), nameButton(o, { name: o.meant })),
+        o.near.length > 0 && h('div', { className: 'row names', role: 'group', 'aria-label': 'Places close to these photos' }, h('span', { className: 'small quiet' }, 'Close by'), o.near.map((x) => nameButton(o, x))),
         cut && h('p', { className: 'warn' }, 'Press the first photo of the new place.'),
         h('div', { className: `strip ${cut ? 'splitting' : ''}`, 'data-keep': `place-${o.start}` }, o.shots.map((s, n) => cut ? h('button', { className: 'ph', disabled: n === 0, 'aria-label': `Start a new place at ${info(s).name}`, onclick: () => { splitting = null; place({ do: 'split', at: s }); } }, img(s)) : photo(s, o.shots))),
         h('div', { className: 'row small' },
@@ -989,16 +1035,16 @@ function draw() {
   const at = where().page;
   if (!PAGES[at][1]) return location.replace(landing(at));
   // Redrawing must not lose your place: keep the scroll of the page and of each photo strip, and the focus.
-  const y = scrollY, kept = new Map([...document.querySelectorAll('[data-keep]')].map((x) => [x.dataset.keep, x.scrollLeft])), buttons = 'button, input, select, textarea, a', on = document.activeElement, part = on?.closest('#side, #top, main, #bar'), focus = part ? [...part.querySelectorAll(buttons)].indexOf(on) : -1, caret = on?.id === 'idea' && [on.selectionStart, on.selectionEnd];
+  const y = scrollY, kept = new Map([...document.querySelectorAll('[data-keep]')].map((x) => [x.dataset.keep, x.scrollLeft])), buttons = 'button, input, select, textarea, a', on = document.activeElement, part = on?.closest('#side, #top, main, #bar'), focus = part ? [...part.querySelectorAll(buttons)].indexOf(on) : -1, caret = (on?.id === 'idea' || on?.dataset?.name) && [on.selectionStart, on.selectionEnd], box = () => (on.id === 'idea' ? $('idea') : document.querySelector(`[data-name="${on.dataset.name}"]`));
   frameUp();
   main.className = ALBUM[at] ? 'full' : '';
   document.title = at === 'trips' ? 'Your trips' : `${ALBUM[at] && album_() ? album_().title : PAGES[at][0]} · ${S.trip.name}`;
   $('bar').hidden = true;
-  PAGES[at][1]();
+  drawing = true; try { PAGES[at][1](); } finally { drawing = false; }
   if (draw.at === location.hash) {
     document.querySelectorAll('[data-keep]').forEach((x) => { x.scrollTo({ left: kept.get(x.dataset.keep) ?? 0, behavior: 'instant' }); });
-    scrollTo(0, y); (caret ? $('idea') : part?.querySelectorAll(buttons)[focus])?.focus({ preventScroll: true });
-    if (caret) $('idea')?.setSelectionRange(...caret);
+    scrollTo(0, y); (caret ? box() : part?.querySelectorAll(buttons)[focus])?.focus({ preventScroll: true });
+    if (caret) box()?.setSelectionRange(...caret);
   } else scrollTo(0, 0);
   draw.at = location.hash;
 }

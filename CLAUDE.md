@@ -21,6 +21,7 @@ The tool was first called photo-album-picker. The data folder, the login file, t
 | `src/claude.ts` | One call to Claude: cache, receipt check, retries, plan limit |
 | `src/picker.ts` | Every album action, and what the page shows |
 | `src/places.ts`, `src/marking.ts` | Corrections to outings; which photos to ask about |
+| `src/gazetteer.ts` | Real place names, from GeoNames, for the places page: the closest ones, matches as you type, and "Did you mean". Kept in `places.sqlite` in the data folder, which can be deleted and is fetched again |
 | `src/films.ts` | Film names, for Claude's written ideas |
 | `src/looks.ts` | Reads the film profiles installed on the Mac |
 | `src/previews.ts` | Which three photos show the films, what is made for those and for the whole album, what is shortlisted |
@@ -43,7 +44,7 @@ A **photo** is one picture, perhaps with two files (RAW+JPEG). A **shot** is one
 1. Originals are read-only. Nothing may write, rename or delete outside the data folder, the export folder and `Album film previews` in Pictures, except the one login file in `src/login.ts`. The one exception is `src/finish.ts`: when the owner presses it, and has said the albums are in Lightroom, a trip's originals go to the Bin. It never deletes them, and leaves anything the tool didn't read, or that changed since.
 2. A shot is in at most one album. `album_shot.shot_id` is the primary key, so the database enforces it. Only choosing a photo takes it: picking a theme doesn't. What is free is worked out from that table and never stored.
 3. Album changes go through `act()`: one transaction, refused when the page is out of date, with a snapshot for undo. Posted albums are locked.
-4. No metadata or coordinates leave the Mac, in pictures or in text.
+4. No metadata or coordinates leave the Mac, in pictures or in text. Places are looked up in a list kept there: `src/gazetteer.ts` only ever downloads whole country files, and nothing in a request may come from a photo but its country.
 5. Every photo sent has a code burned into a strip below it, and Claude must list the codes. Above roughly 24 MB of images in one request, photos were silently dropped, so this check and the 15 MB limit both matter. Claude sometimes misreads a code (HKK for HNQ), which `lostPictures` tells apart from a lost photo by counting.
 6. Raw replies are saved before they are read. A finished call is never repeated. The plan limit pauses the run and is never retried.
 7. `ANTHROPIC_API_KEY` is removed before calling Claude, so nothing is billed by accident. `--bare` can't be used, because it ignores the plan sign-in.
@@ -96,3 +97,4 @@ Not yet known: how well marks from one trip carry over to another.
 - A running step shows a count only when it counts something the owner knows, such as photos, and names it (`COUNTS` in `app.js`). Batches and comparisons show a percentage: "1300 of 3359" was read as a number of photos.
 - A change under `src/` outside `src/web/` restarts the running copy, which cuts into getting photos ready in the background. A change to the pages alone doesn't.
 - Pages build elements with `h()`, which adds text as text. Never use `innerHTML`: titles and notes come from a model.
+- Drawing a page again takes the focus out of a box, and Chrome then sends `blur` as if the owner left it. A box that saves on `blur` must ignore it while `drawing` is true, or half-typed text is saved.

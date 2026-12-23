@@ -29,6 +29,12 @@ export const config = {
     minJumpKm: 0.5,
     samePlaceKm: 0.6, // outings this close are suggested as the same place
   },
+  gazetteer: {
+    from: process.env.ALBUMS_PLACES_FROM ?? 'https://download.geonames.org/export/dump',
+    nearKm: 1.5, // names further from an outing than this aren't offered before you type
+    meantKm: 5, // a name you typed is only questioned when one spelled almost the same is this close
+    offer: 5,
+  },
   claude: {
     // Aliases, so the tool follows the newest model of each kind.
     strong: process.env.ALBUMS_MODEL ?? 'opus',
@@ -91,5 +97,6 @@ export const paths = {
   calls: () => join(config.home, 'claude-calls'),
   logs: () => join(config.home, 'logs'),
   films: () => join(config.home, 'films'),
+  placeList: () => join(config.home, 'places.sqlite'), // names from GeoNames, shared by every trip
   raw: () => join(config.home, 'raw'), // small raw copies, ready for films
 };

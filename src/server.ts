@@ -5,6 +5,7 @@ import sharp from 'sharp';
 import { config, paths } from './config.ts';
 import { getRun, runShots, stagesDone, type Db, type Run } from './db.ts';
 import { filmPack } from './films.ts';
+import { Gazetteer } from './gazetteer.ts';
 import { chooseFolder, Jobs } from './jobs.ts';
 import { previewPath, writeAtomic } from './images.ts';
 import type { Log } from './log.ts';
@@ -31,6 +32,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
   // Copying an album out is quick and only reads the originals, so it has a place of its own and never waits for Lightroom or Claude.
   // Picking or writing a theme sends Claude looking for photos that fit it, and so does giving it a direction. If something else is running, it starts after that.
   const lookNext = (trip: number) => { const step = ungathered(db, trip).length ? 'gather' : unasked(db, trip).length ? 'steer' : null; if (step && !jobs.busy) jobs.start({ step, trip, name: getRun(db, String(trip)).name }); };
+  const names = new Gazetteer(log);
   const queue = new FilmQueue(db, lightroom), preparer = new Preparer(db, lightroom, queue);
   lightroom.onEnd = (job) => { queue.ended(job); preparer.ended(job); queue.next(); preparer.next(); };
   jobs.onEnd = (job) => {
@@ -64,6 +66,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         if (url.pathname === '/api/trips') return send(200, { trips: trips(), job: jobs.current, ...films(), canChoose: process.platform === 'darwin', atLogin: process.platform === 'darwin' ? startsAtLogin() : null });
         if (url.pathname === '/api/version') return send(200, { version: pageVersion() });
         if (url.pathname === '/api/job') return send(200, { job: jobs.current, last: jobs.last, lastFilms: lightroom.last?.step === 'films' ? lightroom.last : null, ...films(Number(url.searchParams.get('trip')) || undefined), copy: copying.current });
+        if (url.pathname === '/api/names') return send(200, names.find(db, getRun(db, url.searchParams.get('trip') ?? '').id, Number(url.searchParams.get('start')), (url.searchParams.get('q') ?? '').slice(0, 120)));
         if (url.pathname === '/api/state') return send(200, await state(url.searchParams.get('trip') ?? undefined));
         return send(404, { error: 'Not found' });
       }
@@ -119,6 +122,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         if (!db.prepare('SELECT 1 FROM run_shot WHERE run_id = ? AND shot_id = ?').get(run.id, b.shot)) throw new Refused('That photo is not in this trip.');
         db.prepare('INSERT INTO taste (shot_id, mark) VALUES (?,?) ON CONFLICT(shot_id) DO UPDATE SET mark = excluded.mark').run(b.shot, b.mark);
       } else if (what === 'place') editPlace(db, run.id, b.edit);
+      else if (what === 'place-list') await names.get(db, run.id);
       else if (what === 'album') { act(db, b.action, Number(b.rev)); if (b.action.do === 'pick') lookNext(run.id); }
       else if (what === 'theme') { addTheme(db, run.id, b.text); lookNext(run.id); }
       else if (what === 'reveal') reveal(db, run.id);
@@ -181,11 +185,12 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
     const run = getRun(db, trip), shots = runShots(db, run.id), order = markingOrder(shots), g = gate(db, run.id), picker = pickerState(db, run.id);
     // Not sent at all, so they can't be seen by accident.
     if (g.hidden) { picker.proposals = picker.proposals.filter((p) => p.own || p.album); picker.leftovers = []; }
-    const at = await copies(db, run, (stagesDone(run).export as { home?: string } | undefined)?.home ?? exportHome(run));
+    const offers = names.offers(db, run.id), at = await copies(db, run, (stagesDone(run).export as { home?: string } | undefined)?.home ?? exportHome(run));
     return {
       trips: runs, trip: { id: run.id, name: run.name, folder: run.folder }, job: jobs.current, copy: copying.current, ...films(run.id), done: stagesDone(run), config: { minMarks: config.taste.minMarks },
       films: filmPack().films.map((f) => ({ name: f.name, kind: f.kind })), pack: filmPack().pack, looks: looksFound(db), lightroom: isSetUp(), filmSecs: { picture: Number((db.prepare("SELECT value FROM meta WHERE key = 'film-secs'").get() as { value: string } | undefined)?.value ?? 0.63), photo: readySecs(db) },
-      places: readOutings(db, run.id).map((o) => { const t = o.shots.map((s) => shots.find((x) => x.id === s)?.taken ?? null).filter((x) => x !== null); return { ...o, from: when(t[0] ?? null), to: when(t.at(-1) ?? null) }; }),
+      placeList: names.state(db, run.id),
+      places: readOutings(db, run.id).map((o) => { const t = o.shots.map((s) => shots.find((x) => x.id === s)?.taken ?? null).filter((x) => x !== null); return { ...o, near: offers.get(o.start)?.near ?? [], meant: offers.get(o.start)?.meant ?? null, from: when(t[0] ?? null), to: when(t.at(-1) ?? null) }; }),
       marking: { ask: order.ask, enough: order.enough, order: order.order, marks: Object.fromEntries(shots.filter((s) => s.mark).map((s) => [s.id, s.mark])) },
       picker: { ...picker, proposals: picker.proposals.map((p) => ({ ...p, album: p.album && { ...p.album, copy: at.get(p.album.id) ?? null } })) }, gate: g, compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), rev: rev(db),
     };

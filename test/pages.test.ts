@@ -100,6 +100,30 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   await page.goto(at); await page.reload(); await page.locator('main #status').waitFor();
   mock = {}; await page.unroute(/api\/(state|job)/);
 
+  // Naming places: real ones are offered to press and as you type, and nothing half-typed is lost or saved by accident.
+  db.prepare("UPDATE outing SET name = 'By the river' WHERE run_id = ?").run(run);
+  db.prepare("UPDATE outing SET name = 'Alfoma, Lisbon' WHERE run_id = ? AND start_shot = ?").run(run, shots[0].id);
+  const names = () => (db.prepare('SELECT name FROM outing WHERE run_id = ? ORDER BY start_shot').all(run) as { name: string }[]).map((r) => r.name);
+  const until = async (ok: () => unknown) => { for (let i = 0; i < 60; i++) { if (await ok()) return; await page.waitForTimeout(50); } assert.fail(`waited too long: ${ok}`); };
+  let list = 'none', gets = 0;
+  await page.route(/api\/(state|place|place-list)(\?|$)/, async (r: any) => {
+    if (r.request().url().endsWith('place-list')) { gets++; list = 'ready'; const s = await (await fetch(`${at}api/state?trip=${run}`)).json() as any; return r.fulfill({ json: more(s) }); }
+    const got = await r.fetch(), s = await got.json(); await r.fulfill({ status: got.status(), json: s.places ? more(s) : s });
+  });
+  const more = (s: any) => ({ ...s, placeList: { state: list, problem: '' }, places: s.places.map((p: any, i: number) => ({ ...p, ...(list === 'ready' && !p.confirmed && { near: [{ name: 'Alfama, Lisbon', kind: 'area', away: 'here' }, { name: 'Castelo de São Jorge, Lisbon', kind: 'castle', away: '300 m away' }], meant: i ? null : 'Alfama, Lisbon' }) })) });
+  await page.route(/api\/names/, (r: any) => r.fulfill({ json: [{ name: 'Belém, Lisbon', kind: 'area', away: '6 km away' }, { name: 'Belém Tower, Lisbon', kind: 'tower', away: '6 km away' }] }));
+  await page.setViewportSize({ width: 1530, height: 900 }); await page.goto(`${at}#places/${run}`); await page.reload(); await page.getByText('Did you mean').waitFor(); assert.equal(gets, 1);
+  const boxes = page.locator('.placename input'), before1 = names();
+  await boxes.nth(1).click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type('belm'); await page.locator('.offers:visible li').first().waitFor();
+  for (const width of [390, 1000, 1530]) { await page.setViewportSize({ width, height: 900 }); wrong.push(...(await page.evaluate(`(${CHECK})([0, 0])`) as string[]).map((f) => `places, ${width} wide: ${f}`)); }
+  const other = page.locator('.place').nth(2).getByRole('button', { name: /^Confirm/ }); await other.evaluate((e: any) => e.click()); await until(async () => !(await other.count())); assert.equal(await boxes.nth(1).evaluate((b: any) => b === (globalThis as any).document.activeElement), true); assert.equal(await boxes.nth(1).inputValue(), 'belm'); assert.deepEqual(names(), before1); // drawn again while typing
+  await page.keyboard.type('x'); await page.locator('.offers:visible li').first().waitFor(); await page.keyboard.press('ArrowDown'); await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');
+  await until(() => names()[1] === 'Belém Tower, Lisbon'); assert.equal(names()[1], 'Belém Tower, Lisbon');
+  await page.locator('.meant button').click(); await page.locator('.meant').waitFor({ state: 'detached' }); assert.equal(names()[0], 'Alfama, Lisbon');
+  await boxes.nth(2).fill('Our own corner'); await page.locator('.offers:visible li').first().waitFor(); await page.keyboard.press('Enter'); await until(() => names()[2] === 'Our own corner'); assert.equal(names()[2], 'Our own corner');
+  await boxes.nth(2).fill('Bel'); await page.locator('.offers:visible li', { hasText: 'Tower' }).click(); await until(() => names()[2] === 'Belém Tower, Lisbon'); assert.equal(names()[2], 'Belém Tower, Lisbon');
+  await page.unrouteAll({ behavior: 'ignoreErrors' }); assert.equal(wrong.join('\n'), '');
+
   // Space shows every photo without its film, and moves nothing. It still works after a click on a button, but a button reached with Tab keeps its own Space.
   const state = () => page.evaluate("[document.body.classList.contains('filmsoff'), scrollY, ...[...document.querySelectorAll('.pic')].map((x) => JSON.stringify(x.getBoundingClientRect()))]");
   const off = async () => (await state())[0], onList = () => page.locator('#kept').textContent();
