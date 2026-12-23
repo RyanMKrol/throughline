@@ -25,6 +25,8 @@ export function readyOrder(db: Db, run: number): { rows: (Row & { ready: boolean
 export const readySecs = (db: Db) => Number((db.prepare("SELECT value FROM meta WHERE key = 'ready-secs'").get() as { value: string } | undefined)?.value ?? config.lightroom.photoSecs);
 
 export interface Ready { trip: number; name: string; done: number; total: number; bad: number; state: 'off' | 'working' | 'waiting' | 'paused' | 'stopped' | 'done'; mins: number; problem: string;
+  /** The name of another trip that Lightroom is getting ready now, which this one waits for. */
+  other?: string;
   /** The other frames of near-identical photos, done once the rest are. Null when the trip has none, or getting ready is off. `done` and `total` count these alone. */
   spares: { done: number; total: number; bad: number; mins: number; state: 'working' | 'waiting' | 'paused' | 'stopped' | 'done' } | null }
 const TRIES = 3;
@@ -39,14 +41,15 @@ export class Preparer {
   private tries = 0; private again = 0; private timer?: NodeJS.Timeout; private halted: (() => void)[] = [];
   constructor(private db: Db, private lightroom: Jobs, private queue: FilmQueue, private retryMs = 300_000) {}
 
-  /** What the pages show about this trip. Null when Lightroom isn't set up, or the trip is finished. */
-  state(trip: number): Ready | null {
+  /** What the pages show about this trip, or about the one being got ready now when none is named. Null when Lightroom isn't set up, or the trip is finished. */
+  state(trip = this.working?.trip ?? null): Ready | null {
+    if (trip === null) return null;
     const run = getRun(this.db, String(trip));
     if (!isSetUp() || stagesDone(run).finish) return null;
     const { rows, left, spares, spare } = readyOrder(this.db, trip), row = this.row(trip), bad = rows.filter((r) => r.bad && !r.ready).length, working = this.working?.trip === trip;
     const others = !working && (this.lightroom.busy || this.queue.list().some((q) => !q.problem));
     const now = !row || !row.on ? 'paused' : working ? 'working' : others || !row.problem || this.tries < TRIES ? 'waiting' : 'stopped', mins = (n: number) => Math.max(1, Math.round((n * readySecs(this.db)) / 60));
-    return { trip, name: run.name, done: rows.length - left.length - bad, total: rows.length, bad, mins: mins(left.length), problem: row?.problem ?? '',
+    return { trip, name: run.name, other: this.working && !working ? this.working.name : undefined, done: rows.length - left.length - bad, total: rows.length, bad, mins: mins(left.length), problem: row?.problem ?? '',
       state: !left.length ? 'done' : !row ? 'off' : now, spares: row && spare.total ? { done: spare.total - spare.bad - spares.length, ...spare, mins: mins(spares.length), state: !spares.length ? 'done' : now === 'working' && left.length ? 'waiting' : now } : null };
   }
   private row(trip: number) { return this.db.prepare('SELECT "on", problem FROM film_ready WHERE run_id = ?').get(trip) as { on: number; problem: string } | undefined; }

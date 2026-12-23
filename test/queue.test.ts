@@ -43,7 +43,7 @@ const servers: any[] = [], url = async () => `http://127.0.0.1:${(servers.at(-1)
 async function open() {
   const claude = new Pretend(log), jobs = new Pretend(log), copying = new Pretend(log), s = await serve(db, log, 0, claude, undefined, copying, jobs); servers.push(s);
   const post = async (what: string, body: object) => { const r = await fetch(`http://127.0.0.1:${(s.address() as AddressInfo).port}/api/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trip: run, ...body }) }), data: any = await r.json(); return { ...data, status: r.status }; };
-  return { claude, jobs, copying, post, add: (id: number) => post('run', { step: 'films', album: id }) };
+  return { at: `http://127.0.0.1:${(s.address() as AddressInfo).port}`, claude, jobs, copying, post, add: (id: number) => post('run', { step: 'films', album: id }) };
 }
 const queue = () => db.prepare('SELECT proposal_id id, problem FROM film_queue ORDER BY film_queue.id').all() as { id: number; problem: string }[];
 const row = (album: number, kind = 'three') => (db.prepare('SELECT id FROM film_queue WHERE proposal_id = ? AND kind = ?').get(album, kind) as { id: number }).id;
@@ -129,7 +129,8 @@ test('ready: starts once the photos are read, beside Claude, and lets film previ
   await add(A); assert.equal(jobs.current!.step, 'films'); assert.equal((await now()).state, 'waiting'); assert.deepEqual(jobs.started, ['ready', A]); jobs.end('done'); assert.deepEqual(jobs.started, ['ready', A, 'ready']);
   assert.equal((await post('ready', { on: false })).queue.ready.state, 'paused'); assert.equal(jobs.busy, false); await add(A); jobs.end('done'); assert.equal(jobs.busy, false); // a pause holds
   await now(); assert.equal(jobs.current!.step, 'ready'); await post('run', { step: 'prepare' }); assert.equal(jobs.busy, false); assert.equal(claude.current!.step, 'prepare'); claude.end('stopped'); assert.equal(jobs.busy, true); // it lets go of the originals, then goes on
-  const two = await open(); assert.equal(two.jobs.current!.step, 'ready'); two.jobs.onEnd = () => {}; // a restart carries on
+  const about = async (q: string) => (await (await fetch(`${two.at}/api/job${q}`)).json() as any).queue.ready;
+  const two = await open(); assert.equal(two.jobs.current!.step, 'ready'); assert.equal((await about('')).trip, run); assert.equal((await about(`?trip=${run}`)).other, undefined); two.jobs.onEnd = () => {}; // a restart carries on
 });
 
 test('ready: a problem is tried again later, but not after Lightroom was quit', async () => {
