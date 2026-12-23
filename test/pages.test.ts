@@ -124,6 +124,23 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   await boxes.nth(2).fill('Bel'); await page.locator('.offers:visible li', { hasText: 'Tower' }).click(); await until(() => names()[2] === 'Belém Tower, Lisbon'); assert.equal(names()[2], 'Belém Tower, Lisbon');
   await page.unrouteAll({ behavior: 'ignoreErrors' }); assert.equal(wrong.join('\n'), '');
 
+  // Marking: an upright photo and a wide one get the same area, so no button moves, and it all fits the window. Reloading keeps your place.
+  const wide = join(home, 'wide'); mkdirSync(wide); for (let i = 0; i < 4; i++) await photo(join(wide, `W${i}.jpg`), { seed: 90 + i * 11, minute: i * 70, ...(i % 2 && { orientation: 6 }) });
+  const second = await prepare(db, log, wide, 'Both ways'), spots = () => page.evaluate("JSON.stringify([...document.querySelectorAll('main button, .canvas')].map((x) => { const r = x.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }))"), shape = () => page.evaluate("(async () => { const i = document.querySelector('.canvas img'); await i.decode(); return i.naturalWidth > i.naturalHeight; })()");
+  for (const [width, height] of [[390, 760], [1000, 900], [1382, 1210], [2200, 1300]]) {
+    await page.setViewportSize({ width, height }); await page.goto(`${at}#mark/${second}`); await page.evaluate('sessionStorage.clear()'); await page.reload(); await page.waitForSelector('.canvas img');
+    const first = await spots(), shapes = new Set([await shape()]);
+    for (let i = 0; i < 3; i++) { await page.keyboard.press('ArrowRight'); shapes.add(await shape()); assert.equal(await spots(), first, `${width} wide, photo ${i + 2}`); }
+    assert.equal(shapes.size, 2); assert.equal(await page.evaluate('document.documentElement.scrollHeight <= innerHeight'), true, `${width} wide: it fits`);
+  }
+  await page.goto(`${at}#mark/${second}`); await page.reload(); await page.waitForSelector('.canvas img'); await page.keyboard.press('ArrowLeft'); const here = await page.locator('.canvas img').getAttribute('src'); await page.reload(); await page.waitForSelector('.canvas img'); assert.equal(await page.locator('.canvas img').getAttribute('src'), here);
+  // Q, W and E are the buttons from left to right, and three pressed at once are three photos.
+  await page.evaluate('sessionStorage.clear()'); await page.reload(); await page.waitForSelector('.canvas img'); assert.deepEqual(await page.locator('.choices button').allTextContents(), ['Yes (Q)', 'Maybe (W)', 'No (E)']);
+  await page.evaluate("for (const key of ['q', 'w', 'e']) document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))"); await page.getByText('3 of about 4 marked').or(page.getByText("You've done enough")).first().waitFor(); await page.reload(); await page.waitForSelector('main h1');
+  assert.deepEqual(db.prepare('SELECT mark FROM taste WHERE shot_id IN (SELECT shot_id FROM run_shot WHERE run_id = ?) ORDER BY mark').all(second).map((x: any) => x.mark), ['maybe', 'no', 'yes']);
+  // The same for one photo opened large: its buttons stay put.
+  await page.setViewportSize({ width: 1382, height: 900 }); await page.goto(`${at}#places/${second}`); await page.reload(); await page.locator("main .ph").first().click(); const large = () => page.evaluate("JSON.stringify([...document.querySelectorAll('#big .viewer > button')].map((x) => x.getBoundingClientRect().x))"), held = await large(); await page.keyboard.press('ArrowRight'); assert.equal(await large(), held); await page.keyboard.press('Escape');
+
   // Space shows every photo without its film, and moves nothing. It still works after a click on a button, but a button reached with Tab keeps its own Space.
   const state = () => page.evaluate("[document.body.classList.contains('filmsoff'), scrollY, ...[...document.querySelectorAll('.pic')].map((x) => JSON.stringify(x.getBoundingClientRect()))]");
   const off = async () => (await state())[0], onList = () => page.locator('#kept').textContent();

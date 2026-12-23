@@ -6,6 +6,7 @@ let splitting = null;    // outing being split
 let typed = null;        // a place name being typed, kept when the page is drawn again: { start, text }
 let drawing = false;     // the page is being drawn again, which takes the focus out of a box without anyone leaving it
 let listAsked = 0;       // the trip whose place list was asked for since this page opened
+let saving = Promise.resolve(); // the marks still on their way to the server
 let markAt = null;       // position in the marking order
 let idea = '';           // what is typed in the box on the themes page
 let markMore = false;    // carry on marking after there are enough
@@ -52,6 +53,7 @@ function toast(text, undo) {
 const where = () => { const [page, trip, id] = location.hash.slice(1).split('/'); return { page: PAGES[page] ? page : 'trips', trip, id: Number(id) }; };
 const link = (page, trip = S?.trip?.id) => (page === 'trips' ? '#trips' : `#${page}/${trip}`);
 async function load() {
+  await saving;
   const { page, trip } = where();
   if (page === 'trips') { T = await (await fetch('/api/trips')).json(); job = T.job; filming = T.filming; queue = T.queue; copy = null; }
   else {
@@ -152,11 +154,12 @@ async function place(edit) { const s = await post('place', { edit }); if (s) { S
 function view(list, at, choose) {
   const box = $('big'), paint = () => {
     const s = list[at], x = info(s), mine = choose && album_().album.shots.includes(s), other = x.taken && !mine;
-    box.replaceChildren(img(s, 1620), h('div', { className: 'row' },
-      h('button', { onclick: () => step(-1), disabled: at === 0 }, 'Previous'), h('span', {}, `${x.name} · ${x.when}`),
-      choose && x.frames.length > 0 && h('span', { className: 'row' }, 'Similar frames: ', x.frames.map((f, i) => h('button', { ariaPressed: String(f.id === x.lead), 'aria-label': `Frame ${i + 1}, ${f.name}`, onclick: () => frame(s, f.id).then(paint) }, i + 1))),
-      h('span', { className: 'row' }, choose && (other ? h('span', {}, `In ${x.taken.title}`) : h('button', { className: mine ? '' : 'main', onclick: () => choose(s).then(paint) }, mine ? 'Take out' : 'Choose')),
-        h('button', { onclick: () => step(1), disabled: at === list.length - 1 }, 'Next'), h('button', { onclick: () => box.close() }, 'Close'))));
+    // Each button has its own place, whatever the name or the number of frames, so it doesn't move from photo to photo.
+    box.replaceChildren(img(s, 1620), h('div', { className: 'viewer' },
+      h('button', { onclick: () => step(-1), disabled: at === 0 }, 'Previous'), h('div', { className: 'about' }, h('span', {}, `${x.name} · ${x.when}${choose && other ? ` · In ${x.taken.title}` : ''}`),
+      choose && x.frames.length > 0 && h('span', { className: 'row' }, 'Similar frames: ', x.frames.map((f, i) => h('button', { ariaPressed: String(f.id === x.lead), 'aria-label': `Frame ${i + 1}, ${f.name}`, onclick: () => frame(s, f.id).then(paint) }, i + 1)))),
+      choose && h('button', { className: `choose ${mine ? '' : 'main'}`, style: other ? 'visibility: hidden' : '', onclick: () => choose(s).then(paint) }, mine ? 'Take out' : 'Choose'),
+      h('button', { onclick: () => step(1), disabled: at === list.length - 1 }, 'Next'), h('button', { onclick: () => box.close() }, 'Close')));
   };
   const step = (d) => { at = Math.max(0, Math.min(list.length - 1, at + d)); paint(); };
   box.onkeydown = (e) => { if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1); };
@@ -338,6 +341,7 @@ function places() {
 }
 
 // ---- marking ----
+const KEYS = { yes: 'Q', maybe: 'W', no: 'E' }; // left, middle and right, as the buttons are
 function marking() {
   const { order, ask, enough, marks } = S.marking, done = Object.keys(marks).length, ideas = !!S.done.suggest;
   marking.set = null;
@@ -345,20 +349,28 @@ function marking() {
     h('p', {}, `You marked ${count(done, 'photo')}. That's plenty for Claude to learn your taste, so there's no need to mark the rest.`),
     h('div', { className: 'row enough' }, h('a', { className: 'btn main', href: ready() ? link('home') : link('ideas') }, ready() ? 'Back to your albums' : `Next: write ${S.gate.need} ideas of your own`), h('button', { onclick: () => { markMore = true; draw(); } }, 'Mark more anyway')),
     h('p', { className: 'small quiet' }, ideas ? "More marks won't change the themes you have. They count the next time you ask Claude for new themes." : 'More marks can help a little, but they are optional.'));
-  if (markAt === null) markAt = Math.max(0, order.findIndex((s) => !marks[s]));
-  const s = order[markAt], set = async (mark) => { const next = marks[s] === mark ? null : mark; if (!await post('mark', { shot: s, mark: next })) return; if (next) { marks[s] = next; if (markAt < order.length - 1) markAt++; } else delete marks[s]; draw(); };
-  const choice = (mark, label) => h('button', { ariaPressed: String(marks[s] === mark), onclick: () => set(mark) }, label);
+  // Where you were, also after the page reloads, such as for a new version. Otherwise the first one without a mark.
+  const spot = `mark-${S.trip.id}`;
+  if (markAt === null) { let was = null; try { was = order.indexOf(Number(sessionStorage.getItem(spot))); } catch { /* private window */ } markAt = was > 0 ? was : Math.max(0, order.findIndex((s) => !marks[s])); }
+  const s = order[markAt], put = (mark) => { if (mark) marks[s] = mark; else delete marks[s]; };
+  // The next photo comes at once and the mark is saved behind it, so keys pressed fast each count for the photo they were meant for. One that can't be saved brings its photo back.
+  const set = (mark) => { const at = markAt, was = marks[s], next = was === mark ? null : mark; put(next); if (next && markAt < order.length - 1) markAt++; saving = saving.then(() => post('mark', { shot: s, mark: next })).then((ok) => { if (!ok) { put(was); markAt = at; if (where().page === 'mark') draw(); } }); draw(); };
+  try { sessionStorage.setItem(spot, s); } catch { /* private window */ }
+  const choice = (mark, label) => h('button', { ariaPressed: String(marks[s] === mark), onclick: () => set(mark) }, label, h('span', { className: 'keys' }, ` (${KEYS[mark]})`));
   show(h('h1', {}, 'Would you be happy to post this one?'),
     h('p', { className: 'quiet' }, done < enough ? `This is a sample, not every photo. About ${ask} is enough for Claude to learn your taste, and a no teaches it as much as a yes.` : [`${done} marked, which is already enough. Stop whenever you like. `, h('button', { className: 'plain', onclick: () => { markMore = false; draw(); } }, "I'm done")]),
-    h('div', { className: 'mark' }, done < enough && h('progress', { max: enough, value: done, 'aria-label': 'Photos marked' }), img(s, 900),
+    h('div', { className: 'mark' }, done < enough && h('progress', { max: enough, value: done, 'aria-label': 'Photos marked' }),
+      // The photo is fitted into an area that is the same for every one, so nothing around it moves.
+      h('div', { className: 'canvas' }, Object.assign(img(s, 1620), { loading: 'eager', decoding: 'sync' })),
       h('div', { className: 'choices' }, choice('yes', 'Yes'), choice('maybe', 'Maybe'), choice('no', 'No')),
-      h('div', { className: 'row' }, h('button', { disabled: markAt === 0, onclick: () => { markAt--; draw(); } }, 'Back'), h('span', { className: 'small quiet' }, done < enough ? `${done} of about ${ask} marked` : `${done} marked`, h('span', { className: 'keys' }, ' · keys: Y, M, N and arrows')), h('button', { disabled: markAt === order.length - 1, onclick: () => { markAt++; draw(); } }, 'Skip'))));
-  for (const n of [1, 2]) if (order[markAt + n]) new Image().src = src(order[markAt + n], 900);
+      h('div', { className: 'turns' }, h('button', { disabled: markAt === 0, onclick: () => { markAt--; draw(); } }, 'Back'), h('span', { className: 'small quiet' }, done < enough ? `${done} of about ${ask} marked` : `${done} marked`, h('span', { className: 'keys' }, ' · keys: Q, W, E and arrows')), h('button', { disabled: markAt === order.length - 1, onclick: () => { markAt++; draw(); } }, 'Skip'))));
+  for (const n of [1, 2]) if (order[markAt + n]) new Image().src = src(order[markAt + n], 1620);
   marking.set = set;
 }
 addEventListener('keydown', (e) => {
   if (where().page !== 'mark' || !S?.trip || e.metaKey || e.ctrlKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || !marking.set) return;
-  const mark = { y: 'yes', m: 'maybe', n: 'no' }[e.key.toLowerCase()];
+  if (e.repeat && e.key.length === 1) return; // a key held down is one mark
+  const mark = { q: 'yes', w: 'maybe', e: 'no', y: 'yes', m: 'maybe', n: 'no' }[e.key.toLowerCase()]; // Y, M and N were the keys before
   if (mark) marking.set(mark);
   else if (e.key === 'ArrowLeft' && markAt > 0) { markAt--; draw(); } else if (e.key === 'ArrowRight' && markAt < S.marking.order.length - 1) { markAt++; draw(); }
 });
@@ -808,10 +820,10 @@ function filmView(id, list, at) {
     const p = album_();
     if (where().page === 'shortlist') { list = shortlisted(p); if (!list.length) return box.close(); at = Math.max(0, Math.min(list.length - 1, at)); }
     const l = list[at], has = p.album.previews.photos.filter((x) => x.done.includes(l.id));
-    box.replaceChildren(h('div', { className: 'shots' }, has.map((x) => filmImg(x, l.id, lookName(l), 1620))), h('div', { className: 'row' },
-      h('button', { onclick: () => step(-1), disabled: at === 0 }, 'Previous'), h('span', {}, h('strong', {}, lookName(l)), ` · ${at + 1} of ${list.length}`),
-      offSwitch(), h('span', { className: 'row' }, filmButtons(p, l), putBack(p)),
-      h('span', { className: 'row' }, h('button', { onclick: () => step(1), disabled: at === list.length - 1 }, 'Next'), h('button', { onclick: () => box.close() }, 'Close'))));
+    box.replaceChildren(h('div', { className: 'shots' }, has.map((x) => filmImg(x, l.id, lookName(l), 1620))), h('div', { className: 'viewer' },
+      h('button', { onclick: () => step(-1), disabled: at === 0 }, 'Previous'), offSwitch(), h('div', { className: 'about' }, h('span', {}, h('strong', {}, lookName(l)), ` · ${at + 1} of ${list.length}`)),
+      h('span', { className: 'row' }, putBack(p), filmButtons(p, l)),
+      h('button', { onclick: () => step(1), disabled: at === list.length - 1 }, 'Next'), h('button', { onclick: () => box.close() }, 'Close')));
   };
   box.onkeydown = (e) => { if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1); };
   box.addEventListener('close', () => { filmView.paint = filmView.go = null; }, { once: true });
