@@ -7,19 +7,26 @@ import type { FilmQueue } from './queue.ts';
 
 interface Row { photo: string; name: string; mark: string | null; predicted: number | null; chosen: number; base: string | null; bad: number; open: number }
 /** The trip's photos in the order to get them ready: chosen ones, then the likeliest to be chosen. Groups of near-identical photos wait until last while Claude hasn't said which one to keep, or the wrong one would be done. Which are ready is worked out here, never stored. */
-export function readyOrder(db: Db, run: number): { rows: (Row & { ready: boolean })[]; left: Row[] } {
+export function readyOrder(db: Db, run: number): { rows: (Row & { ready: boolean })[]; left: Row[]; spares: Row[]; spare: { total: number; bad: number } } {
   let raw: Set<string>; try { raw = new Set(readdirSync(paths.raw())); } catch { raw = new Set(); }
+  const isDone = (r: Row) => !!r.base && raw.has(`${r.photo}.dng`) && existsSync(filmPath(r.photo, 'base'));
   const rows = (db.prepare(`SELECT s.lead_id photo, p.name, t.mark, t.predicted, a.shot_id IS NOT NULL chosen, b.base, u.photo_id IS NOT NULL bad,
       s.lead_by = 'measured' AND (SELECT COUNT(*) FROM shot_photo g WHERE g.shot_id = s.id) > 1 open
     FROM run_shot x JOIN shot s ON s.id = x.shot_id JOIN photo p ON p.id = s.lead_id LEFT JOIN taste t ON t.shot_id = s.id LEFT JOIN album_shot a ON a.shot_id = s.id
     LEFT JOIN film_base b ON b.photo_id = s.lead_id LEFT JOIN film_unready u ON u.photo_id = s.lead_id WHERE x.run_id = ? ORDER BY x.position`).all(run) as Row[])
-    .map((r) => ({ ...r, ready: !!r.base && raw.has(`${r.photo}.dng`) && existsSync(filmPath(r.photo, 'base')) }));
+    .map((r) => ({ ...r, ready: isDone(r) }));
   const worth = (r: Row) => (r.chosen ? 1000 : r.open ? -2 : r.mark === 'yes' ? 500 : r.mark === 'maybe' ? 300 : r.mark === 'no' ? -1 : r.predicted ?? 50);
-  return { rows, left: rows.filter((r) => !r.ready && !r.bad).sort((a, b) => worth(b) - worth(a)) };
+  // The other frames of each group, which you can still swap in. A swap makes one the group's own photo, and so moves it to the front.
+  const others = (db.prepare(`SELECT g.photo_id photo, p.name, NULL mark, NULL predicted, 0 chosen, b.base, u.photo_id IS NOT NULL bad, 0 open
+    FROM run_shot x JOIN shot s ON s.id = x.shot_id JOIN shot_photo g ON g.shot_id = s.id AND g.photo_id <> s.lead_id JOIN photo p ON p.id = g.photo_id LEFT JOIN album_shot a ON a.shot_id = s.id
+    LEFT JOIN film_base b ON b.photo_id = g.photo_id LEFT JOIN film_unready u ON u.photo_id = g.photo_id WHERE x.run_id = ? ORDER BY a.shot_id IS NULL, x.position`).all(run) as Row[]).map((r) => ({ ...r, ready: isDone(r) }));
+  return { rows, spares: others.filter((r) => !r.ready && !r.bad), spare: { total: others.length, bad: others.filter((r) => !r.ready && r.bad).length }, left: rows.filter((r) => !r.ready && !r.bad).sort((a, b) => worth(b) - worth(a)) };
 }
 export const readySecs = (db: Db) => Number((db.prepare("SELECT value FROM meta WHERE key = 'ready-secs'").get() as { value: string } | undefined)?.value ?? config.lightroom.photoSecs);
 
-export interface Ready { trip: number; name: string; done: number; total: number; bad: number; state: 'off' | 'working' | 'waiting' | 'paused' | 'stopped' | 'done'; mins: number; problem: string }
+export interface Ready { trip: number; name: string; done: number; total: number; bad: number; state: 'off' | 'working' | 'waiting' | 'paused' | 'stopped' | 'done'; mins: number; problem: string;
+  /** The other frames of near-identical photos, done once the rest are. Null when the trip has none, or getting ready is off. `done` and `total` count these alone. */
+  spares: { done: number; total: number; bad: number; mins: number; state: 'working' | 'waiting' | 'paused' | 'stopped' | 'done' } | null }
 const TRIES = 3;
 
 /**
@@ -36,10 +43,11 @@ export class Preparer {
   state(trip: number): Ready | null {
     const run = getRun(this.db, String(trip));
     if (!isSetUp() || stagesDone(run).finish) return null;
-    const { rows, left } = readyOrder(this.db, trip), row = this.row(trip), bad = rows.filter((r) => r.bad && !r.ready).length, working = this.working?.trip === trip;
+    const { rows, left, spares, spare } = readyOrder(this.db, trip), row = this.row(trip), bad = rows.filter((r) => r.bad && !r.ready).length, working = this.working?.trip === trip;
     const others = !working && (this.lightroom.busy || this.queue.list().some((q) => !q.problem));
-    return { trip, name: run.name, done: rows.length - left.length - bad, total: rows.length, bad, mins: Math.max(1, Math.round((left.length * readySecs(this.db)) / 60)), problem: row?.problem ?? '',
-      state: !left.length ? 'done' : !row ? 'off' : !row.on ? 'paused' : working ? 'working' : others || !row.problem ? 'waiting' : this.tries >= TRIES ? 'stopped' : 'waiting' };
+    const now = !row || !row.on ? 'paused' : working ? 'working' : others || !row.problem || this.tries < TRIES ? 'waiting' : 'stopped', mins = (n: number) => Math.max(1, Math.round((n * readySecs(this.db)) / 60));
+    return { trip, name: run.name, done: rows.length - left.length - bad, total: rows.length, bad, mins: mins(left.length), problem: row?.problem ?? '',
+      state: !left.length ? 'done' : !row ? 'off' : now, spares: row && spare.total ? { done: spare.total - spare.bad - spares.length, ...spare, mins: mins(spares.length), state: !spares.length ? 'done' : now === 'working' && left.length ? 'waiting' : now } : null };
   }
   private row(trip: number) { return this.db.prepare('SELECT "on", problem FROM film_ready WHERE run_id = ?').get(trip) as { on: number; problem: string } | undefined; }
   private get working(): Job | null { const j = this.lightroom.current; return this.lightroom.busy && j?.step === 'ready' ? j : null; }
@@ -56,7 +64,9 @@ export class Preparer {
     if (this.lightroom.busy || this.queue.held || !isSetUp() || this.queue.list().some((q) => !q.problem) || this.tries >= TRIES || Date.now() < this.again) return;
     for (const { id } of this.db.prepare('SELECT run_id id FROM film_ready WHERE "on" = 1 ORDER BY run_id DESC').all() as { id: number }[]) {
       const run = getRun(this.db, String(id));
-      if (id === this.hold || stagesDone(run).finish || !readyOrder(this.db, id).left.length) continue;
+      if (id === this.hold || stagesDone(run).finish) continue;
+      const { left, spares } = readyOrder(this.db, id);
+      if (!left.length && !spares.length) continue;
       this.lightroom.start({ step: 'ready', trip: id, name: run.name }); return;
     }
   }

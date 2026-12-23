@@ -145,6 +145,12 @@ test('ready: every photo of the trip, once, and films then need only the small c
   Object.assign(config.lightroom, { batch: 2 }); await ready(db, log, run, lightroom()); Object.assign(config.lightroom, { batch: was });
   assert.equal(readyOrder(db, run).left.length, 0); assert.equal(readdirSync(paths.raw()).length, 5); assert.deepEqual(readdirSync(join(config.lightroom.folder, 'photos')), []); assert.equal(readFileSync(`${catalogPath()}.contents.txt`, 'utf8'), '/elsewhere/mine.jpg\n');
   await ready(db, log, run, { running: async () => { throw new Error('asked for nothing'); }, open: async () => {} });
+  // The other frame of a near-identical pair comes after everything else, and is ready when you swap it in.
+  const pos = (db.prepare('SELECT position FROM run_shot WHERE run_id = ? AND shot_id = ?').get(run, shots[0].id) as { position: number }).position; db.prepare('DELETE FROM run_shot WHERE run_id = ? AND shot_id = ?').run(run, shots[0].id);
+  lend.run(shots[4].id, shots[0].lead); rmSync(join(paths.raw(), `${shots[0].lead}.dng`)); let o = readyOrder(db, run); assert.deepEqual([o.rows.length, o.left.length, o.spares.map((s) => s.photo)], [4, 0, [shots[0].lead]]);
+  await ready(db, log, run, lightroom()); db.prepare('UPDATE shot SET lead_id = ? WHERE id = ?').run(shots[0].lead, shots[4].id); o = readyOrder(db, run); assert.deepEqual([o.left.length, o.spares.length], [0, 0]);
+  rmSync(join(paths.raw(), `${shots[0].lead}.dng`)); o = readyOrder(db, run); assert.deepEqual([o.left.map((s) => s.photo), o.spares.length], [[shots[0].lead], 0]); // swapped in before it was done: it goes first
+  await ready(db, log, run, lightroom()); db.prepare('UPDATE shot SET lead_id = ? WHERE id = ?').run(shots[4].lead, shots[4].id); lend.run(shots[0].id, shots[0].lead); db.prepare('INSERT INTO run_shot (run_id, shot_id, position) VALUES (?,?,?)').run(run, shots[0].id, pos);
   for (const s of shots) if (s !== shots[2]) act(db, { do: 'add', album, shot: s.id }, rev(db));
   assert.ok(previews().photos.every((p) => p.ready && !p.done.length)); await films(db, log, run, proposal, lightroom()); assert.equal(previews().made, 9); db.exec('DELETE FROM taste');
 });

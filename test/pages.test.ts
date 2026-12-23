@@ -62,7 +62,7 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   // How far the photos are with being ready for films, in every state it can be in, beside a step of Claude's and film previews that run at the same time.
   const now = { state: 'running', trip: run, name: 'A trip', started: new Date().toISOString(), logs: '', error: '', done: 3, total: 9 };
   let mock: any = {};
-  await page.route(/api\/(state|job)/, async (r: any) => { const s = await (await r.fetch()).json(); await r.fulfill({ json: { ...s, ...mock, queue: { ...s.queue, ready: { trip: run, name: 'A trip', done: 212, total: 410, bad: 0, mins: 80, problem: '', ...mock.ready } } } }); });
+  await page.route(/api\/(state|job)/, async (r: any) => { const s = await (await r.fetch()).json(); await r.fulfill({ json: { ...s, ...mock, queue: { ...s.queue, ready: { trip: run, name: 'A trip', done: 212, total: 410, bad: 0, mins: 80, problem: '', spares: { done: 12, total: 191, bad: 0, mins: 20, state: mock.ready?.state === 'done' ? 'working' : 'waiting' }, ...mock.ready } } } }); });
   const says = { off: 'Films not ready yet', working: 'Getting photos ready for films', waiting: 'Getting photos ready for films', paused: 'Paused at 212 of 410', stopped: 'Stopped at 212 of 410', done: 'Films ready' };
   for (const [state, words] of Object.entries(says)) for (const width of [390, 1000, 1530]) {
     mock = { ready: { state, problem: state === 'stopped' ? 'Lightroom Classic was closed.' : '' }, ...(state === 'waiting' && { job: { ...now, step: 'look', stage: 'describe the photos' }, filming: { ...now, step: 'films', stage: 'put on the films', kind: 'three', album: proposal, title: 'Faces That Look Back' } }) };
@@ -96,7 +96,7 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   assert.equal(await film(), 'BW2,BW2,BW2'); await page.locator('.turn.next').click(); await page.locator('.where', { hasText: '2/3' }).waitFor();
   await page.keyboard.press('3'); assert.equal(await film(), 'Negative3,Negative3,Negative3'); assert.equal(await place(), '2/3');
   await page.locator('.one .slide').nth(1).click(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('2'); await page.keyboard.press('Escape'); await page.locator('.where', { hasText: '3/3' }).waitFor(); assert.equal(await film(), 'Instant1,Instant1,Instant1');
-  await page.getByRole('button', { name: 'Use this film' }).click(); await page.waitForFunction("document.querySelector('#wholeuse').textContent.includes('Instant') || document.querySelector('#wholeuse [aria-pressed=true]')"); assert.equal(pickerState(db, run).proposals[0].album!.film, 'Made-up Instant 1'); assert.equal(await place(), '3/3');
+  await page.getByRole('button', { name: 'Use this film' }).click(); await page.locator('#wholeuse', { hasText: 'Instant' }).or(page.locator('#wholeuse [aria-pressed=true]')).first().waitFor(); assert.equal(pickerState(db, run).proposals[0].album!.film, 'Made-up Instant 1'); assert.equal(await place(), '3/3');
   assert.equal(wrong.join('\n'), '');
 });
 

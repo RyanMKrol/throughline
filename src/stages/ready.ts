@@ -4,17 +4,17 @@ import { readyOrder } from '../ready.ts';
 import { config } from '../config.ts';
 import { classic, clearUp, makeReady, original, roomFor, withLightroom, type FilmPhoto, type Lightroom } from './films.ts';
 
-/** Gets every photo of the trip ready for films, a few at a time. What you choose meanwhile moves to the front. Claude is not used. */
+/** Gets every photo of the trip ready for films, a few at a time, and the other frames of near-identical photos after that. What you choose meanwhile moves to the front. Claude is not used. */
 export async function ready(db: Db, log: Log, runId: number, lr: Lightroom = classic): Promise<void> {
   getRun(db, String(runId));
-  const first = readyOrder(db, runId), total = first.rows.length, gone = new Set<string>();
-  log.event('ready-found', { photos: total, left: first.left.length });
-  if (!first.left.length) return;
-  const short = await roomFor(first.left.length * config.lightroom.rawBytes);
+  const first = readyOrder(db, runId), all = (o: typeof first) => [...o.left, ...o.spares], total = all(first).length, gone = new Set<string>();
+  log.event('ready-found', { photos: first.rows.length, left: first.left.length, spares: first.spares.length });
+  if (!total) return;
+  const short = await roomFor(total * config.lightroom.rawBytes);
   if (short) throw new Error(short);
   await withLightroom(log, lr, (send) => log.stage('get the photos ready', async (progress) => {
     for (;;) {
-      const { left } = readyOrder(db, runId), batch: FilmPhoto[] = [], began = Date.now();
+      const left = all(readyOrder(db, runId)), batch: FilmPhoto[] = [], began = Date.now();
       for (const r of left) {
         if (batch.length === config.lightroom.batch) break;
         if (gone.has(r.photo)) continue;

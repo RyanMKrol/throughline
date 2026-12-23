@@ -73,7 +73,7 @@ async function post(what, body) {
 const DOING = { prepare: 'Reading the photos', look: 'Claude is looking', suggest: 'Finding albums', gather: 'Finding photos', steer: 'Finding more themes', films: 'Making film previews', finish: 'Finishing the trip' };
 const running = () => job?.state === 'running';
 const copying = () => copy?.state === 'running';
-const live = (j) => j?.state === 'running', making_ = () => live(filming), readying = () => ['working', 'waiting'].includes(queue.ready?.state);
+const live = (j) => j?.state === 'running', making_ = () => live(filming), readying = () => [queue.ready?.state, queue.ready?.spares?.state].some((s) => s === 'working' || s === 'waiting');
 let timer;
 /** Asks how the running step is getting on, and refreshes the page once it ends. */
 function follow() {
@@ -868,8 +868,11 @@ function work() {
 function readyNote() {
   const r = queue.ready, say = (text, ...rest) => h('p', { className: 'small' }, text, ...rest), press = (on, label) => h('button', { className: 'plain small', onclick: () => post('ready', { on }).then((s) => { if (s) { queue = s.queue; follow(); draw(); } }) }, label);
   if (!r) return h('div', { id: 'ready', hidden: true });
+  const left = r.spares ? r.spares.total - r.spares.done - r.spares.bad : 0;
   const of = `${r.done} of ${r.total}`, bar = h('progress', { max: r.total, value: r.done, 'aria-label': `${of} photos ready for films` }), box = (kind, ...inside) => h('div', { id: 'ready', className: kind }, ...inside);
-  if (r.state === 'done') return box('all', h('strong', {}, h('span', { 'aria-hidden': 'true' }, '✓'), ' Films ready'), say(r.bad ? `${r.done} photos are ready. ${count(r.bad, 'photo')} could not be, and ${r.bad === 1 ? 'is' : 'are'} tried again when you use ${r.bad === 1 ? 'it' : 'them'}.` : `All ${r.total} photos are ready, so film previews start right away.`));
+  if (r.state === 'done') return box('all', h('strong', {}, h('span', { 'aria-hidden': 'true' }, '✓'), ' Films ready'), say(r.bad ? `${r.done} photos are ready. ${count(r.bad, 'photo')} could not be, and ${r.bad === 1 ? 'is' : 'are'} tried again when you use ${r.bad === 1 ? 'it' : 'them'}.` : `All ${r.total} photos are ready, so film previews start right away.`), r.spares && r.spares.state !== 'done' && [
+    say({ working: `Now the other frames of near-identical photos, in case you swap one in: ${r.spares.done} of ${r.spares.total}, about ${span(r.spares.mins)} left.`, waiting: `${count(left, 'spare frame')} of near-identical photos ${left === 1 ? 'waits' : 'wait'} for Lightroom.`, paused: `Paused, with ${count(left, 'spare frame')} of near-identical photos left.`, stopped: `Stopped, with ${count(left, 'spare frame')} of near-identical photos left. ${r.problem}` }[r.spares.state]),
+    press(!readying(), { paused: 'Carry on', stopped: 'Try again' }[r.spares.state] ?? 'Pause')]);
   if (r.state === 'off') return box('', h('strong', {}, 'Films not ready yet'), say('Lightroom can get every photo ready in the background, so film previews start right away.'), press(true, `Start, about ${span(r.mins)}`));
   if (r.state === 'stopped') return box('', h('strong', {}, `Stopped at ${of} photos`), bar, h('p', { className: 'small warn' }, r.problem), press(true, 'Try again'));
   if (r.state === 'paused') return box('', h('strong', {}, `Paused at ${of} photos`), bar, press(true, 'Carry on'));

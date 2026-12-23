@@ -24,7 +24,7 @@ The tool was first called photo-album-picker. The data folder, the login file, t
 | `src/films.ts` | Film names, for Claude's written ideas |
 | `src/looks.ts` | Reads the film profiles installed on the Mac |
 | `src/previews.ts` | Which three photos show the films, what is made for those and for the whole album, what is shortlisted |
-| `src/ready.ts`, `src/stages/ready.ts` | Getting every photo of a trip ready for films in the background: the order, what the pages show, when to try again. The second does one run of it, in batches of `batch` |
+| `src/ready.ts`, `src/stages/ready.ts` | Getting every photo of a trip ready for films in the background: the order, what the pages show, when to try again. Groups of near-identical photos come last until Claude has picked their keeper. Once each group's own photo is done it says "Films ready", and goes on with the other frames (`spares`). The second does one run of it, in batches of `batch` |
 | `src/queue.ts` | The albums waiting for film previews (`three`) or to be made whole in some films (`whole`), one after another. It stops a running `ready` to go first, and carries that on afterwards |
 | `src/stages/films.ts` | Has Lightroom Classic make the previews: writes a job, takes in the pictures. No Claude |
 | `lightroom/AlbumFilms.lrplugin` | The other half, which runs inside Lightroom Classic and does the job |
