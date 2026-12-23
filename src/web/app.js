@@ -124,11 +124,14 @@ function sync(old, now) {
 /** The stages that count things you know, and what those are. The rest count batches or comparisons, which look like a wrong number of photos, so they show a percentage. */
 const COUNTS = { 'read photos': 'photos', 'get the photos ready': 'photos', 'put the films on the photos': 'pictures', 'check every original': 'files', 'move to the Bin': 'files' };
 const howFar = (j) => (!j.total ? '' : COUNTS[j.stage] ? `${j.done} of ${j.total} ${COUNTS[j.stage]}` : `${Math.floor((100 * j.done) / j.total)}%`);
+/** What a stage does, as the pages say it. Reading finds the groups of near-identical photos, and Claude later picks one from each, so the two must not sound alike. */
+const STAGES = { 'read photos': 'Reading photos', 'group near-identical photos': 'Finding near-identical photos', 'choose the best of near-identical photos': 'Picking the best photo from each group', 'describe every photo': 'Describing every photo', 'group photos of the same subject': 'Matching up subjects', 'guess the places': 'Naming the places' };
+const stageOf = (j) => STAGES[j.stage] ?? j.stage[0].toUpperCase() + j.stage.slice(1);
 /** The running step in a few words, such as "Making previews, 384 of 621 pictures". */
 const doing = (j) => `${j.step === 'films' ? (j.stage === 'get the photos ready' ? 'Getting its photos ready' : j.kind === 'whole' ? 'Making the whole album' : 'Making previews') : DOING[j.step]}${j.total ? `, ${howFar(j)}` : ''}`;
 const stop = (j, all) => post('stop', { films: j.step === 'films', all });
 function progress(j = job) {
-  const mins = Math.round((Date.now() - new Date(j.started)) / 60000), stage = j.stage[0].toUpperCase() + j.stage.slice(1);
+  const mins = Math.round((Date.now() - new Date(j.started)) / 60000), stage = stageOf(j);
   return h('div', { className: 'job', 'data-of': j.step === 'films' ? 'films' : 'job' }, h('p', {}, `${stage}${j.total ? `: ${howFar(j)}` : ''}`, h('span', { className: 'quiet' }, mins ? ` · ${count(mins, 'minute')} so far` : '')),
     h('div', { className: 'row' }, h('progress', { ...(j.total ? { max: j.total, value: j.done } : {}), 'aria-label': stage }), h('button', { onclick: () => stop(j) }, 'Stop')));
 }
@@ -204,7 +207,7 @@ function newTrip(stopped) {
       f.problem ? h('p', { className: 'warn' }, f.problem) : [
         f.same && h('p', { className: 'warn' }, 'This folder is already in ', h('a', { href: link('home', f.same.id) }, f.same.name), '. A new trip would share its photos, including the ones already in albums.'),
         h('div', { className: 'row' }, h('label', { htmlFor: 'name' }, 'Name'), name, h('button', { className: 'main', disabled: running(), onclick: () => create(f.folder, name.value) }, 'Read the photos')),
-        h('p', { className: 'small quiet' }, running() ? `Wait for ${job.name} to finish first.` : 'This makes a small JPEG of every photo and groups near-identical ones. Nothing goes to Claude yet.')]));
+        h('p', { className: 'small quiet' }, running() ? `Wait for ${job.name} to finish first.` : 'This makes a small JPEG of every photo and finds the near-identical ones. Nothing goes to Claude yet.')]));
 }
 async function create(folder, name) { const r = await post('new', { folder, name }); if (r) { fresh = null; job = r.job; follow(); draw(); } }
 
@@ -241,16 +244,16 @@ function onward(page) {
 function readPage() {
   const d = S.done.prepare;
   show(h('h1', {}, 'Read the photos'), h('p', { className: 'small quiet' }, S.trip.folder),
-    h('p', {}, d ? `${d.photos} photos, ${d.shots} after grouping near-identical ones. ${S.done.finish ? 'If you put the originals back from the Bin, read them again.' : 'Added more to the folder? Read it again.'}` : 'This makes a small JPEG of every photo and groups near-identical ones.'),
+    h('p', {}, d ? `${d.photos} photos, ${d.shots} after grouping near-identical ones. ${S.done.finish ? 'If you put the originals back from the Bin, read them again.' : 'Added more to the folder? Read it again.'}` : 'This makes a small JPEG of every photo and finds the near-identical ones.'),
     runner('prepare', d ? 'Read again' : 'Read the photos', { look: d ? '' : 'main' }), onward('read'));
 }
 function lookPage() {
   const d = S.done.look, read = S.done.prepare;
   show(h('h1', {}, 'Let Claude look'),
     // Lightroom's own progress sits beside this step, so it has to be clear that nothing here waits for it.
-    !d && read && h('p', {}, h('strong', {}, `Your ${count(read.photos, 'photo')} ${read.photos === 1 ? 'has' : 'have'} been read, so ${running() ? 'the photos are ready for this step' : 'you can start this now'}.`), ` Reading them made a small JPEG of each one, and those are what Claude looks at.${read.shots < read.photos ? ` Near-identical photos count as one, which leaves ${read.shots}.` : ''}`),
+    !d && read && h('p', {}, h('strong', {}, `Your ${count(read.photos, 'photo')} ${read.photos === 1 ? 'has' : 'have'} been read${running() ? '' : ', so you can start this now'}.`), ` Reading them made a small JPEG of each one, and those are what Claude looks at.${read.shots < read.photos ? ` It also put near-identical photos into groups. Each group counts as one, which leaves ${read.shots}.` : ''}`),
     !d && readying() && h('p', { className: 'quiet' }, 'Lightroom is still getting photos ready for films. That is separate, and this step doesn\'t wait for it.'),
-    h('p', {}, d ? 'Every photo has a note, and the places have names.' : 'Claude describes every photo, picks the best of near-identical ones and names the places. The next steps need this, so it comes first. You can leave this page while it works.'),
+    h('p', {}, d ? 'Every photo has a note, and the places have names.' : 'Claude picks the best photo from each near-identical group, describes every photo and names the places. The next steps need this, so it comes first. You can leave this page while it works.'),
     runner('look', d ? 'Look again' : 'Start', { look: d ? '' : 'main' }), onward('look'));
 }
 
@@ -891,7 +894,7 @@ const entry = (of, kind, title, { about, bar, far, say, more, warn, actions = []
 const small = (label, onclick) => h('button', { className: 'plain small', onclick }, label);
 const titleOf = (j) => (j.step === 'export' ? 'Copying an album to its folder' : j.step === 'films' && j.kind === 'whole' ? 'Making the whole album in film' : j.step === 'suggest' ? 'Claude is finding themes' : j.step === 'gather' ? 'Claude is finding photos' : j.step === 'steer' ? 'Claude is finding more themes' : DOING[j.step]);
 function jobEntry(j) {
-  const theme = j.step === 'gather' && /^find photos for (.+)$/s.exec(j.stage)?.[1], stage = theme ? '' : j.stage[0].toUpperCase() + j.stage.slice(1), here = where().page !== 'trips' && j.trip === S.trip.id;
+  const theme = j.step === 'gather' && /^find photos for (.+)$/s.exec(j.stage)?.[1], stage = theme ? '' : stageOf(j), here = where().page !== 'trips' && j.trip === S.trip.id;
   const about = j.title ?? theme ?? (here ? '' : j.name), title = titleOf(j);
   return entry(j.step === 'export' ? 'copy' : j.step === 'films' ? 'films' : 'job', 'on', title, { about: about && h('a', { className: 'small', href: toJob(j) }, about), bar: j,
     far: !j.total ? stage : COUNTS[j.stage] || !stage ? howFar(j) : `${stage}: ${howFar(j)}`, say: waitsFor(j), more: carryOn(j), actions: [j.step !== 'export' && small('Stop', () => stop(j))] });
