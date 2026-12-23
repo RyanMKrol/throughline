@@ -15,6 +15,7 @@ const { findLooks } = await import('../src/looks.ts');
 const { act, pickerState, rev } = await import('../src/picker.ts');
 const { catalogPath } = await import('../src/previews.ts');
 const { prepare } = await import('../src/stages/prepare.ts');
+const { Refused } = await import('../src/refused.ts');
 const { serve } = await import('../src/server.ts');
 
 const db = openDb(), log = new Log('test', true), folder = join(home, 'photos');
@@ -35,7 +36,7 @@ const album = (id: number) => pickerState(db, run).proposals.find((p) => p.id ==
 class Pretend extends Jobs {
   on = false; started: (number | string)[] = []; stops = 0;
   get busy() { return this.on; }
-  start(what: any) { this.on = true; this.started.push(what.album ?? what.step); this.last = this.current; return this.current = { ...what, folder: null, state: 'running', stage: 'put the films on the photos', done: 0, total: 3, started: `${this.started.length}`, error: '', logs: 'the logs' }; }
+  start(what: any) { if (this.on) throw new Refused(`Wait for ${this.current!.name} to finish first, or stop it.`); this.on = true; this.started.push(what.album ?? what.step); this.last = this.current; return this.current = { ...what, folder: null, state: 'running', stage: 'put the films on the photos', done: 0, total: 3, started: `${this.started.length}`, error: '', logs: 'the logs' }; }
   stop() { this.stops++; this.end('interrupted'); }
   end(state: any, more = {}) { Object.assign(this.current!, { state, ...more }); this.on = false; this.onEnd(this.current!); }
 }
@@ -119,6 +120,23 @@ test('copying: an album is copied out while Lightroom works, but not while the o
   assert.equal((await copy(B)).copy.title, 'Two'); assert.deepEqual(copying.started, [B]); assert.equal(jobs.current!.album, A);
   await post('stop', { films: true, all: true }); assert.match((await post('run', { step: 'finish', sure: true })).error, /being copied/); copying.end('done');
   claude.start({ step: 'finish', name: 'A trip' }); assert.match((await copy(B)).error, /Wait for A trip/); claude.end('done');
+});
+
+test("themes: Claude's own search waits for what is running, survives a restart, and can be taken out", async () => {
+  db.prepare("UPDATE shot SET note = '{}'").run(); const one = await open(), ask = (o = one) => o.post('run', { step: 'suggest' }), waits = async (o = one) => (await o.post('film-queue', { remove: 999 })).queue.themes.map((t: any) => t.trip);
+  assert.match((await ask()).error, /Mark at least/); const was = config.taste.minMarks; (config.taste as any).minMarks = 0;
+  try {
+    one.claude.start({ step: 'gather', trip: run, name: 'A trip' }); const r = await ask(); assert.equal(r.job.step, 'gather'); assert.deepEqual(r.queue.themes, [{ trip: run, name: 'A trip' }]); await ask(); assert.deepEqual(await waits(), [run]);
+    await one.post('themes-wait', {}); one.claude.end('done'); assert.deepEqual(one.claude.started, ['gather']); // taken out
+    one.claude.start({ step: 'gather', trip: run, name: 'A trip' }); await ask(); const mine = (await one.post('theme', { text: 'Red doors' })).picker.proposals.find((p: any) => p.own).id;
+    one.claude.end('done'); assert.equal(one.claude.current!.step, 'gather'); assert.deepEqual(await waits(), [run]); // photos for what you wrote come first
+    db.prepare('INSERT INTO gathered (proposal_id) VALUES (?)').run(mine); one.claude.end('done'); assert.equal(one.claude.current!.step, 'suggest'); assert.deepEqual(await waits(), []); assert.match((await ask()).error, /Wait for/); one.claude.end('done');
+    one.claude.start({ step: 'gather', trip: run, name: 'A trip' }); await ask(); one.claude.end('paused'); assert.equal(one.claude.busy, false); assert.deepEqual(await waits(), [run]); // the plan is used up
+    assert.equal((await ask()).job.step, 'suggest'); assert.deepEqual(await waits(), []); one.claude.end('done');
+    one.claude.start({ step: 'gather', trip: run, name: 'A trip' }); await ask(); await one.post('stop', {}); assert.equal(one.claude.current!.step, 'suggest'); one.claude.end('done'); // Stop goes on to what waits
+    one.claude.start({ step: 'prepare', trip: run, name: 'A trip' }); assert.match((await ask()).error, /Wait for/); assert.deepEqual(await waits(), []); one.claude.end('stopped');
+    one.claude.start({ step: 'gather', trip: run, name: 'A trip' }); await ask(); one.claude.onEnd = () => {}; const two = await open(); assert.deepEqual(two.claude.started, ['suggest']); two.claude.end('done');
+  } finally { (config.taste as any).minMarks = was; db.exec("DELETE FROM film_ready; DELETE FROM meta WHERE key LIKE 'themes-wait-%'; UPDATE shot SET note = NULL"); }
 });
 
 test('ready: starts once the photos are read, beside Claude, and lets film previews go first', async () => {
