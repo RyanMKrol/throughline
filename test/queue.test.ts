@@ -79,6 +79,18 @@ test('queue: Stop goes on to the next album, or empties the queue', async () => 
   await post('stop', { films: true, all: true }); assert.deepEqual(jobs.started, [A, B]); assert.deepEqual(queue(), []);
 });
 
+test('queue: albums can change places, and one can go ahead of the one being made', async () => {
+  const { jobs, post, add } = await open(), move = (id: number, to: string) => post('film-queue', { move: row(id), to }), turns = async () => (await post('mark', { shot: shots[0], mark: null }), db.prepare('SELECT proposal_id id FROM film_queue ORDER BY place').all().map((r: any) => r.id)); for (const id of ids) await add(id);
+  assert.deepEqual((await move(C, 'up')).queue.items.map((q: any) => q.album), [A, C, B]); await move(C, 'up'); assert.deepEqual(await turns(), [A, C, B]); // never past the one being made
+  await move(C, 'down'); await move(C, 'down'); assert.deepEqual(await turns(), [A, B, C]); assert.deepEqual(jobs.started, [A]);
+  assert.match((await move(A, 'down')).error, /already being made/); assert.match((await post('film-queue', { move: 999, to: 'up' })).error, /no longer waiting/); assert.ok((await move(B, 'sideways')).error);
+  jobs.current!.done = 1; const s = await move(C, 'now'); assert.deepEqual(jobs.started, [A, C]); assert.deepEqual(s.queue.items.map((q: any) => [q.album, q.togo, q.problem]), [[C, 0, ''], [A, 2, ''], [B, 0, '']]); assert.equal(s.queue.yielding, false);
+  jobs.end('done'); assert.deepEqual(jobs.started, [A, C, A]); jobs.end('done'); jobs.end('done'); assert.deepEqual(jobs.started, [A, C, A, B]); assert.deepEqual(queue(), []);
+  // While it is still stopping, pressing Stop drops it, and one that ended by itself in the meantime is just finished.
+  await add(A); await add(B); const stop = jobs.stop; jobs.stop = () => {}; assert.equal((await move(B, 'now')).queue.yielding, true); jobs.end('done'); assert.deepEqual(queue().map((q) => q.id), [B]); jobs.end('done');
+  await add(A); await add(B); await move(B, 'now'); await post('stop', { films: true }); jobs.end('interrupted'); assert.deepEqual(queue().map((q) => q.id), [B]); jobs.stop = stop; jobs.end('done');
+});
+
 test('queue: when Lightroom cannot be opened, every album waits and none is failed', async () => {
   const { jobs, post, add } = await open(); await add(A); await add(B);
   jobs.end('stopped', { stage: 'open Lightroom', error: 'It is open with another catalog.' }); assert.deepEqual(jobs.started, [A]);
@@ -159,6 +171,6 @@ test('ready: a problem is tried again later, but not after Lightroom was quit', 
 });
 
 test('queue: a database from before whole albums is brought up to date', () => {
-  db.exec('ALTER TABLE film_queue DROP COLUMN looks'); const again = openDb();
+  db.exec('ALTER TABLE film_queue DROP COLUMN looks; ALTER TABLE film_queue DROP COLUMN place; ALTER TABLE film_queue DROP COLUMN togo'); const again = openDb();
   assert.equal((again.prepare("SELECT dflt_value d FROM pragma_table_info('film_queue') WHERE name = 'looks'").get() as { d: string }).d, "'[]'"); again.close();
 });

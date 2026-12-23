@@ -4,20 +4,22 @@ import { filmShots, setFilmPhotos } from './previews.ts';
 import { Refused } from './refused.ts';
 
 export type Kind = 'three' | 'whole';
-export interface Queued { id: number; album: number; kind: Kind; looks: string[]; title: string; trip: number; problem: string; logs: string } // album is the theme's number
+export interface Queued { id: number; album: number; kind: Kind; looks: string[]; title: string; trip: number; problem: string; logs: string; togo: number } // album is the theme's number; togo is how many pictures were left when another went ahead of it
 
 /** Makes film previews for one album after another. Lightroom can only do one at a time. */
 export class FilmQueue {
   /** Why Lightroom could not be opened. That would stop every album, so the queue waits instead of failing them all. */
   held = '';
   private stopping = false;
+  /** The one being made stops so that another can go first, and stays in the queue. */
+  private yielding = false;
   constructor(private db: Db, private jobs: Jobs) {}
 
   /** What is in the queue. An album you have since removed is left out. */
   list(): Queued[] {
-    return (this.db.prepare('SELECT q.id, q.kind, q.looks, q.proposal_id album, p.title, p.run_id trip, q.problem, q.logs FROM film_queue q JOIN proposal p ON p.id = q.proposal_id JOIN album a ON a.proposal_id = p.id ORDER BY q.id').all() as (Queued & { looks: string })[]).map((q) => ({ ...q, looks: JSON.parse(q.looks) as string[] }));
+    return (this.db.prepare('SELECT q.id, q.kind, q.looks, q.proposal_id album, p.title, p.run_id trip, q.problem, q.logs, q.togo FROM film_queue q JOIN proposal p ON p.id = q.proposal_id JOIN album a ON a.proposal_id = p.id ORDER BY q.place, q.id').all() as (Queued & { looks: string })[]).map((q) => ({ ...q, looks: JSON.parse(q.looks) as string[] }));
   }
-  get state() { return { items: this.list(), held: this.held }; }
+  get state() { return { items: this.list(), held: this.held, yielding: this.yielding }; }
 
   /**
    * Puts an album at the end, for every film on its three photos or, when some are named, for those on all of it.
@@ -29,7 +31,7 @@ export class FilmQueue {
     this.db.transaction(() => {
       if (!looks) setFilmPhotos(this.db, album, chosen, filmShots(this.db, album, chosen, new Map(runShots(this.db, trip).map((s) => [s.id, s]))));
       this.db.prepare("DELETE FROM film_queue WHERE proposal_id = ? AND kind = ? AND problem <> ''").run(album, kind);
-      this.db.prepare('INSERT INTO film_queue (proposal_id, kind, looks) VALUES (?,?,?) ON CONFLICT DO UPDATE SET looks = excluded.looks').run(album, kind, JSON.stringify(looks ?? []));
+      this.db.prepare('INSERT INTO film_queue (proposal_id, kind, looks, place) VALUES (?,?,?, (SELECT COALESCE(MAX(place), 0) + 1 FROM film_queue)) ON CONFLICT DO UPDATE SET looks = excluded.looks').run(album, kind, JSON.stringify(looks ?? []));
     })();
     this.go();
   }
@@ -37,6 +39,18 @@ export class FilmQueue {
     const q = this.list().find((x) => x.id === id);
     if (q && this.making(q.album, q.kind)) throw new Refused('Its previews are being made. Stop them instead.');
     this.db.prepare('DELETE FROM film_queue WHERE id = ?').run(id);
+  }
+  /** Changes whose turn is next. `now` also goes ahead of the one being made: that one stops, keeps its finished pictures, and carries on straight after. */
+  move(id: number, to: 'up' | 'down' | 'now'): void {
+    const list = this.list(), q = list.find((x) => x.id === id), live = list.find((x) => this.making(x.album, x.kind));
+    if (!q || q.problem) throw new Refused('That is no longer waiting.');
+    if (q === live) throw new Refused('It is already being made.');
+    const turns = list.filter((x) => !x.problem && x !== live), at = turns.indexOf(q);
+    turns.splice(at, 1); turns.splice(to === 'now' ? 0 : Math.max(0, at + (to === 'up' ? -1 : 1)), 0, q);
+    const order = [...(to === 'now' || !live ? [] : [live]), ...turns]; if (to === 'now' && live) order.splice(1, 0, live);
+    const put = this.db.prepare('UPDATE film_queue SET place = ? WHERE id = ?'); this.db.transaction(() => [...order, ...list.filter((x) => x.problem)].forEach((x, i) => put.run(i + 1, x.id)))();
+    if (to !== 'now') return;
+    if (live) { this.yielding = true; this.jobs.stop(); } else this.go();
   }
   making(album: number, kind: Kind): boolean { const j = this.jobs.current; return this.jobs.busy && j?.step === 'films' && j.album === album && j.kind === kind; }
 
@@ -63,7 +77,8 @@ export class FilmQueue {
   /** Takes an album off once its previews end, or says why they stopped. */
   ended(job: Job): void {
     if (job.step !== 'films') return;
-    const stopped = this.stopping; this.stopping = false;
+    const stopped = this.stopping, yields = this.yielding && !stopped && job.state === 'interrupted'; this.stopping = this.yielding = false;
+    if (yields) return void this.db.prepare('UPDATE film_queue SET togo = ? WHERE proposal_id = ? AND kind = ?').run(job.stage === 'put the films on the photos' ? Math.max(0, job.total - job.done) : 0, job.album, job.kind);
     if (job.state === 'done' || stopped) this.db.prepare('DELETE FROM film_queue WHERE proposal_id = ? AND kind = ?').run(job.album, job.kind);
     else if (job.stage === 'open Lightroom') this.held = job.error || 'Lightroom could not be opened.';
     else this.db.prepare('UPDATE film_queue SET problem = ?, logs = ? WHERE proposal_id = ? AND kind = ?').run(job.error || 'It stopped before it finished.', job.logs, job.album, job.kind);

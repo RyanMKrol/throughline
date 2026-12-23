@@ -141,6 +141,8 @@ CREATE TABLE IF NOT EXISTS film_queue (
   kind TEXT NOT NULL DEFAULT 'three' CHECK (kind IN ('three','whole')), -- every film on three photos, or a few films on the whole album
   looks TEXT NOT NULL DEFAULT '[]',     -- those few films
   problem TEXT NOT NULL DEFAULT '', logs TEXT NOT NULL DEFAULT '',
+  place INTEGER NOT NULL DEFAULT 0,     -- its turn, lowest first. The one being made keeps its place until it ends
+  togo INTEGER NOT NULL DEFAULT 0,      -- pictures still to make when another album was put ahead of it
   UNIQUE (proposal_id, kind)
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
