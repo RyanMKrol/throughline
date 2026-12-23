@@ -62,32 +62,42 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   // How far the photos are with being ready for films, in every state it can be in, beside a step of Claude's and film previews that run at the same time.
   const now = { state: 'running', trip: run, name: 'A trip', started: new Date().toISOString(), logs: '', error: '', done: 3, total: 9 };
   let mock: any = {};
-  await page.route(/api\/(state|job)/, async (r: any) => { const s = await (await r.fetch()).json(); await r.fulfill({ json: { ...s, ...mock, queue: { ...s.queue, ready: { trip: run, name: 'A trip', done: 212, total: 410, bad: 0, mins: 80, problem: '', ...mock.ready } } } }); });
-  const says = { off: 'Films not ready yet', working: 'Getting photos ready for films', waiting: 'Getting photos ready for films', paused: 'Paused at 212 of 410', stopped: 'Stopped at 212 of 410', done: 'Films ready' };
+  await page.route(/api\/(state|job)/, async (r: any) => { const s = await (await r.fetch()).json(); await r.fulfill({ json: { ...s, ...mock, queue: { ...s.queue, ready: { trip: run, name: 'A trip', done: 212, total: 410, bad: 0, mins: 80, problem: '', spares: { done: 12, total: 191, bad: 0, mins: 20, state: mock.ready?.state === 'done' ? 'working' : 'waiting' }, ...mock.ready } } } }); });
+  const says = { off: 'Films not ready yet', working: 'Getting photos ready for films', waiting: 'Getting photos ready for films', paused: 'Getting photos ready: paused', stopped: 'Getting photos ready: stopped', done: 'Films ready' };
   for (const [state, words] of Object.entries(says)) for (const width of [390, 1000, 1530]) {
     mock = { ready: { state, problem: state === 'stopped' ? 'Lightroom Classic was closed.' : '' }, ...(state === 'waiting' && { job: { ...now, step: 'look', stage: 'describe the photos' }, filming: { ...now, step: 'films', stage: 'put on the films', kind: 'three', album: proposal, title: 'Faces That Look Back' } }) };
     await page.setViewportSize({ width, height: 900 }); await page.goto(`${at}#films/${run}/${proposal}`); await page.reload(); await page.waitForSelector('main > :not(.quiet)');
     if (width < 900) { await page.locator('#unfold').click(); await page.waitForSelector('#side a'); }
-    assert.match(await page.locator('#ready').innerText(), new RegExp(words)); assert.equal(await page.locator('#side .work .job, #side .work [data-of]').count(), state === 'waiting' ? 2 : 0);
+    assert.match(await page.locator('#status').innerText(), new RegExp(words)); assert.equal(await page.locator('#status [data-of=job], #status [data-of=films]').count(), state === 'waiting' ? 2 : 0);
     wrong.push(...(await page.evaluate(`(${CHECK})([0, 0, ${width < 900}])`) as string[]).map((f) => `ready ${state}, ${width} wide: ${f}`));
   }
   assert.equal(wrong.join('\n'), '');
   // It says so once when the last photo is ready, and film previews never hold up a step of Claude's.
   mock = { ready: { state: 'working' }, filming: { ...now, step: 'films', stage: 'put on the films', kind: 'three', album: proposal, title: 'Faces That Look Back' } };
-  await page.goto(`${at}#look/${run}`); await page.reload(); await page.waitForSelector('#ready.on'); assert.equal(await page.getByRole('button', { name: 'Start', exact: true }).isEnabled(), true);
-  mock = { ready: { state: 'done', done: 410 } }; await page.waitForSelector('#ready.all'); await page.getByText('every photo is ready for films').waitFor();
+  await page.goto(`${at}#look/${run}`); await page.reload(); await page.waitForSelector('#status [data-of=ready].on'); assert.equal(await page.getByRole('button', { name: 'Start', exact: true }).isEnabled(), true);
+  mock = { ready: { state: 'done', done: 410 } }; await page.waitForSelector('#status .films'); await page.getByText('every photo is ready for films').waitFor();
   // A count says what it counts. Comparisons and batches show a percentage, because they would be read as photos.
   for (const [step, stage, said] of [['prepare', 'read photos', 'Read photos: 312 of 600 photos'], ['prepare', 'group near-identical photos', 'Group near-identical photos: 38%'], ['look', 'describe every photo', 'Describe every photo: 38%']]) {
     const [done, total] = stage === 'read photos' ? [312, 600] : [1300, 3359];
     mock = { ready: { state: 'working' }, job: { ...now, step, stage, done, total } };
     await page.goto(`${at}#${step === 'prepare' ? 'read' : 'look'}/${run}`); await page.reload(); await page.waitForSelector('.job p');
-    assert.equal(await page.locator('main .job p').innerText(), said); assert.match(await page.locator('#side .work .machine').innerText(), stage === 'read photos' ? /312 of 600 photos$/ : /, 38%$/); assert.equal(await page.locator('#ready .count').innerText(), '212 of 410 photos');
+    assert.equal(await page.locator('main .job p').innerText(), said); assert.match(await page.locator('#status [data-of=job] .far').innerText(), stage === 'read photos' ? /^312 of 600 photos$/ : /: 38%$/); assert.equal(await page.locator('#status [data-of=ready] .far').innerText(), '212 of 410 photos');
     if (process.env.SHOTS) for (const width of [1000, 1530]) { await page.setViewportSize({ width, height: 900 }); await page.screenshot({ path: `${process.env.SHOTS}/${step}-${done}-${width}.png` }); }
   }
   // Lightroom's progress beside it must not look like something this step waits for.
   mock = { ready: { state: 'working' }, job: null }; await page.goto(`${at}#look/${run}`); await page.reload(); await page.getByText('you can start this now').waitFor(); await page.getByText("this step doesn't wait for it").waitFor();
   if (process.env.SHOTS) for (const width of [390, 1000, 1382, 2200]) { await page.setViewportSize({ width, height: 900 }); await page.screenshot({ path: `${process.env.SHOTS}/look-ready-${width}.png` }); }
   await page.setViewportSize({ width: 1530, height: 900 }); await page.getByRole('button', { name: 'Start', exact: true }).click(); await page.getByRole('button', { name: 'Go ahead' }).waitFor(); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/look-plan.png` });
+  // The status is always there, says what waits for each thing, and says so when nothing runs. It is on the start page too, and in a few words when the panel is hidden.
+  const box = page.locator('#status'), spares = { done: 12, total: 191, bad: 0, mins: 20, state: 'working' }, still = { job: null, filming: null, copy: null };
+  mock = { ...still, ready: { state: 'done', done: 410, spares: { ...spares, done: 191, state: 'done' } } }; await page.goto(`${at}#look/${run}`); await page.reload(); await box.getByText('Nothing is running.').waitFor();
+  mock = { ...still, ready: { state: 'done', done: 410, spares } }; await page.reload(); await box.getByText('12 of 191 spare photos').waitFor(); assert.match(await box.innerText(), /Films ready[^]*Nothing waits for them, unless you swap one/); assert.equal(await box.getByText('Nothing is running.').count(), 0);
+  mock = { ...still, job: { ...now, step: 'gather', stage: 'find photos for Red doors' }, filming: { ...now, step: 'films', stage: 'put the films on the photos', kind: 'three', album: proposal, title: 'Faces That Look Back' }, copy: { ...now, step: 'export', stage: 'copy', album: proposal, title: 'Faces That Look Back' }, ready: { state: 'waiting' } };
+  await page.reload(); await box.getByText('Red doors').waitFor(); assert.deepEqual(await box.locator('.entry').evaluateAll((x: any[]) => x.map((e) => e.dataset.of)), ['job', 'films', 'copy', 'ready']); for (const words of ["Only this theme's photos wait for it.", "Only this album's film previews wait for it.", 'Nothing waits for this.', 'Waiting while your film previews are made.']) assert.equal(await box.getByText(words).count(), 1, words);
+  // New numbers go into the page without taking away the button you are about to press.
+  await page.evaluate("window.stop1 = document.querySelector('#status [data-of=films] button')"); mock = { ...mock, filming: { ...mock.filming, done: 5 } }; await box.getByText('5 of 9 pictures').waitFor(); assert.equal(await page.evaluate("window.stop1.isConnected"), true);
+  await page.evaluate("localStorage.setItem('panel', 'off')"); await page.reload(); await page.locator('#jobsay', { hasText: 'and 2 more running' }).waitFor(); mock = { ...still, ready: { state: 'off' } }; await page.reload(); await page.locator('#jobsay', { hasText: 'Nothing is running' }).waitFor(); await page.evaluate("localStorage.setItem('panel', 'on')");
+  await page.goto(at); await page.reload(); await page.locator('main #status').waitFor();
   mock = {}; await page.unroute(/api\/(state|job)/);
 
   // Space shows every photo without its film, and moves nothing. It still works after a click on a button, but a button reached with Tab keeps its own Space.
@@ -108,7 +118,7 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   assert.equal(await film(), 'BW2,BW2,BW2'); await page.locator('.turn.next').click(); await page.locator('.where', { hasText: '2/3' }).waitFor();
   await page.keyboard.press('3'); assert.equal(await film(), 'Negative3,Negative3,Negative3'); assert.equal(await place(), '2/3');
   await page.locator('.one .slide').nth(1).click(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('2'); await page.keyboard.press('Escape'); await page.locator('.where', { hasText: '3/3' }).waitFor(); assert.equal(await film(), 'Instant1,Instant1,Instant1');
-  await page.getByRole('button', { name: 'Use this film' }).click(); await page.waitForFunction("document.querySelector('#wholeuse').textContent.includes('Instant') || document.querySelector('#wholeuse [aria-pressed=true]')"); assert.equal(pickerState(db, run).proposals[0].album!.film, 'Made-up Instant 1'); assert.equal(await place(), '3/3');
+  await page.getByRole('button', { name: 'Use this film' }).click(); await page.locator('#wholeuse', { hasText: 'Instant' }).or(page.locator('#wholeuse [aria-pressed=true]')).first().waitFor(); assert.equal(pickerState(db, run).proposals[0].album!.film, 'Made-up Instant 1'); assert.equal(await place(), '3/3');
   assert.equal(wrong.join('\n'), '');
 });
 

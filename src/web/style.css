@@ -7,16 +7,22 @@
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); }
 /* Red means it waits for you, blue that the machine is on it, grey that nothing is needed here. */
-.machine { color: var(--blue); }
+.machine, #jobsay.machine { color: var(--blue); }
 /* The side panel: every album with its step, and what is being made. The page moves over for it. */
 #side { position: fixed; inset: 0 auto 0 0; width: 320px; overflow-y: auto; overscroll-behavior: contain; z-index: 6; background: var(--side); border-right: 1px solid var(--line); padding: 18px 16px 24px; display: flex; flex-direction: column; gap: 16px; }
 .panelled { --panel: 320px; } #page { margin-left: var(--panel, 0px); container: page / inline-size; }
-#side > * { flex: none; } #side p { margin: 0; } #side > :not(.items, .work) { margin-inline: 9px; }
+#side > * { flex: none; } #side p { margin: 0; } #side > :not(.items) { margin-inline: 9px; }
 .who { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; } .who h2 { font-size: 1.4rem; overflow-wrap: anywhere; } .who button, #unfold { min-height: 32px; padding: 3px 10px; flex: none; }
 .soft { color: var(--soft); font-size: .875rem; text-underline-offset: 3px; } .soft:hover { color: var(--ink); }
-#ready { display: grid; gap: 6px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); } #ready strong { font-variant-numeric: tabular-nums; line-height: 1.3; } #ready progress { width: 100%; } #ready button { justify-self: start; min-height: 28px; padding: 0; text-decoration: underline; text-underline-offset: 2px; color: var(--soft); }
-#ready .count { font-weight: 600; font-variant-numeric: tabular-nums; }
-#ready.on strong { color: var(--blue); } #ready.all { background: var(--blue); border-color: var(--blue); color: var(--bg); }
+/* The status: always there, and says so when nothing runs. */
+#status { display: grid; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); overflow: hidden; } main #status { max-width: 460px; margin: 12px 0 20px; } #status p { margin: 0; max-width: none; }
+.entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; } .entry > * { grid-column: 1 / -1; } .entry + .entry { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.entry strong { line-height: 1.3; } .entry.on strong { color: var(--blue); } .entry.you strong { color: var(--red-ink); } .entry.calm strong { font-weight: 500; color: var(--soft); } .entry.calm p { color: var(--soft); } .entry progress { width: 100%; } .entry.calm progress { height: 5px; opacity: .7; }
+.entry a { color: inherit; overflow-wrap: anywhere; text-underline-offset: 2px; } .far { font-weight: 600; font-variant-numeric: tabular-nums; } .entry.calm .far { font-weight: 400; }
+#status :is(button, .acts a) { min-height: 24px; padding: 0; border: 0; text-decoration: underline; text-underline-offset: 2px; color: var(--soft); } #status .acts a { color: var(--red-ink); }
+.entry .acts { order: 1; } .many .more { display: none; } .many .far { grid-column: 1; } .many .far + .acts { grid-column: 2; order: 0; }
+#status .films { background: var(--blue); color: var(--bg); margin: -10px -12px 0; padding: 10px 12px; } .films a { color: inherit; } #status .films:last-child { margin-bottom: -10px; } .films ~ .entry, .films ~ .idle { padding-top: 10px; } .films + .entry { border-top: 0; }
+.entry summary { cursor: pointer; color: inherit; font-weight: 600; font-size: 1rem; margin: 0; padding: 0; } .entry summary .small { font-weight: 400; padding-left: 1.1em; } .entry summary .small { display: block; color: var(--soft); } .entry ol { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 10px; } .entry li { display: flex; justify-content: space-between; gap: 8px; align-items: center; } .entry li > span > * { display: block; } .entry li button { flex: none; } .entry li .small { color: var(--soft); }
 .items { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .items a { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; align-items: center; padding: 9px; border-radius: 8px; color: inherit; text-decoration: none; } .items a:hover { background: var(--card); } .items a[aria-current] { background: var(--sink); box-shadow: inset 0 0 0 1px var(--line); }
 .items img, .nocover { width: 52px; height: 62px; object-fit: cover; border-radius: 4px; background: var(--sink); } .items strong { display: block; line-height: 1.3; overflow-wrap: anywhere; } .say { display: block; font-size: .875rem; color: var(--soft); font-variant-numeric: tabular-nums; }
@@ -24,8 +30,6 @@ body { margin: 0; background: var(--bg); color: var(--ink); }
 .you .say { color: var(--red-ink); } .you .pips .now { background: var(--red); } .work .say { color: var(--blue); } .item.work .pips .now { background: var(--blue); }
 .setup a { grid-template-columns: 28px minmax(0, 1fr); align-items: start; } .num { width: 28px; height: 28px; display: grid; place-items: center; border: 2px solid var(--line); border-radius: 50%; font-size: .875rem; color: var(--soft); } .setup a[aria-current] .num { border-color: var(--red); color: var(--red-ink); font-weight: 700; } .setup.done .num { background: var(--soft); border-color: var(--soft); color: var(--side); font-weight: 700; }
 #side > .btn { justify-content: center; } .ways { display: grid; gap: 10px; justify-items: start; }
-section.work { border-top: 1px solid var(--line); padding: 16px 9px 0; display: grid; gap: 12px; } .work h3 { margin: 0; } section.work a { font-weight: 600; color: inherit; text-decoration: none; overflow-wrap: anywhere; } section.work a:hover { text-decoration: underline; } .work progress { width: 100%; margin-top: 6px; } .work #worksay { font-size: .875rem; font-variant-numeric: tabular-nums; } .work .plain { min-height: 32px; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; } .work .row { margin-left: -6px; }
-.work ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; } .work li { display: flex; justify-content: space-between; gap: 8px; align-items: center; } .work li > span > * { display: block; } .work li button { flex: none; }
 /* The top of the page: an album's name and its five steps. */
 #top { position: sticky; top: 0; z-index: 5; display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 8px 24px; background: var(--bg); border-bottom: 1px solid var(--line); }
 #nav { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: center; min-width: 0; flex: 1; } #nav h1 { font-size: 1.3rem; margin: 0; flex: 0 1 auto; min-width: 0; max-width: 100%; }
@@ -36,7 +40,7 @@ section.work { border-top: 1px solid var(--line); padding: 16px 9px 0; display: 
   #nav h1 { flex-basis: 100%; } #nav:has(h1) #unfold { order: -2; } #nav:has(h1) #jobsay { order: -1; }
   .five { flex: 1 0 100%; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); overflow: visible; } .five a { flex-direction: column; justify-content: flex-start; gap: 3px; height: 100%; padding: 6px 4px; border-radius: 8px; font-size: .8125rem; line-height: 1.2; white-space: normal; text-align: center; }
 }
-#fresh { flex: none; } #jobsay { margin-left: auto; color: var(--blue); font-variant-numeric: tabular-nums; }
+#fresh { flex: none; } #jobsay { margin-left: auto; color: var(--soft); font-variant-numeric: tabular-nums; }
 main p a { color: var(--red-ink); }
 main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 120px; outline: none; }
 h1 { font-size: 1.7rem; line-height: 1.2; margin: 0 0 6px; letter-spacing: -.01em; text-wrap: balance; }
