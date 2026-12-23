@@ -77,12 +77,12 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   await page.goto(`${at}#look/${run}`); await page.reload(); await page.waitForSelector('#status [data-of=ready].on'); assert.equal(await page.getByRole('button', { name: 'Start', exact: true }).isEnabled(), true);
   mock = { ready: { state: 'done', done: 410 } }; await page.waitForSelector('#status .films'); await page.getByText('every photo is ready for films').waitFor();
   // A count says what it counts. Comparisons and batches show a percentage, because they would be read as photos.
-  for (const [step, stage, said] of [['prepare', 'read photos', 'Read photos: 312 of 600 photos'], ['prepare', 'group near-identical photos', 'Group near-identical photos: 38%'], ['look', 'describe every photo', 'Describe every photo: 38%']]) {
+  for (const [step, stage, said] of [['prepare', 'read photos', 'Reading photos: 312 of 600 photos'], ['prepare', 'group near-identical photos', 'Finding near-identical photos: 38%'], ['look', 'choose the best of near-identical photos', 'Picking the best photo from each group: 38%'], ['look', 'describe every photo', 'Describing every photo: 38%']]) {
     const [done, total] = stage === 'read photos' ? [312, 600] : [1300, 3359];
     mock = { ready: { state: 'working' }, job: { ...now, step, stage, done, total } };
     await page.goto(`${at}#${step === 'prepare' ? 'read' : 'look'}/${run}`); await page.reload(); await page.waitForSelector('.job p');
     assert.equal(await page.locator('main .job p').innerText(), said); assert.match(await page.locator('#status [data-of=job] .far').innerText(), stage === 'read photos' ? /^312 of 600 photos$/ : /: 38%$/); assert.equal(await page.locator('#status [data-of=ready] .far').innerText(), '212 of 410 photos');
-    if (process.env.SHOTS) for (const width of [1000, 1530]) { await page.setViewportSize({ width, height: 900 }); await page.screenshot({ path: `${process.env.SHOTS}/${step}-${done}-${width}.png` }); }
+    if (process.env.SHOTS) for (const width of [1000, 1530]) { await page.setViewportSize({ width, height: 900 }); await page.screenshot({ path: `${process.env.SHOTS}/${stage.split(' ')[0]}-${width}.png` }); }
   }
   // Lightroom's progress beside it must not look like something this step waits for.
   mock = { ready: { state: 'working' }, job: null }; await page.goto(`${at}#look/${run}`); await page.reload(); await page.getByText('you can start this now').waitFor(); await page.getByText("this step doesn't wait for it").waitFor();

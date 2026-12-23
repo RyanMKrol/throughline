@@ -90,8 +90,8 @@ Each command shows its plan and changes nothing until you add `--go`. If one sto
 
 | Command | What happens |
 | --- | --- |
-| `npm run albums -- prepare <folder> --go` | Reads the photos, makes small copies, groups near-identical ones, splits the trip into outings. No Claude. |
-| `npm run albums -- look --go` | Claude describes every photo, picks the best of each near-identical set, and names the places. |
+| `npm run albums -- prepare <folder> --go` | Reads the photos, makes small copies, finds the near-identical ones, splits the trip into outings. No Claude. |
+| `npm run albums -- look --go` | Claude describes every photo, picks the best photo from each near-identical group, and names the places. |
 | `npm run albums -- serve` | Opens the pages, where you confirm places, mark photos, pick themes and choose photos. |
 | `npm run albums -- suggest --go` | Claude learns your taste from the marks, suggests themes and checks each one. |
 | `npm run albums -- gather --go` | Finds every photo that could fit the themes you picked. The page does this by itself when you pick one. |
