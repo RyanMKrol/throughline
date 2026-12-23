@@ -139,6 +139,9 @@ test('ready: every photo of the trip, once, and films then need only the small c
   const shots = runShots(db, run), was = config.lightroom.batch; db.prepare("INSERT INTO taste (shot_id, mark) VALUES (?,'no'), (?,'yes') ON CONFLICT DO UPDATE SET mark = excluded.mark").run(shots[0].id, shots[4].id);
   for (const s of chosen()) act(db, { do: 'remove', album, shot: s }, rev(db)); act(db, { do: 'add', album, shot: shots[2].id }, rev(db));
   const order = readyOrder(db, run).left.map((r) => r.photo); assert.deepEqual([order[0], order[1], order[4]], [shots[2].lead, shots[4].lead, shots[0].lead]); // chosen, then yes, and no last
+  // Which of these near-identical photos to keep is still open, so they come last, even though it is marked yes.
+  const lend = db.prepare('UPDATE shot_photo SET shot_id = ? WHERE photo_id = ?'); lend.run(shots[4].id, shots[0].lead); assert.equal(readyOrder(db, run).left.at(-1)!.photo, shots[4].lead);
+  db.prepare("UPDATE shot SET lead_by = 'claude' WHERE id = ?").run(shots[4].id); assert.equal(readyOrder(db, run).left[1].photo, shots[4].lead); lend.run(shots[0].id, shots[0].lead);
   Object.assign(config.lightroom, { batch: 2 }); await ready(db, log, run, lightroom()); Object.assign(config.lightroom, { batch: was });
   assert.equal(readyOrder(db, run).left.length, 0); assert.equal(readdirSync(paths.raw()).length, 5); assert.deepEqual(readdirSync(join(config.lightroom.folder, 'photos')), []); assert.equal(readFileSync(`${catalogPath()}.contents.txt`, 'utf8'), '/elsewhere/mine.jpg\n');
   await ready(db, log, run, { running: async () => { throw new Error('asked for nothing'); }, open: async () => {} });

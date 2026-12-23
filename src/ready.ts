@@ -5,15 +5,16 @@ import type { Job, Jobs } from './jobs.ts';
 import { filmPath, isSetUp } from './previews.ts';
 import type { FilmQueue } from './queue.ts';
 
-interface Row { photo: string; name: string; mark: string | null; predicted: number | null; chosen: number; base: string | null; bad: number }
-/** The trip's photos in the order to get them ready: chosen ones, then the likeliest to be chosen. Which are ready is worked out here, never stored. */
+interface Row { photo: string; name: string; mark: string | null; predicted: number | null; chosen: number; base: string | null; bad: number; open: number }
+/** The trip's photos in the order to get them ready: chosen ones, then the likeliest to be chosen. Groups of near-identical photos wait until last while Claude hasn't said which one to keep, or the wrong one would be done. Which are ready is worked out here, never stored. */
 export function readyOrder(db: Db, run: number): { rows: (Row & { ready: boolean })[]; left: Row[] } {
   let raw: Set<string>; try { raw = new Set(readdirSync(paths.raw())); } catch { raw = new Set(); }
-  const rows = (db.prepare(`SELECT s.lead_id photo, p.name, t.mark, t.predicted, a.shot_id IS NOT NULL chosen, b.base, u.photo_id IS NOT NULL bad
+  const rows = (db.prepare(`SELECT s.lead_id photo, p.name, t.mark, t.predicted, a.shot_id IS NOT NULL chosen, b.base, u.photo_id IS NOT NULL bad,
+      s.lead_by = 'measured' AND (SELECT COUNT(*) FROM shot_photo g WHERE g.shot_id = s.id) > 1 open
     FROM run_shot x JOIN shot s ON s.id = x.shot_id JOIN photo p ON p.id = s.lead_id LEFT JOIN taste t ON t.shot_id = s.id LEFT JOIN album_shot a ON a.shot_id = s.id
     LEFT JOIN film_base b ON b.photo_id = s.lead_id LEFT JOIN film_unready u ON u.photo_id = s.lead_id WHERE x.run_id = ? ORDER BY x.position`).all(run) as Row[])
     .map((r) => ({ ...r, ready: !!r.base && raw.has(`${r.photo}.dng`) && existsSync(filmPath(r.photo, 'base')) }));
-  const worth = (r: Row) => (r.chosen ? 1000 : r.mark === 'yes' ? 500 : r.mark === 'maybe' ? 300 : r.mark === 'no' ? -1 : r.predicted ?? 50);
+  const worth = (r: Row) => (r.chosen ? 1000 : r.open ? -2 : r.mark === 'yes' ? 500 : r.mark === 'maybe' ? 300 : r.mark === 'no' ? -1 : r.predicted ?? 50);
   return { rows, left: rows.filter((r) => !r.ready && !r.bad).sort((a, b) => worth(b) - worth(a)) };
 }
 export const readySecs = (db: Db) => Number((db.prepare("SELECT value FROM meta WHERE key = 'ready-secs'").get() as { value: string } | undefined)?.value ?? config.lightroom.photoSecs);
