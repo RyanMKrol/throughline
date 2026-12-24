@@ -70,6 +70,8 @@ export const config = {
     app: 'Adobe Lightroom Classic',
     /** The plug-in works only in a catalog of this name, so it can never touch your own. */
     catalog: 'Album film previews.lrcat',
+    standFrom: 8, // an empty album's previews go on three of this many photos that fit its theme best
+    settleMs: 60_000, // how long after you last chose a photo its previews are made in the background
     folder: process.env.ALBUMS_LIGHTROOM ?? join(homedir(), 'Pictures', 'Album film previews'),
     pack: /\bRNI\b/i, // which installed profiles are the films
     packFolders: process.env.ALBUMS_PACK_FOLDERS?.split(':') ?? [

@@ -10,7 +10,7 @@ import { runShots, type Db } from '../db.ts';
 import { fingerprint, RAW, writeAtomic } from '../images.ts';
 import type { Log } from '../log.ts';
 import { findLooks, saveLooks, type Look } from '../looks.ts';
-import { catalogPath, filmPath, filmState, rawPath, wholeState } from '../previews.ts';
+import { catalogPath, filmPath, filmState, rawPath, showing, wholeState } from '../previews.ts';
 import { Refused } from '../refused.ts';
 
 /** How the app reaches Lightroom, so tests can stand in for it. */
@@ -74,7 +74,7 @@ export async function planFilms(db: Db, runId: number, proposal: number, only?: 
   if (all.length) saveLooks(db, all);
   const chosen = (db.prepare('SELECT shot_id FROM album_shot WHERE album_id = ? ORDER BY position').all(a.id) as { shot_id: number }[]).map((r) => r.shot_id);
   const shots = new Map(runShots(db, runId).map((s) => [s.id, s])), plan: FilmPlan = { proposal, title: a.title, looks: found, photos: [] };
-  if (!chosen.length) return { ...plan, problem: 'Choose some photos for this album first.' };
+  if (!(only ? chosen : showing(db, proposal, chosen, shots)).length) return { ...plan, problem: 'Choose some photos for this album first.' };
   if (all.length && !found.length) return { ...plan, problem: only!.length ? 'Those films are no longer in your pack.' : 'Shortlist some films first.' };
   if (!found.length) return { ...plan, problem: `No RNI film profiles were found on this Mac. Looked in ${config.lightroom.packFolders.join(', ')}.` };
   for (const p of only ? wholeState(db, chosen, shots, found.map((l) => l.id)).photos : filmState(db, proposal, chosen, shots).photos) {

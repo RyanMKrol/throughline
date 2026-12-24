@@ -30,6 +30,7 @@ const ids = ['One', 'Two', 'Three'].map((title, i) => {
   for (const shot of shots.slice(i * 4, i * 4 + 4)) act(db, { do: 'add', album, shot }, rev(db));
   return id;
 });
+db.exec("UPDATE album SET film = 'Some film'"); // with a film chosen, nothing is made for them unasked. The tests of that clear it
 const album = (id: number) => pickerState(db, run).proposals.find((p) => p.id === id)!.album!;
 
 /** Steps that end when the test says so, in place of the real ones. */
@@ -168,6 +169,49 @@ test('ready: a problem is tried again later, but not after Lightroom was quit', 
   jobs.end('stopped', { error: 'It was asking something.' }); let r = (await now()).queue.ready; assert.deepEqual([r.state, r.problem, jobs.busy], ['waiting', 'It was asking something.', false]);
   await post('ready', { on: true }); assert.equal(jobs.busy, true); jobs.end('stopped', { error: 'Adobe Lightroom Classic was closed.' }); r = (await now()).queue.ready; assert.equal(r.state, 'stopped');
   db.exec('DELETE FROM film_ready'); assert.equal((await now()).queue.ready.state, 'off');
+});
+
+/** Pretends that every film was put on these photos. */
+const make = (of: number[]) => { for (const s of of) db.prepare("INSERT OR IGNORE INTO film_render (photo_id, look_id) SELECT lead_id, ? FROM shot WHERE id = ?").run(ID, s); };
+const start = () => { db.exec("DELETE FROM film_queue; DELETE FROM film_ready; DELETE FROM film_early; DELETE FROM film_photo; DELETE FROM film_render; UPDATE album SET film = 'Some film'; DELETE FROM meta WHERE key = 'early-problem'"); };
+const free = () => Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?,'Fresh','colour',1,0,'{\"films\":[]}')").run(run).lastInsertRowid);
+/** A theme nobody picked, that some photos fit which no album has. */
+function theme(fits: number[]) { const id = free(); db.prepare('INSERT INTO gathered (proposal_id) VALUES (?)').run(id); for (const s of fits) db.prepare('INSERT INTO fit (proposal_id, shot_id, score) VALUES (?,?,9)').run(id, s); return id; }
+const pick = (post: any, proposal: number) => post('album', { action: { do: 'pick', proposal }, rev: rev(db) });
+
+test('early: picking a theme starts its previews on photos that fit, without choosing any', async () => {
+  start(); act(db, { do: 'unpick', album: album(C).id }, rev(db)); const spare = shots.slice(8, 12), T = theme([...spare, shots[0]]), { jobs, post, claude } = await open();
+  claude.start({ step: 'look', trip: run, name: 'A trip' }); const s = await pick(post, T), now = jobs.current!, p = s.picker.proposals.find((x: any) => x.id === T); assert.deepEqual(jobs.started, [T]); assert.equal(claude.busy, true); // beside Claude
+  assert.equal(now.early, true); assert.equal(now.shots!.length, 3); assert.ok(now.shots!.every((x) => spare.includes(x))); // the one in another album can't stand in
+  assert.deepEqual(p.album.shots, []); assert.deepEqual(p.album.previews.photos.map((x: any) => [x.shot, x.stand]), now.shots!.map((x) => [x, true])); assert.equal(s.picker.shots[now.shots![0]].taken, null); assert.deepEqual(s.queue.items, []);
+  make(now.shots!); jobs.end('done'); assert.equal(jobs.busy, false); assert.equal(album(T).previews.status, 'ready'); // and it doesn't start again
+  // Your own photos: one that stood in keeps its pictures, and only the others are made, once you have paused.
+  const mine = [now.shots![1], spare.find((x) => !now.shots!.includes(x))!]; for (const shot of mine) await post('album', { action: { do: 'add', album: album(T).id, shot }, rev: rev(db) });
+  assert.equal(jobs.busy, false); assert.equal(album(T).previews.photos.length, 3); assert.deepEqual(new Set(album(T).previews.photos.slice(0, 2).map((x) => x.shot)), new Set(mine)); assert.deepEqual(album(T).previews.photos.map((x) => x.done.length).sort(), [0, 1, 1]);
+  const was = config.lightroom.settleMs; (config.lightroom as any).settleMs = 0; try { await post('ready', { on: false }); assert.deepEqual(jobs.started, [T, T]); } finally { (config.lightroom as any).settleMs = was; }
+  // Dropping the theme drops the work.
+  await post('album', { action: { do: 'unpick', album: album(T).id }, rev: rev(db) }); assert.equal(jobs.current!.state, 'interrupted'); assert.equal(jobs.busy, false); claude.end('done');
+});
+
+test('early: what you ask for goes first, and asking for the one being made makes it yours', async () => {
+  start(); const spare = shots.slice(8, 12), T = theme(spare), { jobs, post, add } = await open(); await pick(post, T); assert.equal(jobs.current!.early, true);
+  await add(A); assert.deepEqual(jobs.started, [T, A]); assert.equal(jobs.current!.early, undefined); assert.deepEqual((await post('film-queue', {})).queue.early.items.map((x: any) => x.album), [T]);
+  jobs.end('done'); assert.deepEqual(jobs.started, [T, A, T]); await add(T); assert.deepEqual(jobs.started, [T, A, T]); assert.equal(jobs.current!.early, false); assert.equal(row(T) > 0, true); // promoted, not begun again
+  await add(A); assert.deepEqual(jobs.started, [T, A, T]); make(album(T).previews.photos.map((x) => x.shot)); jobs.end('done'); assert.deepEqual(jobs.started, [T, A, T, A]); jobs.end('done'); assert.equal(jobs.busy, false);
+  act(db, { do: 'unpick', album: album(T).id }, rev(db));
+});
+
+test('early: it goes before getting photos ready, and Stop, a failure or quitting Lightroom is not argued with', async () => {
+  start(); const T = theme(shots.slice(8, 12)), { jobs, post, add } = await open(); await post('ready', { on: true }); assert.deepEqual(jobs.started, ['ready']); await pick(post, T); assert.deepEqual(jobs.started, ['ready', T]);
+  await post('stop', { films: true }); assert.deepEqual(jobs.started, ['ready', T, 'ready']); await add(T); assert.deepEqual(jobs.started, ['ready', T, 'ready', T]); jobs.end('stopped', { stage: 'put the films on the photos', error: 'Lightroom said no' });
+  assert.equal(jobs.current!.step, 'ready'); // its problem is shown in the queue, so it isn't tried again behind your back
+  db.exec('DELETE FROM film_queue'); await post('film-queue', {}); assert.equal(jobs.current!.early, true); jobs.end('stopped', { stage: 'put the films on the photos', error: 'Lightroom said no' }); assert.equal(jobs.current!.step, 'ready');
+  assert.deepEqual((await post('film-queue', {})).queue.early.left, [{ album: T, problem: 'Lightroom said no', logs: 'the logs' }]);
+  await add(T); jobs.end('stopped', { error: 'Adobe Lightroom Classic was closed.' }); db.exec('DELETE FROM film_queue'); const s = await post('film-queue', {}); assert.equal(jobs.busy, false); assert.match(s.queue.early.problem, /was closed/); assert.equal(s.queue.ready.state, 'stopped');
+  assert.match((db.prepare("SELECT value FROM meta WHERE key = 'early-problem'").get() as { value: string }).value, /was closed/); // a restart of the tool is no reason to open it again
+  await post('early', {}); assert.equal(jobs.current!.album, T); jobs.end('done'); // nothing was made, so it isn't tried for ever
+  assert.match((await post('film-queue', {})).queue.early.left[0].problem, /did not make all/);
+  act(db, { do: 'unpick', album: album(T).id }, rev(db)); start(); jobs.end('interrupted');
 });
 
 test('queue: a database from before whole albums is brought up to date', () => {

@@ -34,7 +34,20 @@ export const looksFound = (db: Db) => db.prepare('SELECT id, name, grp FROM look
 /** The photos to try films on: the ones you chose, if they are still in the album, made up to three. */
 export function filmShots(db: Db, proposal: number, chosen: number[], shots: Map<number, Shot>): number[] {
   const mine = (db.prepare('SELECT shot_id FROM film_photo WHERE proposal_id = ? ORDER BY position').all(proposal) as { shot_id: number }[]).map((r) => r.shot_id).filter((s) => chosen.includes(s));
+  // One that stood in before you chose it has its pictures already.
+  if (mine.length < config.lightroom.photos) mine.push(...standIns(db, proposal, shots).filter((s) => chosen.includes(s) && !mine.includes(s)));
   return contrasting(chosen.flatMap((s) => shots.get(s) ?? []), config.lightroom.photos, mine);
+}
+
+/** Photos that stand in for an album's own while it has fewer than three. One that has gone to another album no longer does. */
+export function standIns(db: Db, proposal: number, shots: Map<number, Shot>): number[] {
+  const row = db.prepare('SELECT stand FROM film_early WHERE proposal_id = ?').get(proposal) as { stand: string } | undefined;
+  return row ? (JSON.parse(row.stand) as number[]).filter((s) => shots.has(s) && !db.prepare('SELECT 1 FROM album_shot x JOIN album a ON a.id = x.album_id WHERE x.shot_id = ? AND a.proposal_id <> ?').get(s, proposal)) : [];
+}
+/** What the films go on: the album's own photos, filled up with stand-ins to three. */
+export function showing(db: Db, proposal: number, chosen: number[], shots: Map<number, Shot>): number[] {
+  const own = filmShots(db, proposal, chosen, shots);
+  return [...own, ...standIns(db, proposal, shots).filter((s) => !chosen.includes(s))].slice(0, Math.max(own.length, config.lightroom.photos));
 }
 
 /** What is made for each of these photos. Pictures are kept by photo and film, so everything that shows films shares them. */
@@ -48,7 +61,7 @@ function made(db: Db, using: number[], shots: Map<number, Shot>, known: Set<stri
 
 /** What the pages show about an album's film previews. Whether they are ready is worked out here, never stored. */
 export function filmState(db: Db, proposal: number, chosen: number[], shots: Map<number, Shot>, looks = looksFound(db)) {
-  const photos = made(db, filmShots(db, proposal, chosen, shots), shots, new Set(looks.map((l) => l.id)));
+  const photos = made(db, showing(db, proposal, chosen, shots), shots, new Set(looks.map((l) => l.id))).map((p) => ({ ...p, stand: !chosen.includes(p.shot) }));
   const n = photos.reduce((s, p) => s + p.done.length, 0), tried = n + photos.reduce((s, p) => s + p.failed.length, 0), all = photos.length * looks.length;
   return { photos, suggested: contrasting(chosen.flatMap((s) => shots.get(s) ?? []), config.lightroom.photos), made: n, all, status: !n ? 'none' as const : tried < all ? 'some' as const : 'ready' as const, kept: (db.prepare('SELECT look_id FROM film_kept WHERE proposal_id = ?').all(proposal) as { look_id: string }[]).map((r) => r.look_id) };
 }

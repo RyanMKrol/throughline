@@ -80,6 +80,8 @@ test('films: says what is missing before it can start', async () => {
   act(db, { do: 'pick', proposal }, rev(db)); album = pickerState(db, run).proposals[0].album!.id;
   assert.equal(pickerState(db, run).proposals[0].album!.film, ''); // no film is suggested by being chosen already
   assert.match((await planFilms(db, run, proposal)).problem!, /Choose some photos/);
+  // Photos that stand in for an empty album get the films, but can't be the whole album.
+  db.prepare('INSERT INTO film_early (proposal_id, stand) VALUES (?,?)').run(proposal, JSON.stringify(shots.slice(0, 3))); assert.deepEqual((await planFilms(db, run, proposal)).photos.length, 3); assert.match((await planFilms(db, run, proposal, ['x'])).problem!, /Choose some photos/); db.exec('DELETE FROM film_early');
   for (const s of shots) act(db, { do: 'add', album, shot: s }, rev(db));
   assert.match((await planFilms(db, run, proposal)).problem!, /one-off setup/); mkdirSync(config.lightroom.folder, { recursive: true }); writeFileSync(catalogPath(), '');
   assert.equal(previews().status, 'none'); assert.equal(toMake(await planFilms(db, run, proposal)), 9);

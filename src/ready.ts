@@ -39,6 +39,8 @@ export class Preparer {
   /** A trip whose originals are being read again or moved. Nothing starts on it meanwhile. */
   hold: number | null = null;
   private tries = 0; private again = 0; private timer?: NodeJS.Timeout; private halted: (() => void)[] = [];
+  /** Starts whatever background work is next. The server makes it start film previews for picked themes first. */
+  wake: () => void = () => this.next();
   constructor(private db: Db, private lightroom: Jobs, private queue: FilmQueue, private retryMs = 300_000) {}
 
   /** What the pages show about this trip, or about the one being got ready now when none is named. Null when Lightroom isn't set up, or the trip is finished. */
@@ -59,7 +61,7 @@ export class Preparer {
   set(trip: number, on: boolean): void {
     this.db.prepare(`INSERT INTO film_ready (run_id, "on") VALUES (?,?) ON CONFLICT DO UPDATE SET "on" = excluded."on", problem = ''`).run(trip, on ? 1 : 0);
     this.tries = 0; this.again = 0;
-    if (on) this.next(); else if (this.working?.trip === trip) this.lightroom.stop();
+    if (on) this.wake(); else if (this.working?.trip === trip) this.lightroom.stop();
   }
 
   /** Starts on the newest trip with photos left, unless Lightroom is busy or something you asked for is waiting. It is called whenever that may have changed. */
@@ -83,8 +85,11 @@ export class Preparer {
     if (!problem) { this.tries = 0; return; }
     // Quitting Lightroom is a way of saying no, so it isn't opened again until you ask.
     this.tries = job.error.endsWith(' was closed.') ? TRIES : this.tries + 1; this.again = Date.now() + this.retryMs * this.tries;
-    clearTimeout(this.timer); this.timer = setTimeout(() => this.next(), this.retryMs * this.tries + 50); this.timer.unref();
+    clearTimeout(this.timer); this.timer = setTimeout(() => this.wake(), this.retryMs * this.tries + 50); this.timer.unref();
   }
+
+  /** Lightroom was quit during other work. That is a no to this as well. */
+  quit(problem: string): void { this.tries = TRIES; this.db.prepare('UPDATE film_ready SET problem = ? WHERE "on" = 1').run(problem); }
 
   /** Stops the background work for good, before a trip's originals are moved or read again. Resolves once Lightroom has let go of them. */
   async halt(trip: number): Promise<void> {

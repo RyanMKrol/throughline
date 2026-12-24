@@ -1,12 +1,15 @@
 import { getRun, runShots, type Db } from './db.ts';
 import type { Job, Jobs } from './jobs.ts';
-import { filmShots, setFilmPhotos } from './previews.ts';
+import { filmShots, setFilmPhotos, showing } from './previews.ts';
 import { Refused } from './refused.ts';
 
 export type Kind = 'three' | 'whole';
 export interface Queued { id: number; album: number; kind: Kind; looks: string[]; title: string; trip: number; problem: string; logs: string; togo: number } // album is the theme's number; togo is how many pictures were left when another went ahead of it
 
-/** Makes film previews for one album after another. Lightroom can only do one at a time. */
+/**
+ * The film previews you asked for, one album after another. Lightroom can only do one thing at a time, so these go before
+ * its background work: previews made early (`early.ts`), then getting photos ready (`ready.ts`).
+ */
 export class FilmQueue {
   /** Why Lightroom could not be opened. That would stop every album, so the queue waits instead of failing them all. */
   held = '';
@@ -61,9 +64,17 @@ export class FilmQueue {
   next(): void {
     if (this.held) return;
     const q = this.list().find((x) => !x.problem);
-    // Getting photos ready in the background makes way. This runs again once it has.
-    if (q && this.jobs.busy && this.jobs.current?.step === 'ready') return this.jobs.stop();
+    const now = this.jobs.busy ? this.jobs.current : null;
+    // Asked for while it is being made in the background: the same job goes on, and is yours now.
+    if (q && now?.early && q.album === now.album && q.kind === now.kind && this.onSame(q, now)) { now.early = false; return; }
+    // Background work makes way. This runs again once it has.
+    if (q && now && (now.step === 'ready' || now.early)) return this.jobs.stop();
     if (q && !this.jobs.busy) this.jobs.start({ step: 'films', trip: q.trip, name: getRun(this.db, String(q.trip)).name, album: q.album, title: q.title, kind: q.kind, looks: q.kind === 'whole' ? q.looks : undefined });
+  }
+
+  private onSame(q: Queued, job: Job): boolean {
+    const chosen = (this.db.prepare('SELECT shot_id FROM album_shot x JOIN album a ON a.id = x.album_id WHERE a.proposal_id = ? ORDER BY x.position').all(q.album) as { shot_id: number }[]).map((r) => r.shot_id);
+    return showing(this.db, q.album, chosen, new Map(runShots(this.db, q.trip).map((s) => [s.id, s]))).every((s) => job.shots?.includes(s));
   }
 
   /** Stops the previews being made. The queue then carries on, unless all of it is to stop. */
@@ -76,7 +87,7 @@ export class FilmQueue {
 
   /** Takes an album off once its previews end, or says why they stopped. */
   ended(job: Job): void {
-    if (job.step !== 'films') return;
+    if (job.step !== 'films' || job.early) return;
     const stopped = this.stopping, yields = this.yielding && !stopped && job.state === 'interrupted'; this.stopping = this.yielding = false;
     if (yields) return void this.db.prepare('UPDATE film_queue SET togo = ? WHERE proposal_id = ? AND kind = ?').run(job.stage === 'put the films on the photos' ? Math.max(0, job.total - job.done) : 0, job.album, job.kind);
     if (job.state === 'done' || stopped) this.db.prepare('DELETE FROM film_queue WHERE proposal_id = ? AND kind = ?').run(job.album, job.kind);
