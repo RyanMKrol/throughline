@@ -5,7 +5,7 @@ import { Refused } from './picker.ts';
 import type { Step } from './plans.ts';
 
 export interface Job {
-  step: Step; trip: number | null; name: string; folder: string | null; album?: number; title?: string; kind?: 'three' | 'whole'; looks?: string[]; albumsToo?: boolean; // album is the theme's number, title its title; looks are the films for a whole album
+  step: Step; trip: number | null; name: string; folder: string | null; album?: number; title?: string; kind?: 'three' | 'whole'; looks?: string[]; albumsToo?: boolean; early?: boolean; shots?: number[]; // early is for previews nobody asked for yet, and shots the photos those go on; album is the theme's number, title its title; looks are the films for a whole album
   state: 'running' | 'done' | 'paused' | 'stopped' | 'interrupted';
   stage: string; done: number; total: number; started: string; error: string; logs: string;
 }
@@ -25,7 +25,7 @@ export class Jobs {
   onEnd: (job: Job) => void = () => {};
   constructor(private log: Log) {}
 
-  start(what: { step: Step; trip: number | null; name: string; folder?: string; album?: number; title?: string; kind?: 'three' | 'whole'; looks?: string[]; albumsToo?: boolean }): Job {
+  start(what: { step: Step; trip: number | null; name: string; folder?: string; album?: number; title?: string; kind?: 'three' | 'whole'; looks?: string[]; albumsToo?: boolean; early?: boolean; shots?: number[] }): Job {
     if (this.child) throw new Refused(`Wait for ${this.current!.name} to finish first, or stop it.`);
     const args = what.step === 'prepare' ? ['prepare', what.folder!, `--name=${what.name}`] : [what.step, `--trip=${what.trip}`, ...(what.album ? [`--album=${what.album}`] : []), ...(what.looks ? ['--whole', `--films=${what.looks.join(',')}`] : []), ...(what.step === 'finish' ? ['--sure'] : []), ...(what.albumsToo ? ['--albums-too'] : [])];
     this.last = this.current;

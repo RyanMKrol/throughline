@@ -104,8 +104,8 @@ async function main(): Promise<void> {
     const log = new Log('serve'), jobs = new Jobs(log), copying = new Jobs(log), lightroom = new Jobs(log), seen = { change: 0 }, server = await serve(db, log, config.port, jobs, seen, copying, lightroom);
     say('', `Open http://localhost:${(server.address() as { port: number }).port}`, 'Press Ctrl+C to stop.', `Logs: ${log.dir}`);
     for (const s of ['SIGINT', 'SIGTERM'] as const) process.once(s, () => { log.end('stopped'); process.exit(0); });
-    // Getting photos ready can take hours and carries on after a restart, so an update doesn't wait for it.
-    keepUpdated(log, () => !jobs.busy && !copying.busy && !(lightroom.busy && lightroom.current!.step !== 'ready') && Date.now() - seen.change > 20_000, () => log.end('done', { why: 'restarting with a new version' }));
+    // Background work can take hours and carries on after a restart, so an update doesn't wait for it.
+    keepUpdated(log, () => !jobs.busy && !copying.busy && !(lightroom.busy && lightroom.current!.step !== 'ready' && !lightroom.current!.early) && Date.now() - seen.change > 20_000, () => log.end('done', { why: 'restarting with a new version' }));
     return;
   }
   const r = getRun(db, o.trip);

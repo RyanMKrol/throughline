@@ -145,4 +145,10 @@ CREATE TABLE IF NOT EXISTS film_queue (
   togo INTEGER NOT NULL DEFAULT 0,      -- pictures still to make when another album was put ahead of it
   UNIQUE (proposal_id, kind)
 );
+-- Picked themes and their film previews made before you ask. stand is the photos that stand in while the album has fewer than three.
+-- off is 1 once you stopped it. problem says why it stopped by itself. Either way it is left until you ask.
+CREATE TABLE IF NOT EXISTS film_early (
+  proposal_id INTEGER PRIMARY KEY REFERENCES proposal(id) ON DELETE CASCADE,
+  stand TEXT NOT NULL DEFAULT '[]', off INTEGER NOT NULL DEFAULT 0, problem TEXT NOT NULL DEFAULT '', logs TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
