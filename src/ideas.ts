@@ -48,13 +48,6 @@ export function reveal(db: Db, runId: number): void {
   finishStage(db, runId, 'reveal', { ideas: g.have });
 }
 
-/** The trips where you asked for Claude's themes while something else was running, in the order you asked. Kept here so a restart doesn't lose it. */
-export const waitingForThemes = (db: Db) => db.prepare("SELECT r.id AS trip, r.name FROM meta m JOIN run r ON m.key = 'themes-wait-' || r.id ORDER BY m.value").all() as { trip: number; name: string }[];
-export function waitForThemes(db: Db, runId: number, on: boolean): void {
-  if (on) db.prepare('INSERT INTO meta (key, value) VALUES (?,?) ON CONFLICT DO NOTHING').run(`themes-wait-${runId}`, new Date().toISOString());
-  else db.prepare('DELETE FROM meta WHERE key = ?').run(`themes-wait-${runId}`);
-}
-
 /** Where your ideas met Claude's: how many of a theme's examples also fit yours. Counted from what Claude found for each, with no new question. */
 export function compare(db: Db, runId: number): { own: number; looked: boolean; close: { id: number; shared: number; of: number }[] }[] {
   const theirs = (db.prepare("SELECT id FROM proposal WHERE run_id = ? AND axis NOT IN ('own', 'asked') ORDER BY passed DESC, rank DESC").all(runId) as { id: number }[]).map(({ id }) => ({ id, shots: (db.prepare("SELECT shot_id FROM proposal_shot WHERE proposal_id = ? AND role = 'member'").all(id) as { shot_id: number }[]).map((r) => r.shot_id) }));
