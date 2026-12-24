@@ -136,20 +136,20 @@ test('copying: an album is copied out while Lightroom works, but not while the o
 });
 
 test("themes: Claude's own search waits for what is running, survives a restart, and can be taken out", async () => {
-  db.prepare("UPDATE shot SET note = '{}'").run(); const one = await open(), ask = (o = one) => o.post('run', { step: 'suggest' }), waits = async (o = one) => (await o.post('film-queue', { remove: 999 })).queue.themes.map((t: any) => t.trip);
+  db.prepare("UPDATE shot SET note = '{}'").run(); const one = await open(), ask = (o = one) => o.post('run', { step: 'suggest' }), waits = async (o = one) => (await o.post('film-queue', { remove: 999 })).queue.asked.items.filter((t: any) => t.step === 'suggest').map((t: any) => t.trip);
   assert.match((await ask()).error, /Mark at least/); const was = config.taste.minMarks; (config.taste as any).minMarks = 0;
   try {
-    one.claude.start({ step: 'gather', trip: run, name: 'A trip' }); const r = await ask(); assert.equal(r.job.step, 'gather'); assert.deepEqual(r.queue.themes, [{ trip: run, name: 'A trip' }]); await ask(); assert.deepEqual(await waits(), [run]);
-    await one.post('themes-wait', {}); one.claude.end('done'); assert.deepEqual(one.claude.started, ['gather']); // taken out
+    one.claude.start({ step: 'gather', trip: run, name: 'A trip' }); const r = await ask(); assert.equal(r.job.step, 'gather'); assert.deepEqual(r.queue.asked.items.map((x: any) => [x.step, x.trip, x.name]), [['suggest', run, 'A trip']]); await ask(); assert.deepEqual(await waits(), [run]);
+    await one.post('asked', { remove: (await one.post('film-queue', { remove: 999 })).queue.asked.items[0].id }); one.claude.end('done'); assert.deepEqual(one.claude.started, ['gather']); // taken out
     one.claude.start({ step: 'gather', trip: run, name: 'A trip' }); await ask(); const mine = (await one.post('theme', { text: 'Red doors' })).picker.proposals.find((p: any) => p.own).id;
     one.claude.end('done'); assert.equal(one.claude.current!.step, 'gather'); assert.deepEqual(await waits(), [run]); // photos for what you wrote come first
     db.prepare('INSERT INTO gathered (proposal_id) VALUES (?)').run(mine); one.claude.end('done'); assert.equal(one.claude.current!.step, 'suggest'); assert.deepEqual(await waits(), []); assert.match((await ask()).error, /Wait for/); one.claude.end('done');
     one.claude.start({ step: 'gather', trip: run, name: 'A trip' }); await ask(); one.claude.end('paused'); assert.equal(one.claude.busy, false); assert.deepEqual(await waits(), [run]); // the plan is used up
     assert.equal((await ask()).job.step, 'suggest'); assert.deepEqual(await waits(), []); one.claude.end('done');
     one.claude.start({ step: 'gather', trip: run, name: 'A trip' }); await ask(); await one.post('stop', {}); assert.equal(one.claude.current!.step, 'suggest'); one.claude.end('done'); // Stop goes on to what waits
-    one.claude.start({ step: 'prepare', trip: run, name: 'A trip' }); assert.match((await ask()).error, /Wait for/); assert.deepEqual(await waits(), []); one.claude.end('stopped');
+    one.claude.start({ step: 'finish', trip: run, name: 'A trip' }); assert.match((await ask()).error, /Wait for/); assert.deepEqual(await waits(), []); one.claude.end('stopped');
     one.claude.start({ step: 'gather', trip: run, name: 'A trip' }); await ask(); one.claude.onEnd = () => {}; const two = await open(); assert.deepEqual(two.claude.started, ['suggest']); two.claude.end('done');
-  } finally { (config.taste as any).minMarks = was; db.exec("DELETE FROM film_ready; DELETE FROM meta WHERE key LIKE 'themes-wait-%'; UPDATE shot SET note = NULL"); }
+  } finally { (config.taste as any).minMarks = was; db.exec("DELETE FROM film_ready; DELETE FROM asked; UPDATE shot SET note = NULL"); }
 });
 
 test('ready: starts once the photos are read, beside Claude, and lets film previews go first', async () => {
@@ -169,6 +169,22 @@ test('ready: a problem is tried again later, but not after Lightroom was quit', 
   jobs.end('stopped', { error: 'It was asking something.' }); let r = (await now()).queue.ready; assert.deepEqual([r.state, r.problem, jobs.busy], ['waiting', 'It was asking something.', false]);
   await post('ready', { on: true }); assert.equal(jobs.busy, true); jobs.end('stopped', { error: 'Adobe Lightroom Classic was closed.' }); r = (await now()).queue.ready; assert.equal(r.state, 'stopped');
   db.exec('DELETE FROM film_ready'); assert.equal((await now()).queue.ready.state, 'off');
+});
+
+test('asked: every step waits its turn behind what is running, a new trip too, and is never lost or doubled', async () => {
+  db.exec('DELETE FROM asked'); const { claude, jobs, copying, post, add } = await open(), other = Number(db.prepare("INSERT INTO run (name, folder) VALUES ('Second trip', '/second')").run().lastInsertRowid);
+  const ask = (step: string, more = {}) => post('run', { step, ...more }), waits = async () => (await post('film-queue', { remove: 999 })).queue.asked.items.map((q: any) => [q.step, q.trip]);
+  assert.equal((await ask('look')).job.step, 'look'); assert.match((await ask('look')).error, /Wait for/); // the same thing twice is no use
+  await ask('look', { trip: other }); await ask('look', { trip: other }); await ask('prepare'); assert.equal((await post('new', { name: 'Third', folder })).queue.asked.items.length, 3); assert.match((await post('new', { name: 'third', folder })).error, /already waiting/);
+  assert.deepEqual(await waits(), [['look', other], ['prepare', run], ['prepare', null]]); assert.match((await ask('finish', { sure: true })).error, /Wait for/); // that one only happens while you are there
+  const soon = () => new Promise((r) => setTimeout(r, 20)); claude.end('paused'); await soon(); assert.deepEqual(claude.started, ['look', 'prepare']); // the allowance is used up, but reading photos doesn't need Claude
+  await add(A); await add(B); claude.end('done'); assert.deepEqual(claude.started, ['look', 'prepare', 'prepare']); assert.equal(claude.current!.name, 'Third'); claude.end('stopped');
+  assert.deepEqual(await waits(), [['look', other]]); assert.equal(claude.busy, false); await ask('prepare'); assert.equal(claude.busy, false); assert.deepEqual(await waits(), [['look', other], ['prepare', run]]); // film previews are using the originals
+  copying.start({ step: 'export', trip: run, name: 'A trip' }); jobs.end('done'); jobs.end('done'); assert.equal(claude.busy, false); copying.end('done'); await soon(); assert.equal(claude.current!.step, 'prepare'); assert.equal(claude.busy, true); claude.end('stopped');
+  await post('asked', { start: (await post('film-queue', { remove: 999 })).queue.asked.items[0].id }); assert.equal(claude.current!.trip, other); assert.deepEqual(await waits(), []); // you started it, so Claude is tried again
+  // One that can't start when its turn comes says why, and waits for you.
+  db.prepare("INSERT INTO asked (step, run_id, name) VALUES ('suggest', ?, 'A trip')").run(run); claude.end('done'); assert.equal(claude.busy, false); assert.match((await post('film-queue', { remove: 999 })).queue.asked.items[0].problem, /look at the photos first|Mark at least/);
+  db.exec('DELETE FROM asked; DELETE FROM film_queue; DELETE FROM film_ready'); db.prepare('DELETE FROM run WHERE id = ?').run(other); if (jobs.busy) jobs.end('interrupted');
 });
 
 /** Pretends that every film was put on these photos. */

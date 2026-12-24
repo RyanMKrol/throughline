@@ -151,4 +151,10 @@ CREATE TABLE IF NOT EXISTS film_early (
   proposal_id INTEGER PRIMARY KEY REFERENCES proposal(id) ON DELETE CASCADE,
   stand TEXT NOT NULL DEFAULT '[]', off INTEGER NOT NULL DEFAULT 0, problem TEXT NOT NULL DEFAULT '', logs TEXT NOT NULL DEFAULT ''
 );
+-- Steps you asked for while something else was running in Claude's lane, in the order you asked. A new trip has no run_id yet.
+-- problem says why one could not start when its turn came. It then waits for you.
+CREATE TABLE IF NOT EXISTS asked (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, step TEXT NOT NULL, run_id INTEGER REFERENCES run(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, folder TEXT NOT NULL DEFAULT '', problem TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
