@@ -173,6 +173,13 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   await boxes.nth(2).fill('Bel'); await page.locator('.offers:visible li', { hasText: 'Tower' }).click(); await until(() => names()[2] === 'Belém Tower, Lisbon'); assert.equal(names()[2], 'Belém Tower, Lisbon');
   await page.unrouteAll({ behavior: 'ignoreErrors' }); assert.equal(wrong.join('\n'), '');
 
+  // Confirming the last place opens the next step, with one button or one at a time. Coming back to change one doesn't.
+  const asBefore = (db.prepare('SELECT stages FROM run WHERE id = ?').get(run) as { stages: string }).stages, unsure = () => db.prepare('UPDATE outing SET confirmed = 0 WHERE run_id = ?').run(run), all3 = page.getByRole('button', { name: 'Confirm all named ones' }), single = page.locator('.place').getByRole('button', { name: 'Confirm', exact: true }), marks = () => page.waitForURL((u: URL) => u.hash === `#mark/${run}`);
+  finishStage(db, run, 'look'); unsure(); await page.goto(`${at}#places/${run}`); await page.reload(); await all3.click(); await marks(); await page.locator('.choices').waitFor();
+  await page.goBack(); await page.getByText('All confirmed.').waitFor(); await boxes.nth(0).fill('Another name'); await page.keyboard.press('Enter'); await until(() => names()[0] === 'Another name'); await page.waitForTimeout(200); assert.match(page.url(), /#places/);
+  await page.locator('.place').first().getByRole('button', { name: /Confirmed/ }).click(); await single.waitFor(); await page.waitForTimeout(200); assert.match(page.url(), /#places/); await single.click(); await marks();
+  db.prepare('UPDATE run SET stages = ? WHERE id = ?').run(asBefore, run);
+
   // Marking: an upright photo and a wide one get the same area, so no button moves, and it all fits the window. Reloading keeps your place.
   const wide = join(home, 'wide'); mkdirSync(wide); for (let i = 0; i < 4; i++) await photo(join(wide, `W${i}.jpg`), { seed: 90 + i * 11, minute: i * 70, ...(i % 2 && { orientation: 6 }) });
   const second = await prepare(db, log, wide, 'Both ways'), spots = () => page.evaluate("JSON.stringify([...document.querySelectorAll('main button, .canvas')].map((x) => { const r = x.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }))"), shape = () => page.evaluate("(async () => { const i = document.querySelector('.canvas img'); await i.decode(); return i.naturalWidth > i.naturalHeight; })()");
