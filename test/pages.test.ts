@@ -147,6 +147,12 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   await box.locator('[data-of=asked-1]').waitFor(); assert.equal(sent, 'run'); assert.equal(await go.count(), 0); await page.locator('main').getByText('is queued').waitFor();
   for (const width of [390, 1000, 1530]) { await page.setViewportSize({ width, height: 900 }); wrong.push(...(await page.evaluate(`(${CHECK})([0, 0])`) as string[]).map((f) => `queued search, ${width} wide: ${f}`)); } assert.equal(wrong.join('\n'), '');
   await page.locator('main').getByRole('button', { name: 'Take out' }).click(); await go.waitFor(); assert.equal(await go.isEnabled(), true); await page.unroute(/api\/(plan|run|asked)/);
+  // Once three ideas are written the panel leads on. Themes does what the page's own button does as soon as Claude's are ready, and before that leads to where they are started.
+  const shown = { hidden: true, revealed: false, ready: true, have: 3, need: 3 }, themes = flow.getByRole('link', { name: /Themes/ }); let reveals = 0;
+  await page.route(/api\/reveal/, async (r: any) => { reveals++; mock = { ...mock, gate: { ...shown, hidden: false, revealed: true } }; await r.fulfill({ json: await page.evaluate(`fetch('/api/state?trip=${run}').then((x) => x.json())`) }); });
+  await page.setViewportSize({ width: 1530, height: 900 }); mock = three(2); await page.reload(); await flow.getByText('After set-up').waitFor(); assert.equal(await themes.count(), 0);
+  mock = three(3); await page.reload(); await themes.getByText('Let Claude start').waitFor(); await press(/Themes/, '#ideas'); assert.equal(reveals, 0);
+  mock = { ...three(3), gate: shown }; await page.reload(); await themes.getByText("Claude's are ready to see").waitFor(); assert.equal(reveals, 0); await press(/Themes/, '#themes'); assert.equal(reveals, 1); await spot(/Themes/); await page.unroute(/api\/reveal/);
   mock = {}; await page.unroute(/api\/(state|job)/);
 
   // Naming places: real ones are offered to press and as you type, and nothing half-typed is lost or saved by accident.
