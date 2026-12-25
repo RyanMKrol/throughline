@@ -1,6 +1,6 @@
 import { getRun, runShots, type Db } from './db.ts';
 import type { Job, Jobs } from './jobs.ts';
-import { filmShots, setFilmPhotos, showing } from './previews.ts';
+import { askedShots, filmShots, setFilmPhotos } from './previews.ts';
 import { Refused } from './refused.ts';
 
 export type Kind = 'three' | 'whole';
@@ -36,6 +36,9 @@ export class FilmQueue {
       this.db.prepare("DELETE FROM film_queue WHERE proposal_id = ? AND kind = ? AND problem <> ''").run(album, kind);
       this.db.prepare('INSERT INTO film_queue (proposal_id, kind, looks, place) VALUES (?,?,?, (SELECT COALESCE(MAX(place), 0) + 1 FROM film_queue)) ON CONFLICT DO UPDATE SET looks = excluded.looks').run(album, kind, JSON.stringify(looks ?? []));
     })();
+    // It is being made on other photos: that run stops, keeps its pictures, and starts again on these.
+    const now = this.jobs.current;
+    if (!looks && this.making(album, kind) && !now!.early && this.shots(trip, album).some((s) => chosen.includes(s) && !now!.shots?.includes(s))) { this.yielding = true; return this.jobs.stop(); }
     this.go();
   }
   remove(id: number): void {
@@ -65,16 +68,18 @@ export class FilmQueue {
     if (this.held) return;
     const q = this.list().find((x) => !x.problem);
     const now = this.jobs.busy ? this.jobs.current : null;
-    // Asked for while it is being made in the background: the same job goes on, and is yours now.
+    // Asked for while it is being made in the background: the same job goes on, and is yours now. One that also has photos standing in stops, so that your own go first.
     if (q && now?.early && q.album === now.album && q.kind === now.kind && this.onSame(q, now)) { now.early = false; return; }
     // Background work makes way. This runs again once it has.
     if (q && now && (now.step === 'ready' || now.early)) return this.jobs.stop();
-    if (q && !this.jobs.busy) this.jobs.start({ step: 'films', trip: q.trip, name: getRun(this.db, String(q.trip)).name, album: q.album, title: q.title, kind: q.kind, looks: q.kind === 'whole' ? q.looks : undefined });
+    if (q && !this.jobs.busy) this.jobs.start({ step: 'films', trip: q.trip, name: getRun(this.db, String(q.trip)).name, album: q.album, title: q.title, kind: q.kind, looks: q.kind === 'whole' ? q.looks : undefined, shots: q.kind === 'three' ? this.shots(q.trip, q.album) : undefined });
   }
 
-  private onSame(q: Queued, job: Job): boolean {
-    const chosen = (this.db.prepare('SELECT shot_id FROM album_shot x JOIN album a ON a.id = x.album_id WHERE a.proposal_id = ? ORDER BY x.position').all(q.album) as { shot_id: number }[]).map((r) => r.shot_id);
-    return showing(this.db, q.album, chosen, new Map(runShots(this.db, q.trip).map((s) => [s.id, s]))).every((s) => job.shots?.includes(s));
+  private onSame(q: Queued, job: Job): boolean { const want = this.shots(q.trip, q.album); return want.length === job.shots?.length && want.every((s) => job.shots!.includes(s)); }
+  /** The photos an album you asked for is made on. */
+  private shots(trip: number, album: number): number[] {
+    const chosen = (this.db.prepare('SELECT shot_id FROM album_shot x JOIN album a ON a.id = x.album_id WHERE a.proposal_id = ? ORDER BY x.position').all(album) as { shot_id: number }[]).map((r) => r.shot_id);
+    return askedShots(this.db, album, chosen, new Map(runShots(this.db, trip).map((s) => [s.id, s])));
   }
 
   /** Stops the previews being made. The queue then carries on, unless all of it is to stop. */

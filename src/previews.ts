@@ -66,6 +66,13 @@ export function filmState(db: Db, proposal: number, chosen: number[], shots: Map
   return { photos, suggested: contrasting(chosen.flatMap((s) => shots.get(s) ?? []), config.lightroom.photos), made: n, all, status: !n ? 'none' as const : tried < all ? 'some' as const : 'ready' as const, kept: (db.prepare('SELECT look_id FROM film_kept WHERE proposal_id = ?').all(proposal) as { look_id: string }[]).map((r) => r.look_id) };
 }
 
+/** What a run goes on when the owner asked for it: first the album's own photos, and photos standing in only once nothing of those is left to make. */
+export function askedShots(db: Db, proposal: number, chosen: number[], shots: Map<number, Shot>, looks = looksFound(db)): number[] {
+  const { photos } = filmState(db, proposal, chosen, shots, looks), own = photos.filter((p) => !p.stand);
+  return (own.some((p) => lacks(p, looks)) ? own : photos).map((p) => p.shot);
+}
+export const lacks = (p: { done: string[]; failed: string[] }, looks: LookRow[]) => p.done.length + p.failed.length < looks.length;
+
 /** The films to see the whole album in: the shortlist, and the album's own film when it is in the pack. */
 export function wholeLooks(db: Db, proposal: number, film: string, looks = looksFound(db)): string[] {
   const kept = new Set((db.prepare('SELECT look_id FROM film_kept WHERE proposal_id = ?').all(proposal) as { look_id: string }[]).map((r) => r.look_id));

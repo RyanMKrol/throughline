@@ -71,7 +71,7 @@ async function logged(command: string, work: (log: Log) => Promise<void>): Promi
 const spent = (log: Log, c: Claude) => log.event('claude-total', c.used, `${n(c.used.calls, 'call')}, ${n(c.used.cached, 'answer')} reused, ${c.used.tokensIn.toLocaleString('en-GB')} tokens in, ${c.used.tokensOut.toLocaleString('en-GB')} out`);
 
 async function main(): Promise<void> {
-  const { values: o, positionals: [command, target] } = parseArgs({ allowPositionals: true, options: { go: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, trip: { type: 'string' }, album: { type: 'string' }, name: { type: 'string' }, to: { type: 'string' }, sure: { type: 'boolean' }, whole: { type: 'boolean' }, films: { type: 'string' }, 'albums-too': { type: 'boolean' } } });
+  const { values: o, positionals: [command, target] } = parseArgs({ allowPositionals: true, options: { go: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, trip: { type: 'string' }, album: { type: 'string' }, name: { type: 'string' }, to: { type: 'string' }, sure: { type: 'boolean' }, whole: { type: 'boolean' }, films: { type: 'string' }, early: { type: 'boolean' }, 'albums-too': { type: 'boolean' } } });
   if (!command || o.help) return say(HELP);
   if (command === 'serve' && !process.env.ALBUMS_SERVING) return supervise();
   const needs = (what: string) => { if (!target) throw new Error(`Say which ${what}: npm run albums -- ${command} <${what}>`); return target; };
@@ -123,7 +123,7 @@ async function main(): Promise<void> {
   if (command === 'films') {
     const a = albumNamed(), only = o.whole ? o.films?.split(',') ?? wholeLooks(db, a.id, a.film) : undefined;
     if (!o.go) { const p = await planFilmPreviews(db, r, a.id, only); return plan(...p.lines, ...(p.problem ? [p.problem] : [])); }
-    return logged('films', (log) => films(db, log, r.id, a.id, undefined, only));
+    return logged('films', (log) => films(db, log, r.id, a.id, undefined, only, o.early)); // early: the pages started it before the owner asked
   }
   if (command === 'ready') {
     const p = planReady(db, r);

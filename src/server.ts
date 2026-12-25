@@ -155,6 +155,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           setFilmPhotos(db, Number(b.proposal), album.shots, (Array.isArray(b.shots) ? b.shots : []).map(Number));
         }
       } else if (what === 'ready') { if (b.on === true) early.problem = ''; preparer.set(run.id, b.on === true); }
+      else if (what === 'film-open') { const album = Number(b.proposal), a = albumOf(run.id, album); if (early.opened(album)) queue.add(run.id, album, a.shots); }
       else if (what === 'early') { if (b.leave) { albumOf(run.id, Number(b.leave)); early.leave(Number(b.leave)); } else early.problem = ''; }
       else if (what === 'film-queue') { if (b.remove) { const q = queue.list().find((x) => x.id === Number(b.remove)); queue.remove(Number(b.remove)); if (q?.kind === 'three') early.leave(q.album); } else if (b.move) { if (!['up', 'down', 'now'].includes(b.to)) throw new Refused('Unknown move.'); queue.move(Number(b.move), b.to); } else queue.go(); } else return send(404, { error: 'Not found' });
       if (what !== 'mark') background();

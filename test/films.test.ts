@@ -81,7 +81,9 @@ test('films: says what is missing before it can start', async () => {
   assert.equal(pickerState(db, run).proposals[0].album!.film, ''); // no film is suggested by being chosen already
   assert.match((await planFilms(db, run, proposal)).problem!, /Choose some photos/);
   // Photos that stand in for an empty album get the films, but can't be the whole album.
-  db.prepare('INSERT INTO film_early (proposal_id, stand) VALUES (?,?)').run(proposal, JSON.stringify(shots.slice(0, 3))); assert.deepEqual((await planFilms(db, run, proposal)).photos.length, 3); assert.match((await planFilms(db, run, proposal, ['x'])).problem!, /Choose some photos/); db.exec('DELETE FROM film_early');
+  db.prepare('INSERT INTO film_early (proposal_id, stand) VALUES (?,?)').run(proposal, JSON.stringify(shots.slice(0, 3))); assert.deepEqual((await planFilms(db, run, proposal)).photos.length, 3); assert.match((await planFilms(db, run, proposal, ['x'])).problem!, /Choose some photos/);
+  // Your own go first when you ask, and all of them in the background.
+  act(db, { do: 'add', album, shot: shots[4] }, rev(db)); assert.deepEqual((await planFilms(db, run, proposal)).photos.map((p) => p.photo), [runShots(db, run)[4].lead]); assert.equal((await planFilms(db, run, proposal, undefined, true)).photos.length, 3); act(db, { do: 'remove', album, shot: shots[4] }, rev(db)); db.exec('DELETE FROM film_early');
   for (const s of shots) act(db, { do: 'add', album, shot: s }, rev(db));
   assert.match((await planFilms(db, run, proposal)).problem!, /one-off setup/); mkdirSync(config.lightroom.folder, { recursive: true }); writeFileSync(catalogPath(), '');
   assert.equal(previews().status, 'none'); assert.equal(toMake(await planFilms(db, run, proposal)), 9);

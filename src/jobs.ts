@@ -27,7 +27,7 @@ export class Jobs {
 
   start(what: { step: Step; trip: number | null; name: string; folder?: string; album?: number; title?: string; kind?: 'three' | 'whole'; looks?: string[]; albumsToo?: boolean; early?: boolean; shots?: number[] }): Job {
     if (this.child) throw new Refused(`Wait for ${this.current!.name} to finish first, or stop it.`);
-    const args = what.step === 'prepare' ? ['prepare', what.folder!, `--name=${what.name}`] : [what.step, `--trip=${what.trip}`, ...(what.album ? [`--album=${what.album}`] : []), ...(what.looks ? ['--whole', `--films=${what.looks.join(',')}`] : []), ...(what.step === 'finish' ? ['--sure'] : []), ...(what.albumsToo ? ['--albums-too'] : [])];
+    const args = what.step === 'prepare' ? ['prepare', what.folder!, `--name=${what.name}`] : [what.step, `--trip=${what.trip}`, ...(what.album ? [`--album=${what.album}`] : []), ...(what.looks ? ['--whole', `--films=${what.looks.join(',')}`] : []), ...(what.early ? ['--early'] : []), ...(what.step === 'finish' ? ['--sure'] : []), ...(what.albumsToo ? ['--albums-too'] : [])];
     this.last = this.current;
     const job: Job = this.current = { ...what, folder: what.folder ?? null, state: 'running', stage: 'starting', done: 0, total: 0, started: new Date().toISOString(), error: '', logs: '' };
     const child = this.child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', ...args, '--go'], { cwd: ROOT, env: { ...process.env, ALBUMS_FROM_PAGE: '1' }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], detached: true });
