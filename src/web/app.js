@@ -259,6 +259,10 @@ function runner(step, label, { wait = '', look = 'main', okay = 'Go ahead', tick
 
 // ---- set-up: once per trip ----
 const ready = () => !S.gate.hidden; // Claude's themes are there to see, so albums can start
+const written = () => S.gate.have >= S.gate.need; // your own ideas, so Claude's no longer have to wait for them
+/** Claude's themes are made and may be seen, once you ask. */
+const canShow = () => S.gate.hidden && S.gate.ready && written();
+async function showThemes() { const s = await post('reveal', {}); if (s) { S = s; location.hash = link('themes'); } }
 function setupSteps() {
   const d = S.done, marks = Object.keys(S.marking.marks).length, open = S.places.filter((p) => !p.confirmed).length, busy = (step) => job?.trip === S.trip.id && job.step === step && running();
   return [
@@ -266,7 +270,7 @@ function setupSteps() {
     { page: 'look', t: 'Let Claude look', done: !!d.look, say: busy('look') ? 'Claude is looking' : waitsHere('look') ? 'In the queue' : d.look ? 'Every photo has a note' : 'Claude describes every photo', work: busy('look') },
     { page: 'places', t: 'Check the places', done: !!d.look && !open, say: !d.look ? 'Claude names them first' : open ? `${open} to confirm` : `${count(S.places.length, 'outing')} confirmed` },
     { page: 'mark', t: 'Mark what you like', done: marks >= S.marking.enough || !!d.suggest, say: marks >= S.marking.enough || d.suggest ? `${marks} marked` : !d.look && !marks ? 'Best once Claude has looked' : `${marks} of about ${S.marking.ask}` },
-    { page: 'ideas', t: ready() && !S.gate.revealed ? 'Get album ideas' : `Write ${S.gate.need} ideas of your own`, done: ready(), say: busy('suggest') ? `${S.gate.have} written. Claude is working on its own` : waitsHere('suggest') ? `${S.gate.have} written. Claude's own search is queued` : ready() ? "Claude's themes are ready" : `${S.gate.have} written so far`, work: busy('suggest') },
+    { page: 'ideas', t: ready() && !S.gate.revealed ? 'Get album ideas' : `Write ${S.gate.need} ideas of your own`, done: ready() || written(), say: `${S.gate.have} written so far` },
   ];
 }
 /** At the end of a set-up page: the way to the next one. */
@@ -426,7 +430,7 @@ function ownFirst() {
   show(h('h1', {}, 'Your ideas first'),
     h('p', {}, `Look through your photos and write ${need} themes you can see in them. Rough ones are fine, and nothing judges them. After that, you can see what Claude came up with on its own.`),
     h('ol', { className: 'earned', 'aria-label': `${Math.min(have, need)} of ${need} written` }, Array.from({ length: need }, (_, i) => h('li', { className: i < have ? 'on' : '' }, i < have ? '✓' : i + 1)), h('span', { className: 'quiet' }, short > 0 ? `${count(short, 'idea')} to go` : 'All done')),
-    ready ? short <= 0 && h('div', { className: 'found' }, h('p', {}, "Claude's themes are ready. It made them without seeing yours."), h('div', { className: 'row' }, h('button', { className: 'main', onclick: async () => { const s = await post('reveal', {}); if (s) { S = s; location.hash = link('themes'); } } }, "Show me Claude's themes"), h('span', { className: 'quiet small' }, 'Or keep writing. There is no rush.')))
+    ready ? short <= 0 && h('div', { className: 'found' }, h('p', {}, "Claude's themes are ready. It made them without seeing yours."), h('div', { className: 'row' }, h('button', { className: 'main', onclick: showThemes }, "Show me Claude's themes"), h('span', { className: 'quiet small' }, 'Or keep writing. There is no rush.')))
       : h('div', { className: 'found' }, h('p', {}, making ? 'Claude is working on its own themes, without seeing yours. You can write while it does.' : waitsHere('suggest') ? `Claude's own search for themes is queued. ${waitsHere('suggest').problem || waitingWords(waitsHere('suggest'))} You can keep writing.` : `Claude also looks for themes, without seeing yours. ${short > 0 ? 'That comes after your own.' : 'It takes a few minutes, and you can keep writing meanwhile.'}`),
         waitsHere('suggest') ? h('div', { className: 'row' }, waitingButtons(waitsHere('suggest'))) : runner('suggest', 'Let Claude start', { wait: !S.done.look ? 'Claude has to look at the photos first.' : short > 0 ? `You can start this once you have written ${short} more of your own.` : '' })),
     ideaBox(true),
@@ -965,7 +969,7 @@ const SETUP = ['read', 'look', 'places', 'mark', 'ideas'], ALBUM = { album: 1, f
 /** Where a trip opens: set-up until that is done, then the first album that waits for you. */
 function landing(page) {
   const list = albumsNow(), p = list.find((x) => standing(x).kind === 'you') ?? list[0];
-  if (page === 'setup' || !ready()) return link((setupSteps().find((s) => !s.done) ?? { page: 'places' }).page);
+  if (page === 'setup' || !ready()) return link((setupSteps().find((s) => !s.done) ?? { page: ready() ? 'places' : 'ideas' }).page);
   return p ? stepLink(p, standing(p).at) : link('themes');
 }
 
@@ -982,15 +986,18 @@ const albumItem = (p) => { const x = standing(p), page = where(), on = ALBUM[pag
 function tripFlow(page) {
   const list = albumsNow(), on = SETUP.includes(page) ? 1 : page === 'themes' ? 2 : ALBUM[page] ? 3 : page === 'finish' ? 4 : 0, steps = setupSteps(), at = steps.find((s) => !s.done), yours = list.filter((p) => standing(p).kind === 'you').length;
   const more = S.picker.proposals.filter((p) => !p.cleared && !p.album && (p.passed || p.own || p.axis === 'asked')).length;
-  const stage = (n, t, href, say, { done, kind = '' } = {}, inside) => {
+  // Claude's own themes stay out of sight until you ask for them. Going to Themes is asking, and until they are made it leads to where you start that.
+  const suits = S.gate.hidden && written(), looking = suits && job?.trip === S.trip.id && job.step === 'suggest' && running(), queued = suits && waitsHere('suggest'), first = list.find((p) => standing(p).kind === 'you') ?? list[0];
+  const themesSay = canShow() ? "Claude's are ready to see" : looking ? 'Claude is working on its own' : queued ? "Claude's own search is queued" : suits ? 'Let Claude start' : !ready() ? 'After set-up' : more ? `${list.length ? `${list.length} picked, ${more} more` : more} to choose from` : 'Write your own, or ask for more';
+  const stage = (n, t, href, say, { done, kind = '', go } = {}, inside) => {
     const words = [h('span', { className: 'num', 'aria-hidden': 'true' }, done ? '✓' : n), h('span', {}, h('strong', {}, t), h('span', { className: 'say' }, say))];
-    return h('li', { className: `stage ${done ? 'done' : ''} ${kind}` }, href ? h('a', { href, 'aria-current': on === n ? (inside ? 'true' : 'page') : null }, words) : h('span', { className: 'shut' }, words), inside);
+    return h('li', { className: `stage ${done ? 'done' : ''} ${kind}` }, href ? h('a', { href, onclick: go && ((e) => { e.preventDefault(); go(); }), 'aria-current': on === n ? (inside ? 'true' : 'page') : null }, words) : h('span', { className: 'shut' }, words), inside);
   };
   const sub = (s) => h('li', { className: s.work ? 'work' : s === at ? 'you' : '' }, h('a', { href: link(s.page), 'aria-current': s.page === page ? 'page' : null }, h('span', { 'aria-hidden': 'true' }, s.done ? '✓' : ''), h('span', {}, s.t, !s.done && h('span', { className: 'say' }, s.say))));
   const flow = h('ol', { className: 'flow', 'aria-label': 'This trip, step by step' },
-    stage(1, 'Set-up', link('setup'), ready() ? 'Photos, places and marks' : 'Once per trip', { done: ready() }, (on === 1 || !ready()) && h('ul', { className: 'subs' }, steps.filter((s) => s.page !== 'ideas' || !ready()).map(sub))),
-    stage(2, 'Themes', ready() && link('themes'), !ready() ? 'After set-up' : more ? `${list.length ? `${list.length} picked, ${more} more` : more} to choose from` : 'Write your own, or ask for more'),
-    stage(3, 'Albums', list.length > 0 && link('home'), !list.length ? 'Pick a theme to start one' : yours ? `${yours} waiting for you` : count(list.length, 'album'), { kind: yours ? 'yours' : '' }, list.length > 0 && h('ul', { className: 'items' }, list.map(albumItem))),
+    stage(1, 'Set-up', link('setup'), !at || ready() ? 'Photos, places and marks' : 'Once per trip', { done: ready() || !at }, (on === 1 || !ready() && at) && h('ul', { className: 'subs' }, steps.filter((s) => s.page !== 'ideas' || !ready()).map(sub))),
+    stage(2, 'Themes', ready() || canShow() ? link('themes') : suits && link('ideas'), themesSay, { kind: looking || queued ? 'work' : suits ? 'yours' : '', go: canShow() && showThemes }),
+    stage(3, 'Albums', first ? stepLink(first, standing(first).at) : ready() && link('themes'), !list.length ? 'Pick a theme to start one' : yours ? `${yours} waiting for you` : count(list.length, 'album'), { kind: yours ? 'yours' : '' }, list.length > 0 && h('ul', { className: 'items' }, list.map(albumItem))),
     stage(4, 'Finish the trip', link('finish'), S.done.finish ? 'The originals are in the Bin' : 'Once your albums are in Lightroom', { done: !!S.done.finish }));
   flow.style.setProperty('--albums', list.length);
   return flow;
