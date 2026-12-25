@@ -397,7 +397,7 @@ function themes() {
   if (S.gate.hidden) return location.replace(link('ideas'));
   const all = S.picker.proposals.filter((p) => !p.cleared), no = S.picker.proposals.filter((p) => p.cleared), left = all.filter((p) => !p.album);
   const own = left.filter((p) => p.own), asked = left.filter((p) => p.axis === 'asked'), claudes = left.filter((p) => !p.own && p.axis !== 'asked'), passed = claudes.filter((p) => p.passed), failed = claudes.filter((p) => !p.passed);
-  show(h('h1', {}, 'Start another album'), h('p', { className: 'quiet' }, 'Pick a theme below, or write your own. It becomes an album in the list, and nothing is chosen for it until you choose.'), compared(), ideaBox(true),
+  show(h('h1', {}, 'Themes'), h('p', { className: 'quiet' }, 'Pick a theme below to start another album, or write your own. Nothing is chosen for it until you choose.'), compared(), ideaBox(true),
     own.length > 0 && [h('h1', { className: 'later' }, 'Themes you wrote'), own.map(ownCard)],
     (asked.length > 0 || S.directions.some((d) => !d.found)) && [h('h1', { className: 'later' }, 'Themes you asked for'), S.directions.filter((d) => !d.found).map(directionLine), asked.map(card)],
     h('h1', { className: 'later' }, "Claude's themes"), h('p', {}, 'Ideas for albums, each with a few example photos. Pick one you like, and Claude finds every photo that could fit it. Then you choose which ones to use.'),
@@ -967,7 +967,23 @@ narrow.addEventListener('change', () => { drawer = false; if (S || where().page 
 
 const albumItem = (p) => { const x = standing(p), page = where(), on = ALBUM[page.page] && page.id === p.id, cover = p.album.shots[0] ?? p.examples[0] ?? p.members[0]; return h('li', { className: `item ${x.kind}` }, h('a', { href: stepLink(p, x.at), 'aria-current': on ? 'true' : null }, cover ? img(cover, 360, '') : h('span', { className: 'nocover' }), h('span', {}, h('strong', {}, p.title), h('span', { className: 'say', 'data-say': p.id }, x.say),
   h('span', { className: 'pips', role: 'img', 'aria-label': `Step ${x.at} of 5, ${STEPS[x.at - 1].toLowerCase()}` }, STEPS.map((_, i) => h('i', { className: i + 1 < x.at || x.kind === 'done' ? 'past' : i + 1 === x.at ? 'now' : '' })))))); };
-const setupItem = (s, i) => h('li', { className: `setup ${s.done ? 'done' : ''} ${s.work ? 'work' : ''}` }, h('a', { href: s.page === 'ideas' && s.done ? link('themes') : link(s.page), 'aria-current': s.page === where().page ? 'step' : null }, h('span', { className: 'num', 'aria-hidden': 'true' }, s.done ? '✓' : i + 1), h('span', {}, h('strong', {}, s.t), h('span', { className: 'say' }, s.say))));
+/** The trip from start to end, the same on every page: where you are in it, and a way to every part. Set-up opens into its steps while you are in it, and albums are always listed. */
+function tripFlow(page) {
+  const list = albumsNow(), on = SETUP.includes(page) ? 1 : page === 'themes' ? 2 : ALBUM[page] ? 3 : page === 'finish' ? 4 : 0, steps = setupSteps(), at = steps.find((s) => !s.done), yours = list.filter((p) => standing(p).kind === 'you').length;
+  const more = S.picker.proposals.filter((p) => !p.cleared && !p.album && (p.passed || p.own || p.axis === 'asked')).length;
+  const stage = (n, t, href, say, { done, kind = '' } = {}, inside) => {
+    const words = [h('span', { className: 'num', 'aria-hidden': 'true' }, done ? '✓' : n), h('span', {}, h('strong', {}, t), h('span', { className: 'say' }, say))];
+    return h('li', { className: `stage ${done ? 'done' : ''} ${kind}` }, href ? h('a', { href, 'aria-current': on === n ? (inside ? 'true' : 'page') : null }, words) : h('span', { className: 'shut' }, words), inside);
+  };
+  const sub = (s) => h('li', { className: s.work ? 'work' : s === at ? 'you' : '' }, h('a', { href: link(s.page), 'aria-current': s.page === page ? 'page' : null }, h('span', { 'aria-hidden': 'true' }, s.done ? '✓' : ''), h('span', {}, s.t, !s.done && h('span', { className: 'say' }, s.say))));
+  const flow = h('ol', { className: 'flow', 'aria-label': 'This trip, step by step' },
+    stage(1, 'Set-up', link('setup'), ready() ? 'Photos, places and marks' : 'Once per trip', { done: ready() }, (on === 1 || !ready()) && h('ul', { className: 'subs' }, steps.filter((s) => s.page !== 'ideas' || !ready()).map(sub))),
+    stage(2, 'Themes', ready() && link('themes'), !ready() ? 'After set-up' : more ? `${list.length ? `${list.length} picked, ${more} more` : more} to choose from` : 'Write your own, or ask for more'),
+    stage(3, 'Albums', list.length > 0 && link('home'), !list.length ? 'Pick a theme to start one' : yours ? `${yours} waiting for you` : count(list.length, 'album'), { kind: yours ? 'yours' : '' }, list.length > 0 && h('ul', { className: 'items' }, list.map(albumItem))),
+    stage(4, 'Finish the trip', link('finish'), S.done.finish ? 'The originals are in the Bin' : 'Once your albums are in Lightroom', { done: !!S.done.finish }));
+  flow.style.setProperty('--albums', list.length);
+  return flow;
+}
 
 // ---- status ----
 // One place, always there, that says what the tool is doing for you, how far it is, and what has to wait for it.
@@ -1069,16 +1085,15 @@ function readyHere(p, photos) {
     : h('strong', {}, `✓ ${all === album.total ? `All ${all} photos are ready` : 'These photos are ready'}, so Lightroom starts right away.`));
 }
 function panel(page) {
-  const box = $('side'), y = box.scrollTop, setup = SETUP.includes(page), list = page === 'trips' ? [] : albumsNow();
+  const box = $('side'), spots = () => [box, box.querySelector('.flow'), box.querySelector('.items'), box.querySelector('#status')], at = spots().map((x) => x?.scrollTop ?? 0);
   box.hidden = page === 'trips' || folded();
   document.body.classList.toggle('panelled', !box.hidden);
   if (box.hidden) return box.replaceChildren();
-  box.setAttribute('aria-label', setup ? 'Set-up' : 'Albums');
-  box.replaceChildren(h('div', { className: 'who' }, h('div', {}, h('h2', {}, S.trip.name), h('a', { href: '#trips', className: 'soft' }, 'All trips')), h('button', { id: 'fold', className: 'small', onclick: () => fold(true) }, 'Hide')), statusBox(),
-    ...(setup ? [h('p', { className: 'small quiet' }, 'You do this once per trip.'), h('ol', { className: 'items' }, setupSteps().map(setupItem)), (ready() || list.length > 0) && h('a', { className: 'btn', href: ready() ? link('home') : stepLink(list[0], standing(list[0]).at) }, 'Back to your albums')]
-      : [!ready() && h('a', { className: 'btn main', href: link('setup') }, 'Carry on with set-up'), list.length ? h('ul', { className: 'items' }, list.map(albumItem)) : h('p', { className: 'quiet' }, 'No albums yet. Pick a theme to start one.'),
-        h('div', { className: 'ways' }, ready() && h('a', { className: 'btn', href: link('themes'), 'aria-current': page === 'themes' ? 'page' : null }, list.length ? 'Start another album' : 'Start an album'), ready() && h('a', { className: 'soft', href: link('places') }, 'Set-up: places and marks'), h('a', { className: 'soft', href: link('finish') }, 'Finish the trip'))]).filter(Boolean));
-  box.scrollTop = y;
+  box.setAttribute('aria-label', 'This trip');
+  box.replaceChildren(h('div', { className: 'who' }, h('div', {}, h('h2', {}, S.trip.name), h('a', { href: '#trips', className: 'soft' }, 'All trips')), h('button', { id: 'fold', className: 'small', onclick: () => fold(true) }, 'Hide')), tripFlow(page), statusBox());
+  spots().forEach((x, i) => { if (x) x.scrollTop = at[i]; });
+  // On a new page, where you are has to be in view, also far down a long list of albums.
+  if (panel.at !== location.hash) { panel.at = location.hash; [...box.querySelectorAll('.flow [aria-current]')].at(-1)?.scrollIntoView({ block: 'nearest', behavior: 'instant' }); }
 }
 /** The status in a few words, for when the panel is hidden. */
 function jobWords() {
@@ -1094,7 +1109,7 @@ function jobWords() {
 /** The top of the page: the album's five steps, and a way back to the panel when it is hidden. */
 function header(page) {
   const p = ALBUM[page] && album_(), hidden = page !== 'trips' && folded(), done = p && passed(p), now = hidden && jobWords();
-  $('nav').replaceChildren(...[hidden && h('button', { id: 'unfold', className: 'small', onclick: () => fold(false) }, SETUP.includes(page) ? 'Show set-up' : 'Show albums'), p && h('h1', {}, p.title),
+  $('nav').replaceChildren(...[hidden && h('button', { id: 'unfold', className: 'small', onclick: () => fold(false) }, 'Show trip'), p && h('h1', {}, p.title),
     p && h('ol', { className: 'five', 'aria-label': 'Steps of this album' }, STEPS.map((t, i) => h('li', {}, h('a', { href: stepLink(p, i + 1), className: done[i] ? 'done' : '', 'aria-current': ALBUM[page] === i + 1 ? 'step' : null }, h('span', { 'aria-hidden': 'true' }, done[i] ? '✓' : i + 1), t)))),
     now && h('button', { id: 'jobsay', className: `plain small ${now.busy ? 'machine' : ''}`, onclick: () => fold(false) }, now.say)].filter(Boolean));
   const five = document.querySelector('.five'), on = five?.querySelector('[aria-current]'); if (on) five.scrollLeft = on.offsetLeft + on.offsetWidth - five.offsetLeft - five.clientWidth + 20;
