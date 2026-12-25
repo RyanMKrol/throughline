@@ -758,13 +758,14 @@ function shortTools(p) {
   box?.replaceChildren(...[h('span', { id: 'kept', className: n ? '' : 'quiet' }, n ? `${n} on your shortlist` : 'Nothing on your shortlist yet'), putBack(p),
     all ? n > 0 && h('a', { className: 'btn main', href: shortLink(p) }, 'Compare my shortlist') : h('a', { className: 'btn', href: filmLink(p) }, 'All the films'), !all && n > 0 && h('a', { className: 'btn main', href: wholeLink(p) }, 'See the whole album in these')].filter(Boolean));
 }
-/** Films taken off on the shortlist page, latest last. Kept while the tab is open, so an update doesn't lose them. */
+/** Films taken off on the shortlist and whole-album pages, latest last. Kept while the tab is open, so an update doesn't lose them. */
 const offKey = (p) => `off-${S.trip.id}-${p.id}`;
-const takenOff = (p) => { try { return (JSON.parse(sessionStorage.getItem(offKey(p))) ?? []).filter((id) => !p.album.previews.kept.includes(id) && filmsMade(p).some((l) => l.id === id)); } catch { return []; } };
+const takenOff = (p) => { try { return (JSON.parse(sessionStorage.getItem(offKey(p))) ?? []).filter((id) => !p.album.previews.kept.includes(id) && (where().page === 'whole' ? S.looks : filmsMade(p)).some((l) => l.id === id)); } catch { return []; } };
 const setTakenOff = (p, ids) => { try { sessionStorage.setItem(offKey(p), JSON.stringify(ids)); } catch { /* private window */ } };
+const takeOff = (p, l) => { setTakenOff(p, [...takenOff(p).filter((id) => id !== l.id), l.id]); return changeFilm('film-keep', { proposal: p.id, look: l.id, keep: false }); };
 function putBack(p) {
-  const off = where().page === 'shortlist' ? takenOff(p) : [], last = S.looks.find((l) => l.id === off.at(-1));
-  return last && h('button', { onclick: async () => { if (!await changeFilm('film-keep', { proposal: p.id, look: last.id, keep: true })) return; document.querySelector(`[data-look="${last.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'instant' }); filmView.go?.(last.id); } }, `Undo: put back ${lookName(last)}`);
+  const whole = where().page === 'whole', off = whole || where().page === 'shortlist' ? takenOff(p) : [], last = S.looks.find((l) => l.id === off.at(-1));
+  return last && h('button', { 'data-undo': last.id, onclick: async () => { if (whole) wholeFilm = last.id; if (!await changeFilm('film-keep', { proposal: p.id, look: last.id, keep: true })) return; document.querySelector(`[data-look="${last.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'instant' }); filmView.go?.(last.id); } }, `Undo: put back ${lookName(last)}`);
 }
 /** After the rows change size: asks for the larger pictures once they are needed, and gives the outline its place. */
 function fit() {
@@ -821,8 +822,8 @@ function paintFilm(box, p, l) {
 }
 function filmButtons(p, l) {
   const kept = p.album.previews.kept.includes(l.id), using = p.album.film === lookName(l);
-  if (where().page === 'whole') return [kept && h('button', { 'aria-label': `Take ${lookName(l)} off the shortlist`, onclick: () => changeFilm('film-keep', { proposal: p.id, look: l.id, keep: false }) }, 'Take off'), useFilm(p, l, using)].filter(Boolean);
-  const keep = where().page === 'shortlist' ? h('button', { 'aria-label': `Take ${lookName(l)} off`, onclick: () => { setTakenOff(p, [...takenOff(p), l.id]); changeFilm('film-keep', { proposal: p.id, look: l.id, keep: false }); } }, 'Take off')
+  if (where().page === 'whole') return [kept && h('button', { 'aria-label': `Take ${lookName(l)} off the shortlist`, onclick: () => takeOff(p, l) }, 'Take off'), useFilm(p, l, using)].filter(Boolean);
+  const keep = where().page === 'shortlist' ? h('button', { 'aria-label': `Take ${lookName(l)} off`, onclick: () => takeOff(p, l) }, 'Take off')
     : h('button', { ariaPressed: String(kept), onclick: () => changeFilm('film-keep', { proposal: p.id, look: l.id, keep: !kept }) }, kept ? 'On my shortlist' : 'Shortlist');
   return [keep, useFilm(p, l, using)].filter(Boolean);
 }
@@ -892,7 +893,7 @@ function wholePage() {
   wholeAt = Math.min(wholeAt, Math.max(0, w.photos.length - 1));
   const live = filmJob(p, 'whole') && making_(), at = waiting().findIndex((q) => q.album === p.id && q.kind === 'whole'), wait = at >= 0, broke = queue.items.find((q) => q.album === p.id && q.kind === 'whole' && q.problem);
   const words = (n, x) => `${count(x.pictures, 'picture')}, about ${count(x.mins, 'minute')}`, add = asked_() ? 'Add to the queue' : 'Make them';
-  if (!looks.length || !w.photos.length) return show(h('p', {}, !p.album.shots.length ? 'Choose some photos for this album first.' : 'Shortlist the films you like first. Then Lightroom can put them on every photo here, so you can compare the album from start to end.'), h('a', { className: 'btn main', href: p.album.shots.length ? filmLink(p) : albumLink(p) }, p.album.shots.length ? 'Compare films' : 'Choose photos'));
+  if (!looks.length || !w.photos.length) return show(h('p', {}, !p.album.shots.length ? 'Choose some photos for this album first.' : 'Shortlist the films you like first. Then Lightroom can put them on every photo here, so you can compare the album from start to end.'), h('div', { className: 'row' }, h('a', { className: 'btn main', href: p.album.shots.length ? filmLink(p) : albumLink(p) }, p.album.shots.length ? 'Compare films' : 'Choose photos'), putBack(p)));
   const box = live ? [h('p', { className: 'state-line' }, 'Lightroom is making the whole album. You can work on another one.'), progress(filming), h('button', { onclick: () => load().then(draw) }, 'Show the ones made so far')]
     : wait ? [h('p', { className: 'state-line' }, `${at ? `${nth(at + 1)} in the queue` : 'Next in the queue'}, in ${count(waiting()[at].looks.length, 'film')}. ${queue.held ? 'The queue has stopped.' : 'It starts by itself.'}`), queue.held && h('p', { className: 'warn' }, queue.held),
       h('div', { className: 'row' }, queue.held && h('button', { className: 'main', onclick: () => queued({}) }, 'Try again'), makeNow(waiting()[at]), h('button', { onclick: () => queued({ remove: waiting()[at].id }) }, 'Take out of the queue'))]
@@ -901,7 +902,7 @@ function wholePage() {
       readyHere(p, w.photos), h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => enqueue(p, looks) }, add), looks.length > 1 && just?.pictures > 0 && h('button', { onclick: () => enqueue(p, [own]) }, `Only ${p.album.film} (${words([own], just)})`))] : null;
   const anything = w.photos.some((x) => x.done.length), side = wholeSide && looks.length > 1, flip = (on) => { wholeSide = on; remember('whole-side', on ? 'on' : 'off'); draw(); };
   show(h('p', { className: 'quiet' }, 'For choosing a film. These are previews with only the brightness evened out, not finished photos. The edit is still yours to do in Lightroom.'), box && h('div', { className: 'found' }, box),
-    anything && [h('div', { className: 'row tools' }, looks.length > 1 && h('div', { className: 'row', role: 'group', 'aria-label': 'Show' }, h('button', { ariaPressed: String(!side), onclick: () => flip(false) }, 'One film'), h('button', { ariaPressed: String(side), onclick: () => flip(true) }, 'Side by side')), !side && filmTabs(looks), offSwitch(), !side && h('span', { id: 'wholeuse', className: 'row' })),
+    anything && [h('div', { className: 'row tools' }, looks.length > 1 && h('div', { className: 'row', role: 'group', 'aria-label': 'Show' }, h('button', { ariaPressed: String(!side), onclick: () => flip(false) }, 'One film'), h('button', { ariaPressed: String(side), onclick: () => flip(true) }, 'Side by side')), !side && filmTabs(looks), offSwitch(), putBack(p), !side && h('span', { id: 'wholeuse', className: 'row' })),
       side ? sideBySide(p, w) : oneFilm(p, w)]);
   setWhole(wholeFilm); fit();
 }
