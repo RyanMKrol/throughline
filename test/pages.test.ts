@@ -59,6 +59,12 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   await page.evaluate("localStorage.setItem('panel', 'on')"); await page.reload();
   assert.equal(wrong.join('\n'), '');
 
+  // On the whole-album page, films taken off come back one by one, latest first, also once none are left.
+  const undo = page.locator('main [data-undo]'), kept = () => pickerState(db, run).proposals.find((p) => p.id === proposal)!.album!.previews.kept.length, all = kept(), settled = async (n: number) => { for (let i = 0; i < 60 && kept() !== n; i++) await page.waitForTimeout(50); assert.equal(kept(), n); };
+  await page.setViewportSize({ width: 1530, height: 900 }); await page.goto(`${at}#whole/${run}/${proposal}`); await page.reload(); await page.getByRole('button', { name: 'One film' }).click(); assert.equal(await undo.count(), 0);
+  for (let n = all - 1; n >= 0; n--) { await page.locator('main').getByRole('button', { name: /off the shortlist$/ }).first().click(); await settled(n); await page.locator(`main [data-undo]`).waitFor(); }
+  await page.getByText('Shortlist the films you like first.').waitFor(); for (let n = 1; n <= all; n++) { const last = await undo.getAttribute('data-undo'); await undo.click(); await settled(n); await page.waitForFunction(`document.querySelector('main [data-undo]')?.dataset.undo !== '${last}'`); } assert.equal(await undo.count(), 0);
+
   // How far the photos are with being ready for films, in every state it can be in, beside a step of Claude's and film previews that run at the same time.
   const now = { state: 'running', trip: run, name: 'A trip', started: new Date().toISOString(), logs: '', error: '', done: 3, total: 9 };
   let mock: any = {};
