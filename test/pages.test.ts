@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import sharp from 'sharp';
-const { openDb, runShots } = await import('../src/db.ts');
+const { finishStage, openDb, runShots } = await import('../src/db.ts');
 const { Log } = await import('../src/log.ts');
 const { act, pickerState, rev } = await import('../src/picker.ts');
 const { filmPath, keepFilm } = await import('../src/previews.ts');
@@ -59,11 +59,20 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   await page.evaluate("localStorage.setItem('panel', 'on')"); await page.reload();
   assert.equal(wrong.join('\n'), '');
 
+  // The side panel shows the trip itself, the same on every page, so every part of it can be reached from every other.
+  const flow = page.locator('#side .flow'), spot = (hasText: RegExp) => flow.locator('[aria-current=page]', { hasText }).waitFor(), press = async (name: RegExp, to: string) => { await flow.getByRole('link', { name }).click(); await page.waitForURL((u: URL) => u.hash.startsWith(to)); };
+  const asWas = (db.prepare('SELECT stages FROM run WHERE id = ?').get(run) as { stages: string }).stages; finishStage(db, run, 'suggest');
+  await page.setViewportSize({ width: 1530, height: 900 }); await page.goto(`${at}#films/${run}/${proposal}`); await page.reload();
+  assert.deepEqual((await flow.locator('.stage > :first-child strong').allInnerTexts()), ['Set-up', 'Themes', 'Albums', 'Finish the trip']); await press(/Themes/, '#themes'); await page.locator('main h1', { hasText: 'Themes' }).first().waitFor(); await spot(/Themes/);
+  await press(/Set-up/, '#'); await flow.locator('.subs').waitFor(); await press(/Mark what you like/, '#mark'); await spot(/Mark what you like/); await press(/Finish the trip/, '#finish'); await spot(/Finish/); await press(/Albums/, '#'); await page.waitForSelector('.five'); assert.equal(await flow.locator('.item [aria-current]').count(), 1);
+  // Before Claude's themes may be seen, the panel doesn't lead to them or say how many there are.
+  db.prepare('UPDATE run SET stages = ? WHERE id = ?').run(asWas, run); await page.reload(); await flow.getByText('After set-up').waitFor(); assert.equal(await flow.getByRole('link', { name: /Themes/ }).count(), 0);
+
   // On the whole-album page, films taken off come back one by one, latest first, also once none are left.
   const undo = page.locator('main [data-undo]'), kept = () => pickerState(db, run).proposals.find((p) => p.id === proposal)!.album!.previews.kept.length, all = kept(), settled = async (n: number) => { for (let i = 0; i < 60 && kept() !== n; i++) await page.waitForTimeout(50); assert.equal(kept(), n); };
   await page.setViewportSize({ width: 1530, height: 900 }); await page.goto(`${at}#whole/${run}/${proposal}`); await page.reload(); await page.getByRole('button', { name: 'One film' }).click(); assert.equal(await undo.count(), 0);
   for (let n = all - 1; n >= 0; n--) { await page.locator('main').getByRole('button', { name: /off the shortlist$/ }).first().click(); await settled(n); await page.locator(`main [data-undo]`).waitFor(); }
-  await page.getByText('Shortlist the films you like first.').waitFor(); for (let n = 1; n <= all; n++) { const last = await undo.getAttribute('data-undo'); await undo.click(); await settled(n); await page.waitForFunction(`document.querySelector('main [data-undo]')?.dataset.undo !== '${last}'`); } assert.equal(await undo.count(), 0);
+  await page.getByText('Shortlist the films you like first.').waitFor(); for (let n = 1; n <= all; n++) { const last = await undo.getAttribute('data-undo'); await undo.click(); await settled(n); await page.locator(`main [data-undo="${last}"]`).waitFor({ state: 'detached' }); } assert.equal(await undo.count(), 0);
 
   // How far the photos are with being ready for films, in every state it can be in, beside a step of Claude's and film previews that run at the same time.
   const now = { state: 'running', trip: run, name: 'A trip', started: new Date().toISOString(), logs: '', error: '', done: 3, total: 9 };
@@ -214,6 +223,7 @@ const CHECK = `async ([size, place, over]) => {
     if (!seen(x)) continue;
     const r = box(x);
     if (x.closest('#side') && r.bottom > innerHeight) continue; // the panel scrolls
+    if (['#side .items', '#side .flow', '#side #status'].some((q) => { const part = x.closest(q); if (!part) return false; const b = box(part); return r.top < b.top - 1 || r.bottom > b.bottom + 1; })) continue; // and so do its parts
     if (x.scrollWidth > x.clientWidth + 1 && !x.matches('select')) out.push(name(x) + ' has text cut off');
     if (r.left < 0 || r.right > innerWidth) out.push(name(x) + ' is cut off');
     if (r.top < innerHeight) for (const [px, py] of [[.5, .5], [.1, .2], [.9, .2], [.1, .8], [.9, .8]]) {
