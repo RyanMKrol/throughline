@@ -149,7 +149,18 @@ const failed = (j = job) => j && !live(j) && j.state !== 'done';
 async function ask(step, more) { const p = await post('plan', { step, ...more }); if (p) { asking = { step, ...more, ...p }; draw(); } }
 async function start(step, more) { const r = await post('run', { step, ...more }); if (r) { job = r.job ?? job; filming = r.filming ?? filming; copy = r.copy ?? copy; queue = r.queue ?? queue; asking = null; follow(); draw(); } return r; }
 async function album(action) { const s = await post('album', { action, rev: S.rev }); if (s) { S = s; draw(); } return s; }
-async function place(edit) { const s = await post('place', { edit }); if (s) { S = s; draw(); } return s; }
+async function place(edit) {
+  const was = placesDone(), s = await post('place', { edit });
+  if (s) { S = s; draw(); if (!was && ['confirm', 'name'].includes(edit.do)) afterPlaces(); }
+  return s;
+}
+const placesDone = () => setupSteps().find((s) => s.page === 'places').done;
+/** Confirming the last place finishes that step, so the next one opens. Coming back to change something later doesn't move you on. */
+function afterPlaces() {
+  const next = setupSteps().find((s) => !s.done);
+  if (!placesDone() || ready() || !next || where().page !== 'places') return;
+  location.hash = link(next.page); // no message: it would cover the buttons there, and the panel ticks the step off
+}
 
 // ---- photo viewer ----
 /** One photo, as large as the window. On an album page it can also be chosen from here. */
