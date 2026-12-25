@@ -10,7 +10,7 @@ import { runShots, type Db } from '../db.ts';
 import { fingerprint, RAW, writeAtomic } from '../images.ts';
 import type { Log } from '../log.ts';
 import { findLooks, saveLooks, type Look } from '../looks.ts';
-import { catalogPath, filmPath, filmState, rawPath, showing, wholeState } from '../previews.ts';
+import { askedShots, catalogPath, filmPath, filmState, rawPath, showing, wholeState } from '../previews.ts';
 import { Refused } from '../refused.ts';
 
 /** How the app reaches Lightroom, so tests can stand in for it. */
@@ -66,8 +66,8 @@ export async function roomFor(bytes: number): Promise<string | undefined> {
   return free !== null && free < need ? `This Mac has ${(free / 1e9).toFixed(1)} GB free, and making previews needs about ${(need / 1e9).toFixed(1)} GB. Free some space first.` : undefined;
 }
 
-/** Every film on the album's three photos or, when some films are named, just those on all of its photos. */
-export async function planFilms(db: Db, runId: number, proposal: number, only?: string[]): Promise<FilmPlan> {
+/** Every film on the album's three photos or, when some films are named, just those on all of its photos. Photos standing in wait for its own, unless it is `early`. */
+export async function planFilms(db: Db, runId: number, proposal: number, only?: string[], early = false): Promise<FilmPlan> {
   const a = db.prepare('SELECT a.id, p.title FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.id = ? AND p.run_id = ?').get(proposal, runId) as { id: number; title: string } | undefined;
   if (!a) throw new Refused('That album is no longer picked.');
   const all = await findLooks(), found = only ? all.filter((l) => only.includes(l.id)) : all;
@@ -77,7 +77,8 @@ export async function planFilms(db: Db, runId: number, proposal: number, only?: 
   if (!(only ? chosen : showing(db, proposal, chosen, shots)).length) return { ...plan, problem: 'Choose some photos for this album first.' };
   if (all.length && !found.length) return { ...plan, problem: only!.length ? 'Those films are no longer in your pack.' : 'Shortlist some films first.' };
   if (!found.length) return { ...plan, problem: `No RNI film profiles were found on this Mac. Looked in ${config.lightroom.packFolders.join(', ')}.` };
-  for (const p of only ? wholeState(db, chosen, shots, found.map((l) => l.id)).photos : filmState(db, proposal, chosen, shots).photos) {
+  const asked = only || early ? [] : askedShots(db, proposal, chosen, shots);
+  for (const p of only ? wholeState(db, chosen, shots, found.map((l) => l.id)).photos : filmState(db, proposal, chosen, shots).photos.filter((x) => early || asked.includes(x.shot))) {
     const f = original(db, p, shots.get(p.shot)!.name);
     if ('missing' in f) return { ...plan, problem: `${f.missing} is missing. If you moved it, read the photos again.` };
     plan.photos.push({ ...f, todo: found.map((l) => l.id).filter((id) => !p.done.includes(id) || !existsSync(filmPath(p.photo, id))) });
@@ -138,8 +139,8 @@ export async function withLightroom(log: Log, lr: Lightroom, work: (send: Send) 
 }
 
 /** Has Lightroom put every film in the pack on the album's three photos, or the films named on all of them. Claude is not used. */
-export async function films(db: Db, log: Log, runId: number, proposal: number, lr: Lightroom = classic, only?: string[]): Promise<void> {
-  const plan = await log.stage('read the film pack', () => planFilms(db, runId, proposal, only));
+export async function films(db: Db, log: Log, runId: number, proposal: number, lr: Lightroom = classic, only?: string[], early = false): Promise<void> {
+  const plan = await log.stage('read the film pack', () => planFilms(db, runId, proposal, only, early));
   if (plan.problem) throw new Error(plan.problem);
   const total = toMake(plan);
   log.event('films-found', { films: plan.looks.length, photos: plan.photos.map((p) => p.name), toMake: total, notReady: plan.photos.filter((p) => !p.ready).length });

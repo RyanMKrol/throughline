@@ -651,12 +651,20 @@ async function turn(q, to) {
 /** On the album's own page: its turn is up, whatever is being made. */
 const makeNow = (q) => !queue.held && !queue.yielding && h('button', { onclick: () => turn(q, 'now') }, 'Make it now');
 async function enqueue(p, looks) { const r = await start('films', { album: p.id, looks }), at = waiting().findIndex((q) => q.album === p.id && q.kind === (looks ? 'whole' : 'three')); if (r && at >= 0) toast(`${p.title} is ${at ? `${nth(at + 1)} in the queue` : 'next in the queue'}.`); }
+/** Opening an album's films, or choosing the photos for them, asks for what its own photos still lack. It then goes before the background work. */
+async function openFilms() {
+  const p = where().page === 'films' && album_(); if (!p || p.state === 'posted' || p.album.film || !p.album.previews.photos.some((x) => !x.stand && x.done.length + x.failed.length < S.looks.length)) return;
+  const at = location.hash, s = await post('film-open', { proposal: p.id });
+  if (s && at === location.hash) { S = s; job = s.job; filming = s.filming; queue = s.queue; follow(); }
+}
 /** The top of the film step: which photos the films go on, and whether previews are not made, being made or ready. */
 function filmPanel(p, a) {
   const v = a.previews, locked = p.state === 'posted', live = filmJob(p) && making_(), plan = asking?.step === 'films' && asking.album === p.id && asking, more = { album: p.id };
   const stand = v.photos.filter((x) => x.stand).length, soon = !live && ahead().items.some((x) => x.album === p.id) && !ahead().problem, left = ahead().left.find((x) => x.album === p.id && x.problem);
   const at = waiting().findIndex((q) => q.album === p.id && q.kind === 'three'), wait = at >= 0, broke = queue.items.find((q) => q.album === p.id && q.kind === 'three' && q.problem), pick = picking(p);
-  const said = live && early_() ? 'Previews are being made in the background. Look at the finished ones now, or carry on choosing photos.' : live ? 'Previews are being made in Lightroom. Look at the finished ones now, or work on another album.'
+  const own = v.photos.length - stand, yours = own > 0 && stand > 0 && v.photos.every((x) => x.stand || x.done.length + x.failed.length >= S.looks.length); // your photos are done, and only those standing in are left
+  const said = yours && (live || soon) ? `Your ${own === 1 ? 'photo is' : `${own} photos are`} ready to compare. The ${stand === 1 ? 'one' : count(stand, 'photo')} standing in ${stand === 1 ? 'follows' : 'follow'} in the background.`
+    : live && early_() ? 'Previews are being made in the background. Look at the finished ones now, or carry on choosing photos.' : live ? `Previews of ${own && stand ? 'the photos you chose' : own ? 'your photos' : 'these photos'} are being made in Lightroom now. Look at the finished ones, or work on another album.`
     : wait ? `${at ? `${nth(at + 1)} in the queue` : 'Next in the queue'} for film previews. ${queue.held ? 'The queue has stopped.' : 'It starts by itself. You can work on another album.'}`
     : !v.photos.length ? 'No previews yet. Choose some photos for this album first.'
     : v.status === 'ready' ? `${count(S.looks.length, 'film')} on ${count(v.photos.length, 'photo')}, ready to compare.`
@@ -669,7 +677,7 @@ function filmPanel(p, a) {
   return h('div', { className: 'found first' }, h('p', { className: 'state-line' }, said), live && progress(filming), broke ? ending({ state: 'stopped', error: broke.problem, logs: broke.logs }) : left && !live && !wait && !plan ? ending({ state: 'stopped', error: left.problem, logs: left.logs }) : filmJob(p) && !filming.early && failed(filming) && !plan && !wait && ending(filming),
       wait && queue.held && h('p', { className: 'warn' }, queue.held),
       v.photos.length > 0 && (pick ? tryOn(p, a) : [h('div', { className: 'three' }, v.photos.map((x) => h('div', {}, img(x.shot, 360)))),
-        h('p', { className: 'small quiet' }, stand ? standInWords(v, stand) : v.photos.every((x) => v.suggested.includes(x.shot)) ? 'Suggested because they differ most in light and colour. ' : 'The films go on these. ', swap)]),
+        h('p', { className: 'small quiet' }, stand ? `${standInWords(v, stand)}${own && !yours && live && !early_() ? ` ${stand === 1 ? 'It is' : 'They are'} done after yours.` : ''}` : v.photos.every((x) => v.suggested.includes(x.shot)) ? 'Suggested because they differ most in light and colour. ' : 'The films go on these. ', swap)]),
       !live && !wait && !pick && v.status !== 'ready' && readyHere(p, v.photos),
       plan && [plan.lines.map((l) => h('p', { className: 'lines' }, l)), plan.problem && h('p', { className: 'warn' }, plan.problem)],
       !pick && h('div', { className: 'row' }, plan ? [!plan.problem && h('button', { className: 'main', onclick: () => enqueue(p) }, 'Go ahead'), h('button', { onclick: () => { asking = null; draw(); } }, plan.problem ? 'Close' : 'Cancel')]
@@ -691,7 +699,7 @@ const names = (now) => { const all = S.looks.length ? S.looks.map(lookName) : S.
 function tryOn(p, a) {
   const want = a.previews.photos.length, full = trying.shots.length >= want, set = (shots) => { trying.shots = shots; draw(); };
   return [h('p', {}, `Choose ${want} photos to see the films on. ${trying.shots.length} of ${want} chosen.`, full && h('span', { className: 'quiet' }, ' Press one to take it out first.')),
-    h('div', { className: 'row' }, h('button', { className: 'main', disabled: !full, onclick: async () => { const s = await post('film-photos', { proposal: p.id, shots: trying.shots }); if (s) { S = s; trying = null; draw(); } } }, 'Use these photos'), h('button', { onclick: () => set([...a.previews.suggested]) }, `Suggest ${want}`), h('button', { onclick: () => { trying = null; draw(); } }, 'Cancel')),
+    h('div', { className: 'row' }, h('button', { className: 'main', disabled: !full, onclick: async () => { const s = await post('film-photos', { proposal: p.id, shots: trying.shots }); if (s) { S = s; trying = null; await openFilms(); draw(); } } }, 'Use these photos'), h('button', { onclick: () => set([...a.previews.suggested]) }, `Suggest ${want}`), h('button', { onclick: () => { trying = null; draw(); } }, 'Cancel')),
     h('div', { className: 'tryon', 'data-keep': 'tryon' }, trying.order.filter((s) => a.shots.includes(s)).map((s) => { const at = trying.shots.indexOf(s); return h('button', { className: 'ph', ariaPressed: String(at >= 0), disabled: at < 0 && full, 'aria-label': `${at < 0 ? 'Use' : 'Take out'} ${info(s).name}`, onclick: () => set(at < 0 ? [...trying.shots, s] : trying.shots.filter((x) => x !== s)) }, img(s, 360), at >= 0 && h('span', { className: 'badge' }, at + 1)); })),
     a.previews.made > 0 && h('p', { className: 'small quiet' }, 'Previews are kept for each photo, so only a new photo needs making.')];
 }
@@ -1117,10 +1125,10 @@ let filmSpot = null; // where you were among all the films, for when you come ba
 addEventListener('hashchange', async () => {
   if (draw.at?.startsWith('#films/')) filmSpot = { hash: draw.at, at: filmAt() };
   takeFilms(false); trying = null; drawer = false;
-  await load(); draw();
+  await load(); await openFilms(); draw();
   if (filmSpot?.hash === location.hash) goToFilm(filmSpot.at);
 });
-load().then(() => { draw(); backToFilm(); }, () => { main.textContent = 'The tool is not running. Start it with: npm run albums -- serve'; });
+load().then(openFilms).then(() => { draw(); backToFilm(); }, () => { main.textContent = 'The tool is not running. Start it with: npm run albums -- serve'; });
 
 // ---- updates ----
 // The tool updates itself. An open page loads again by itself when you come back to it, and offers to before that.

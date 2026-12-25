@@ -3,11 +3,11 @@ import { getRun, runShots, stagesDone, type Db } from './db.ts';
 import type { Job, Jobs } from './jobs.ts';
 import { findLooks, saveLooks } from './looks.ts';
 import { pool } from './picker.ts';
-import { contrasting, filmState, isSetUp, looksFound, setFilmPhotos, standIns } from './previews.ts';
+import { contrasting, filmState, isSetUp, lacks, looksFound, setFilmPhotos, standIns } from './previews.ts';
 import type { FilmQueue } from './queue.ts';
 import type { Preparer } from './ready.ts';
 
-interface Want { album: number; title: string; trip: number; shots: number[]; chosen: number[]; missing: boolean; settled: boolean }
+interface Want { album: number; title: string; trip: number; shots: number[]; chosen: number[]; missing: boolean; own: boolean; settled: boolean }
 const same = (a: number[] = [], b: number[] = []) => a.length === b.length && a.every((x) => b.includes(x));
 /** What a run says when Lightroom was quit in the middle of it. */
 const quit = (job: Job) => job.state !== 'done' && job.error.endsWith(' was closed.');
@@ -53,7 +53,7 @@ export class Early {
         if (more.length > stand.length) this.db.prepare('INSERT INTO film_early (proposal_id, stand) VALUES (?,?) ON CONFLICT DO UPDATE SET stand = excluded.stand').run(r.album, JSON.stringify(more));
       }
       const v = filmState(this.db, r.album, chosen, byId, looks), shots = v.photos.map((p) => p.shot);
-      if (shots.length) out.push({ album: r.album, title: r.title, trip: r.trip, shots, chosen, missing: v.status !== 'ready', settled: !chosen.length || Date.now() - (this.changed.get(r.album) ?? 0) >= config.lightroom.settleMs });
+      if (shots.length) out.push({ album: r.album, title: r.title, trip: r.trip, shots, chosen, missing: v.status !== 'ready', own: v.photos.some((p) => !p.stand && lacks(p, looks)), settled: !chosen.length || Date.now() - (this.changed.get(r.album) ?? 0) >= config.lightroom.settleMs });
     }
     return out;
   }
@@ -72,6 +72,17 @@ export class Early {
     // Settled on now, so choosing more photos doesn't change them. You still can.
     if (w.chosen.length >= config.lightroom.photos) setFilmPhotos(this.db, w.album, w.chosen, w.shots);
     this.lightroom.start({ step: 'films', trip: w.trip, name: getRun(this.db, String(w.trip)).name, album: w.album, title: w.title, kind: 'three', early: true, shots: w.shots });
+  }
+
+  /**
+   * You opened this album's films, so whatever its own photos lack is asked for now, and no longer background work. True when there is something to ask for.
+   * Not when you stopped it, when it failed, or when Lightroom was quit: then the page has a button for it.
+   */
+  opened(album: number): boolean {
+    const q = this.queue.list().find((x) => x.album === album && x.kind === 'three');
+    if (this.problem || this.queue.held) return false;
+    if (q) return !q.problem && this.queue.making(album, 'three'); // it may be on photos you have swapped since
+    return !!this.list().find((w) => w.album === album)?.own;
   }
 
   /** You are still choosing photos for these albums, so their previews wait until you have paused for a moment. */

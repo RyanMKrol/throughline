@@ -217,6 +217,28 @@ test('early: what you ask for goes first, and asking for the one being made make
   act(db, { do: 'unpick', album: album(T).id }, rev(db));
 });
 
+test('early: opening the films asks for your own photos, and leaves the ones standing in to the background', async () => {
+  start(); const spare = shots.slice(8, 12), T = theme(spare), { jobs, post, add } = await open(), show = () => post('film-open', { proposal: T }), choose = (shot: number) => post('album', { action: { do: 'add', album: album(T).id, shot }, rev: rev(db) }), on = () => new Set(jobs.current!.shots);
+  await pick(post, T); const stood = jobs.current!.shots!; await show(); assert.deepEqual([jobs.started, jobs.current!.early], [[T], true]); // nothing of yours to make
+  // Two chosen, while it is still on the photos standing in: yours go first, by themselves.
+  const other = spare.find((x) => !stood.includes(x))!, mine = [stood[0], other]; for (const s of mine) await choose(s);
+  await show(); assert.deepEqual(jobs.started, [T, T]); assert.ok(!jobs.current!.early); assert.deepEqual(on(), new Set(mine)); await show(); assert.deepEqual(jobs.started, [T, T]); // looking again changes nothing
+  // A third one, chosen while those are made, joins them.
+  await choose(stood[1]); await show(); assert.deepEqual(jobs.started, [T, T, T]); assert.deepEqual(on(), new Set([...mine, stood[1]])); assert.equal(queue().length, 1);
+  await post('album', { action: { do: 'remove', album: album(T).id, shot: stood[1] }, rev: rev(db) }); make(mine); jobs.end('done'); assert.deepEqual(queue(), []);
+  const was = config.lightroom.settleMs; (config.lightroom as any).settleMs = 0;
+  try {
+    await post('film-queue', {}); assert.equal(jobs.current!.early, true); assert.equal(on().size, 3); const n = jobs.started.length; await show(); assert.equal(jobs.started.length, n); assert.equal(jobs.current!.early, true); // only the one standing in is left
+    // Three of your own in the background: the same job becomes yours, without starting again.
+    await choose(spare.find((x) => !mine.includes(x) && x !== stood[1])!); await post('film-queue', {}); const m = jobs.started.length; assert.equal(jobs.current!.early, true); await show(); assert.equal(jobs.current!.early, false); assert.equal(jobs.started.length, m);
+    // After Stop, looking doesn't start it again. Asking does.
+    await post('stop', { films: true }); await show(); assert.equal(jobs.busy, false); await add(T); assert.equal(jobs.busy, true); jobs.end('stopped', { error: 'Lightroom said no' }); await show(); assert.equal(jobs.busy, false);
+    // Behind something else you asked for, it takes its turn.
+    db.exec('DELETE FROM film_queue; DELETE FROM film_early'); await add(A); await show(); assert.equal(jobs.current!.album, A); assert.deepEqual(queue().map((q) => q.id), [A, T]);
+  } finally { (config.lightroom as any).settleMs = was; }
+  act(db, { do: 'unpick', album: album(T).id }, rev(db)); db.exec('DELETE FROM film_queue'); jobs.end('interrupted');
+});
+
 test('early: it goes before getting photos ready, and Stop, a failure or quitting Lightroom is not argued with', async () => {
   start(); const T = theme(shots.slice(8, 12)), { jobs, post, add } = await open(); await post('ready', { on: true }); assert.deepEqual(jobs.started, ['ready']); await pick(post, T); assert.deepEqual(jobs.started, ['ready', T]);
   await post('stop', { films: true }); assert.deepEqual(jobs.started, ['ready', T, 'ready']); await add(T); assert.deepEqual(jobs.started, ['ready', T, 'ready', T]); jobs.end('stopped', { stage: 'put the films on the photos', error: 'Lightroom said no' });
