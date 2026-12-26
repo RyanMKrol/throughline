@@ -796,7 +796,7 @@ function putBack(p) {
 /** After the rows change size: asks for the larger pictures once they are needed, and gives the outline its place. */
 function fit() {
   if (!document.querySelector('.tools')) return;
-  main.style.setProperty('--tools', `${document.querySelector('.tools').offsetHeight}px`);
+  fitRows(); main.style.setProperty('--tools', `${document.querySelector('.tools').offsetHeight}px`);
   document.querySelectorAll('.filmwall .shots').forEach((row) => { const large = row.clientWidth / Math.max(1, row.children.length) * devicePixelRatio > 700; row.querySelectorAll('img').forEach((i) => { if (large && i.src.endsWith('/900')) i.src = i.src.replace(/900$/, '1620'); }); });
   const box = document.querySelector('.outline'), wall = document.querySelector('.filmwall'), row = wall?.querySelector('figure');
   if (box && row) { const gap = (wall.clientWidth - row.clientWidth) / 2, over = gap < 185; wall.style.setProperty('--clear', `${over ? Math.max(0, 122 - gap) : 0}px`); if (over !== box.classList.contains('over') || !box.dataset.set) { box.classList.toggle('over', over); box.open = !over; box.dataset.set = '1'; } }
@@ -909,7 +909,7 @@ function setWhole(l) {
 }
 const filmTabs = (looks) => h('div', { className: 'row filmtabs', role: 'group', 'aria-label': 'Film' }, looks.map((l, i) => h('button', { 'data-to-film': l, title: i < 9 ? `Press ${i + 1}` : '', onclick: () => setWhole(l) }, lookName(S.looks.find((x) => x.id === l)), i < 9 && looks.length > 1 && h('kbd', {}, i + 1))));
 
-/** The album as it would look in each film you are considering: as a post you swipe through, or every photo side by side. */
+/** The album as it would look in each film you are considering: as a post you swipe through, or a row for each film. */
 function wholePage() {
   const p = album_();
   if (!p) return location.replace(link('home'));
@@ -928,8 +928,8 @@ function wholePage() {
       readyHere(p, w.photos), h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => enqueue(p, looks) }, add), looks.length > 1 && just?.pictures > 0 && h('button', { onclick: () => enqueue(p, [own]) }, `Only ${p.album.film} (${words([own], just)})`))] : null;
   const anything = w.photos.some((x) => x.done.length), side = wholeSide && looks.length > 1, flip = (on) => { wholeSide = on; remember('whole-side', on ? 'on' : 'off'); draw(); };
   show(h('p', { className: 'quiet' }, 'For choosing a film. These are previews with only the brightness evened out, not finished photos. The edit is still yours to do in Lightroom.'), box && h('div', { className: 'found' }, box),
-    anything && [h('div', { className: 'row tools' }, looks.length > 1 && h('div', { className: 'row', role: 'group', 'aria-label': 'Show' }, h('button', { ariaPressed: String(!side), onclick: () => flip(false) }, 'One film'), h('button', { ariaPressed: String(side), onclick: () => flip(true) }, 'Side by side')), !side && filmTabs(looks), offSwitch(), putBack(p), !side && h('span', { id: 'wholeuse', className: 'row' })),
-      side ? sideBySide(p, w) : oneFilm(p, w)]);
+    anything && [h('div', { className: 'row tools' }, looks.length > 1 && h('div', { className: 'row', role: 'group', 'aria-label': 'Show' }, h('button', { ariaPressed: String(!side), onclick: () => flip(false) }, 'One film'), h('button', { ariaPressed: String(side), onclick: () => flip(true) }, 'All films')), side ? rowTools() : filmTabs(looks), offSwitch(), putBack(p), !side && h('span', { id: 'wholeuse', className: 'row' })),
+      side ? albumRows(p, w) : oneFilm(p, w)]);
   setWhole(wholeFilm); fit();
 }
 function oneFilm(p, w) {
@@ -937,11 +937,30 @@ function oneFilm(p, w) {
   const post = post45(p, list, { key: 'whole', start: wholeAt, draw: (s) => filmStack(of.get(s), w.looks), open: (i) => wholeView(p, i), moved: (i) => { wholeAt = i; document.querySelectorAll('.whole .overview .ph').forEach((b, k) => b.setAttribute('aria-current', String(k === i))); } });
   return h('div', { className: 'whole one' }, post, h('div', { className: 'overview' }, w.photos.map((x, i) => h('button', { className: 'ph', 'aria-label': `Show ${info(x.shot).name}`, 'aria-current': String(i === wholeAt), onclick: () => post.go(i) }, filmStack(x, w.looks, 360)))));
 }
-function sideBySide(p, w) {
-  const grid = h('div', { className: 'whole side2' }, h('div', { className: 'heads' }, w.looks.map((l) => { const look = S.looks.find((x) => x.id === l), using = p.album.film === lookName(look); return h('div', { className: using ? 'using' : '' }, h('strong', {}, lookName(look)), h('span', { className: 'row' }, filmButtons(p, look))); })),
-    w.photos.map((x, i) => h('div', { className: 'across' }, w.looks.map((l) => { const s = filmStack(x, [l], 900); s.querySelector('[data-film]:not(.without)').classList.add('stay'); return h('button', { className: 'ph', 'aria-label': `See ${info(x.shot).name} large in ${lookName(S.looks.find((y) => y.id === l))}`, onclick: () => { setWhole(l); wholeView(p, i); } }, s); }))));
-  grid.style.setProperty('--n', w.looks.length); return grid;
+/** A row for every film, with the whole album from left to right. All rows scroll sideways as one, so each photo stays under itself. */
+function albumRows(p, w) {
+  const row = (l) => {
+    const look = S.looks.find((x) => x.id === l), name = lookName(look);
+    return h('section', { className: p.album.film === name ? 'using' : '', 'aria-label': name, 'data-look': l }, h('div', { className: 'head' }, h('strong', {}, name), h('span', { className: 'row' }, filmButtons(p, look))),
+      h('div', { className: 'along' }, w.photos.map((x, i) => { const s = filmStack(x, [l], 900); s.querySelector('[data-film]:not(.without)').classList.add('stay'); return h('button', { className: 'ph', 'aria-label': `See ${info(x.shot).name} large in ${name}`, onclick: () => { setWhole(l); wholeView(p, i); } }, s); })));
+  };
+  const box = h('div', { className: 'whole rows', tabIndex: 0, role: 'group', 'aria-label': 'The whole album in each film', 'data-keep': `rows-${p.id}`, onscroll: () => markAlong() }, w.looks.map(row));
+  box.style.setProperty('--sum', w.photos.reduce((n, x) => n + info(x.shot).ratio, 0)); box.style.setProperty('--gaps', w.photos.length - 1); return box;
 }
+/** How tall the rows are: at the least, all of the album fits the width, unless that makes the photos too small to judge. */
+function fitRows() {
+  const box = document.querySelector('.rows'), size = $('size'); if (!box) return;
+  const all = (box.clientWidth - 8 - 6 * Number(box.style.getPropertyValue('--gaps'))) / Number(box.style.getPropertyValue('--sum')), least = Math.min(Math.max(all, 110), innerHeight * .45), most = Math.max(least, innerHeight * .75);
+  box.style.setProperty('--wide', `${box.clientWidth - 8}px`); box.style.setProperty('--h', `${Math.floor(least + (most - least) * size.value / 100)}px`); markAlong();
+}
+function markAlong() {
+  const box = document.querySelector('.rows'), on = $('along'), far = box.scrollWidth - box.clientWidth; if (!on) return;
+  on.hidden = far < 2; const [back, next] = on.children; back.disabled = box.scrollLeft < 2; next.disabled = box.scrollLeft > far - 2;
+}
+const slideRows = (d) => { const box = document.querySelector('.rows'); box.scrollBy({ left: d * box.clientWidth * .8, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }); };
+/** The size of the rows, and the way along an album that is wider than the window. */
+const rowTools = () => [h('label', { htmlFor: 'size' }, 'Size'), h('input', { type: 'range', id: 'size', min: 0, max: 100, value: remember('album-row') ?? 0, oninput: (e) => { remember('album-row', e.target.value); fitRows(); } }),
+  h('span', { id: 'along', className: 'row', hidden: true }, h('button', { 'aria-label': 'Earlier photos', onclick: () => slideRows(-1) }, '←'), h('button', { 'aria-label': 'Later photos', onclick: () => slideRows(1) }, '→'))];
 /** One photo as large as the window. The film can be changed here too. */
 function wholeView(p, at) {
   const box = $('big'), w = p.album.whole, last = w.photos.length - 1;

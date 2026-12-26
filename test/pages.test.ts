@@ -39,9 +39,9 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   const server = await serve(db, log, 0), browser = await chromium.launch(), page = await browser.newPage();
   done = async () => { await browser.close(); server.closeAllConnections(); server.close(); };
   const wrong: string[] = []; page.on('pageerror', (e: Error) => wrong.push(e.message));
-  for (const name of ['films', 'shortlist', 'whole', 'side by side']) for (const width of [1000, 1530, 2200]) for (const size of name === 'films' || name === 'shortlist' ? [25, 60, 100] : [0]) {
-    await page.setViewportSize({ width, height: 900 }); await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/#${name === 'side by side' ? 'whole' : name}/${run}/${proposal}`); await page.waitForSelector(size ? '[data-look]' : '.whole');
-    if (!size) await page.getByRole('button', { name: name === 'whole' ? 'One film' : 'Side by side' }).click();
+  for (const name of ['films', 'shortlist', 'whole', 'side by side']) for (const width of [1000, 1530, 2200]) for (const size of name === 'films' || name === 'shortlist' ? [25, 60, 100] : name === 'whole' ? [0] : [0, 100]) {
+    await page.setViewportSize({ width, height: 900 }); await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/#${name === 'side by side' ? 'whole' : name}/${run}/${proposal}`); await page.waitForSelector(name === 'films' || name === 'shortlist' ? '[data-look]' : '.whole');
+    if (name === 'whole' || name === 'side by side') await page.getByRole('button', { name: name === 'whole' ? 'One film' : 'All films' }).click();
     for (const place of [0, 90, 0.5, 1]) {
       const found: string[] = await page.evaluate(`(${CHECK})([${size}, ${place}])`);
       wrong.push(...found.map((f) => `${name}, ${width} wide, size ${size}, scrolled ${place}: ${f}`));
@@ -73,6 +73,12 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   await page.setViewportSize({ width: 1530, height: 900 }); await page.goto(`${at}#whole/${run}/${proposal}`); await page.reload(); await page.getByRole('button', { name: 'One film' }).click(); assert.equal(await undo.count(), 0);
   for (let n = all - 1; n >= 0; n--) { await page.locator('main').getByRole('button', { name: /off the shortlist$/ }).first().click(); await settled(n); await page.locator(`main [data-undo]`).waitFor(); }
   await page.getByText('Shortlist the films you like first.').waitFor(); for (let n = 1; n <= all; n++) { const last = await undo.getAttribute('data-undo'); await undo.click(); await settled(n); await page.locator(`main [data-undo="${last}"]`).waitFor({ state: 'detached' }); } assert.equal(await undo.count(), 0);
+
+  // A row for each film holds the whole album. Made larger it runs past the window, and then all rows go along together.
+  await page.getByRole('button', { name: 'All films' }).click(); assert.equal(await page.locator('.rows > section').count(), all); assert.equal(await page.locator('.rows > section').first().locator('.ph').count(), shots.length);
+  await page.locator('#size').fill('0'); assert.equal(await page.locator('#along').isVisible(), false); await page.locator('#size').fill('100'); await page.setViewportSize({ width: 1000, height: 900 });
+  if (await page.locator('#along').isVisible()) { const left = () => page.locator('.rows > section .ph:first-child').evaluateAll((x: any[]) => x.map((e) => Math.round(e.getBoundingClientRect().left))), was = await left(); await page.getByRole('button', { name: 'Later photos' }).click(); await page.waitForTimeout(700); const at = await left(); assert.ok(at[0] < was[0]); assert.equal(new Set(at).size, 1); }
+  await page.locator('#size').fill('0'); await page.getByRole('button', { name: 'One film' }).click(); await page.setViewportSize({ width: 1530, height: 900 });
 
   // How far the photos are with being ready for films, in every state it can be in, beside a step of Claude's and film previews that run at the same time.
   const now = { state: 'running', trip: run, name: 'A trip', started: new Date().toISOString(), logs: '', error: '', done: 3, total: 9 };
@@ -232,10 +238,12 @@ const CHECK = `async ([size, place, over]) => {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const out = [], box = (x) => x.getBoundingClientRect(), name = (x) => x.id || x.innerText?.split('\\n')[0] || x.className, meet = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
   const seen = (x) => x.checkVisibility() && (!x.closest('details:not([open])') || x.matches('summary'));
-  for (const x of document.querySelectorAll(over ? '#side :is(a, button)' : '#side :is(a, button), #top :is(a, button), .tools :is(button, a, select, input, #kept), .outline.over summary, .outline button, .heads button')) {
+  for (const x of document.querySelectorAll(over ? '#side :is(a, button)' : '#side :is(a, button), #top :is(a, button), .tools :is(button, a, select, input, #kept), .outline.over summary, .outline button, .rows .head button')) {
     if (!seen(x)) continue;
     const r = box(x);
     if (x.closest('#side') && r.bottom > innerHeight) continue; // the panel scrolls
+    if (x.closest('.tools') && getComputedStyle(x.closest('.tools')).position === 'static' && r.top < box(document.getElementById('top')).bottom) continue; // in a narrow window the controls scroll away
+    if (x.closest('.rows') && (r.bottom > innerHeight || r.top < Math.max(box(document.querySelector('.tools')).bottom, box(document.getElementById('top')).bottom))) continue; // and the rows do, under the controls
     if (['#side .items', '#side .flow', '#side #status'].some((q) => { const part = x.closest(q); if (!part) return false; const b = box(part); return r.top < b.top - 1 || r.bottom > b.bottom + 1; })) continue; // and so do its parts
     if (x.scrollWidth > x.clientWidth + 1 && !x.matches('select')) out.push(name(x) + ' has text cut off');
     if (r.left < 0 || r.right > innerWidth) out.push(name(x) + ' is cut off');
