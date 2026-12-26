@@ -52,16 +52,17 @@ async function kept(db: Db, run: Run) {
 
 export async function planFinish(db: Db, run: Run): Promise<Plan & { files: File[]; others: string[]; albums: string[]; photos: string[] }> {
   const { files, others } = await originals(db, run), k = await kept(db, run), home = (stagesDone(run).export as { home?: string } | undefined)?.home ?? exportHome(run);
-  const plans = await planExport(db, run, home), waiting = plans.filter((p) => !copiedOut(p, run)), bytes = files.reduce((s, f) => s + f.bytes, 0), whole = wholeFolder(run.folder, others);
+  const plans = await planExport(db, run, home), out = plans.filter((p) => copiedOut(p, run)), waiting = plans.filter((p) => p.upload && !out.includes(p)), never = plans.filter((p) => !p.upload && !out.includes(p)), bytes = files.reduce((s, f) => s + f.bytes, 0), whole = wholeFolder(run.folder, others);
   const shared = db.prepare("SELECT r.name FROM run r WHERE r.id != ? AND json_extract(r.stages, '$.finish') IS NULL AND EXISTS (SELECT 1 FROM run_shot a JOIN run_shot b ON b.shot_id = a.shot_id WHERE a.run_id = r.id AND b.run_id = ?)").get(run.id, run.id) as { name: string } | undefined;
   const queued = db.prepare("SELECT p.title FROM film_queue q JOIN proposal p ON p.id = q.proposal_id JOIN album a ON a.proposal_id = p.id WHERE p.run_id = ? AND q.problem = ''").get(run.id) as { title: string } | undefined;
   const noPicture = k.photos.length - k.previews;
   return {
-    files, others, albums: plans.filter((p) => !waiting.includes(p)).map((p) => p.dir), photos: k.photos,
+    files, others, albums: out.map((p) => p.dir), photos: k.photos,
     lines: [
       // Also how it looks after a stop just before the end.
       !files.length ? `The originals are no longer in ${run.folder}, so there is nothing to move.` : `Goes to the Bin: ${whole ? `the folder ${run.folder}, with ` : ''}${n(files.length, 'original file')} (${gb(bytes)})${whole ? '' : ` from ${run.folder}`}. You can put them back until you empty the Bin.`,
       ...(others.length ? [`Stays in that folder: ${n(others.length, 'file')} this trip didn't read, or that changed since, such as ${others.slice(0, 3).map((o) => o.slice(run.folder.length + 1)).join(', ')}.`] : []),
+      ...(never.length ? [`Not chosen to upload, so never copied to a folder: ${never.map((p) => p.title).join(', ')}. ${never.length === 1 ? 'Its' : 'Their'} photos, order and film stay listed here, but the originals go with the rest.`] : []),
       `Is kept here: your marks, themes, notes, albums and film choices, Claude's answers, a ${config.prepare.previewPx} pixel picture of ${n(k.previews, 'photo')}${k.films ? ` and ${n(k.films, 'film preview')}` : ''}. That is about ${gb(k.bytes)}. New trips go on learning from it, and you can still open this one.`,
       ...(files.length && ['Desktop', 'Documents'].some((d) => run.folder.startsWith(join(homedir(), d) + sep)) ? ['If your Desktop and Documents are in iCloud Drive, they go from there and from your other devices too. Photos is separate.'] : []),
       'After this, the trip can\'t make new film previews or album copies, because those need the originals.',
@@ -70,7 +71,7 @@ export async function planFinish(db: Db, run: Run): Promise<Plan & { files: File
       : queued ? `${queued.title} is waiting for film previews, which need the originals. Let them finish, or take it out of the queue first.`
       : shared ? `${shared.name} uses some of the same photos. Finish that trip first.`
       : noPicture ? `${n(noPicture, 'photo')} would have no picture left here. Read the photos again first.`
-      : waiting.length ? `${waiting.map((p) => p.title).join(', ')}: not copied out, or changed since. Copy each one in its "Edit in Lightroom" step first, so your chosen photos aren't lost.` : undefined,
+      : waiting.length ? `${waiting.map((p) => p.title).join(', ')}: chosen to upload, but not copied to a folder, or changed since. Copy each one under "Choose what to upload" first, or take it off there if you don't want it.` : undefined,
   };
 }
 

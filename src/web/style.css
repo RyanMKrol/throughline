@@ -30,7 +30,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); }
 .items { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .items a { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; align-items: center; padding: 9px; border-radius: 8px; color: inherit; text-decoration: none; } .items a:hover { background: var(--card); } .items a[aria-current] { background: var(--sink); box-shadow: inset 0 0 0 1px var(--line); }
 .items img, .nocover { width: 52px; height: 62px; object-fit: cover; border-radius: 4px; background: var(--sink); } .items strong { display: block; line-height: 1.3; overflow-wrap: anywhere; } .say { display: block; font-size: .875rem; color: var(--soft); font-variant-numeric: tabular-nums; }
-.pips { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; margin-top: 6px; } .pips i { height: 4px; border-radius: 2px; background: var(--line); } .pips .past, .pips .now { background: var(--soft); }
+.pips { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin-top: 6px; } .pips i { height: 4px; border-radius: 2px; background: var(--line); } .pips .past, .pips .now { background: var(--soft); }
 .you .say { color: var(--red-ink); } .you .pips .now { background: var(--red); } .work .say { color: var(--blue); } .item.work .pips .now { background: var(--blue); }
 /* The trip's own steps, joined by a line. What belongs to a step is listed under it. */
 .flow, .subs { list-style: none; margin: 0; padding: 0; display: grid; } .flow { gap: 6px; } .stage { position: relative; } .stage:not(:last-child)::before { content: ''; position: absolute; left: 22px; top: 42px; bottom: -10px; width: 2px; background: var(--line); }
@@ -47,7 +47,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); }
 /* Where the five don't fit in a line, each has its name under its number, so none is cut off. */
 @container page (max-width: 920px) {
   #nav h1 { flex-basis: 100%; } #nav:has(h1) #unfold { order: -2; } #nav:has(h1) #jobsay { order: -1; }
-  .five { flex: 1 0 100%; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); overflow: visible; } .five a { flex-direction: column; justify-content: flex-start; gap: 3px; height: 100%; padding: 6px 4px; border-radius: 8px; font-size: .8125rem; line-height: 1.2; white-space: normal; text-align: center; }
+  .five { flex: 1 0 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); overflow: visible; } .five a { flex-direction: column; justify-content: flex-start; gap: 3px; height: 100%; padding: 6px 4px; border-radius: 8px; font-size: .8125rem; line-height: 1.2; white-space: normal; text-align: center; }
 }
 #fresh { flex: none; } #jobsay { margin-left: auto; color: var(--soft); font-variant-numeric: tabular-nums; }
 main p a { color: var(--red-ink); }
@@ -185,10 +185,13 @@ main:has(.filmwall, .whole) .tools { position: sticky; top: var(--top); z-index:
 .stack { position: relative; display: block; overflow: hidden; width: 100%; aspect-ratio: var(--r); } .stack > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; } .stack .with:not(.on, .stay), .filmsoff .stack .with.with { visibility: hidden; }
 .notyet { display: grid; place-items: center; background: rgb(13 12 11 / .6); color: #fff; font-size: .8125rem; text-align: center; padding: 8px; }
 #wholeuse { margin-left: auto; }
-.one { display: grid; grid-template-columns: minmax(0, min(760px, (100vh - var(--top) - var(--tools) - 70px) * .8)) minmax(0, 1fr); gap: 28px; align-items: start; margin-top: 16px; } .one .slide .stack { height: 100%; aspect-ratio: auto; background: none; } .one .slide.wide .stack > * { object-fit: contain; }
+.one { display: grid; grid-template-columns: minmax(0, min(760px, (100vh - var(--top) - var(--tools) - 132px) * .8)) minmax(0, 1fr); gap: 28px; align-items: start; margin-top: 16px; } .one .slide .stack { height: 100%; aspect-ratio: auto; background: none; } .one .slide.wide .stack > * { object-fit: contain; }
 @container page (min-width: 861px) { .one .post { position: sticky; top: calc(var(--top) + var(--tools) + 12px); } }
 .one .overview { margin: 0; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } .one .overview .stack { aspect-ratio: 4/5; border-radius: 4px; } .one .overview .ph[aria-current=true] { outline: 3px solid var(--red); outline-offset: 2px; } .one .overview .notyet { font-size: 0; }
 .filmsoff .one .frame::after { content: 'Film off'; position: absolute; left: 12px; top: 12px; padding: 2px 10px; border-radius: 99px; background: #fff; color: #1d1b19; font-size: .8125rem; font-weight: 600; }
+.picks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 36px; margin-top: 24px; } .picks .head { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; justify-content: space-between; margin-bottom: 10px; } .picks .head > div { min-width: 0; } .picks h2 { margin: 0; overflow-wrap: anywhere; } .picks h2 a { color: inherit; text-decoration: none; } .picks h2 a:hover { text-decoration: underline; } .picks .head p { margin: 2px 0 0; }
+.whole-strip { overflow-x: auto; overscroll-behavior-x: contain; border-radius: 6px; } .whole-strip > div { display: flex; gap: 6px; max-width: calc(var(--sum) * 340px); min-width: calc(var(--sum) * 100px); } .whole-strip .ph { flex: var(--r) 1 0; min-width: 0; aspect-ratio: var(--r); } .whole-strip img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 4px; }
+.picks .picked { box-shadow: -4px 0 0 var(--bg), -7px 0 0 var(--red); } .choose { font-weight: 600; } .choose[aria-pressed=true]::before { content: '✓'; margin-right: 6px; } .picks .next { margin: 10px 0 0; max-width: none; overflow-wrap: anywhere; } .next .you { color: var(--red-ink); } .next .work { color: var(--blue); }
 .rows { display: grid; gap: 22px; margin-top: 14px; padding: 4px 4px 14px; margin-inline: -4px; overflow-x: auto; overscroll-behavior-x: contain; } .rows > section { width: max-content; min-width: 100%; }
 .rows .head { position: sticky; left: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; width: fit-content; max-width: var(--wide); margin-bottom: 8px; } .rows .using strong { color: var(--red-ink); } .rows .head button { min-height: 32px; padding: 2px 10px; font-size: .875rem; }
 .rows .along { display: flex; gap: 6px; } .rows .stack { width: auto; height: var(--h); border-radius: 4px; } .rows .notyet { font-size: .75rem; } #along { gap: 6px; } #along[hidden] { display: none; }
@@ -211,7 +214,7 @@ dialog .stack { height: 100%; aspect-ratio: auto; } dialog .stack > * { object-f
 .frames { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .frames img { height: 64px; width: auto; border-radius: 3px; }
 .frames .ph[aria-pressed=true] { box-shadow: 0 0 0 3px var(--red); }
 .tray { display: flex; gap: 6px; overflow-x: auto; align-items: center; min-height: 56px; min-width: 0; } .tray .ph { flex: none; } .tray img { height: 56px; width: auto; border-radius: 3px; }
-#bar > .row { flex: none; }
+#bar > .row { flex: none; } #bar > .say { color: var(--ink); font-size: 1rem; min-width: 0; }
 .facts { margin: 0 0 12px; }
 .films { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
 .films button { flex-direction: column; align-items: flex-start; text-align: left; height: 100%; padding: 12px 14px; }

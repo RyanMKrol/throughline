@@ -13,7 +13,7 @@ export const exportHome = (run: Run) => join(homedir(), 'Pictures', 'Photo album
 const safe = (s: string) => s.normalize('NFC').replace(/[/\\:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 80) || 'album';
 
 interface Item { shot: number; photo: string; name: string; files: { path: string; fingerprint: string; bytes: number; to: string }[] }
-export interface AlbumPlan { id: number; title: string; film: string; dir: string; items: Item[]; detail: Detail; problems: string[]; bytes: number }
+export interface AlbumPlan { id: number; title: string; film: string; upload: boolean; dir: string; items: Item[]; detail: Detail; problems: string[]; bytes: number }
 interface Manifest { tool: string; album: number; trip: string; title: string; film: string; complete: boolean; files: { file: string; from: string; bytes: number }[] }
 
 function readManifest(dir: string): Manifest | null {
@@ -32,7 +32,7 @@ export async function copies(db: Db, run: Run, home: string): Promise<Map<number
 }
 
 export async function planExport(db: Db, run: Run, home: string): Promise<AlbumPlan[]> {
-  const albums = db.prepare("SELECT a.id, a.title, a.film, p.detail FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? AND a.status = 'picked' ORDER BY a.id").all(run.id) as { id: number; title: string; film: string; detail: string }[];
+  const albums = db.prepare("SELECT a.id, a.title, a.film, a.upload, p.detail FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? ORDER BY a.id").all(run.id) as { id: number; title: string; film: string; upload: number; detail: string }[];
   const plans: AlbumPlan[] = [], used = new Set<string>();
   for (const a of albums) {
     let dir = join(home, safe(a.title));
@@ -52,7 +52,7 @@ export async function planExport(db: Db, run: Run, home: string): Promise<AlbumP
       items.push({ ...r, files });
     }
     if (!items.length) continue; // a theme you haven't chosen photos for yet
-    plans.push({ id: a.id, title: a.title, film: a.film, dir, items, detail: JSON.parse(a.detail), problems, bytes: items.flatMap((i) => i.files).reduce((s, f) => s + f.bytes, 0) });
+    plans.push({ id: a.id, title: a.title, film: a.film, upload: !!a.upload, dir, items, detail: JSON.parse(a.detail), problems, bytes: items.flatMap((i) => i.files).reduce((s, f) => s + f.bytes, 0) });
   }
   return plans;
 }

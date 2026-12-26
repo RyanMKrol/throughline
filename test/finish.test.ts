@@ -28,13 +28,16 @@ async function trip(name: string, seed: number) {
   act(db, { do: 'pick', proposal }, rev(db));
   const album = pickerState(db, id).proposals[0].album!.id, shots = runShots(db, id);
   for (const s of shots.slice(0, 2)) act(db, { do: 'add', album, shot: s.id }, rev(db));
+  act(db, { do: 'film', album, film: 'Some film' }, rev(db)); act(db, { do: 'upload', album, on: true }, rev(db));
   const run = () => getRun(db, name), copy = async () => { for (const p of await planExport(db, run(), out)) await exportAlbum(log, run(), p); finishStage(db, id, 'export', { albums: 1, home: out }); };
   return { folder, id, album, shots, run, copy };
 }
 
 test('finish: not before every chosen photo is copied out, as the album stands now', async () => {
   const t = await trip('waits', 100);
-  assert.match((await planFinish(db, t.run())).problem!, /not copied out/); await assert.rejects(finishTrip(db, log, t.id, false), /not copied out/);
+  assert.match((await planFinish(db, t.run())).problem!, /not copied to a folder/); await assert.rejects(finishTrip(db, log, t.id, false), /not copied to a folder/);
+  // One you didn't choose to upload never holds the trip up, but you are told it was never copied.
+  act(db, { do: 'upload', album: t.album, on: false }, rev(db)); const p = await planFinish(db, t.run()); assert.equal(p.problem, undefined); assert.ok(p.lines.some((l) => /never copied to a folder: Album of waits/.test(l))); act(db, { do: 'undo' }, rev(db));
   await t.copy(); assert.equal((await planFinish(db, t.run())).problem, undefined);
   act(db, { do: 'add', album: t.album, shot: t.shots[2].id }, rev(db)); assert.match((await planFinish(db, t.run())).problem!, /changed since/);
   assert.deepEqual(binned, []); assert.ok(existsSync(join(t.folder, 'F0.jpg')));

@@ -30,7 +30,7 @@ const ids = ['One', 'Two', 'Three'].map((title, i) => {
   for (const shot of shots.slice(i * 4, i * 4 + 4)) act(db, { do: 'add', album, shot }, rev(db));
   return id;
 });
-db.exec("UPDATE album SET film = 'Some film'"); // with a film chosen, nothing is made for them unasked. The tests of that clear it
+db.exec("UPDATE album SET film = 'Some film', upload = 1"); // with a film chosen, nothing is made for them unasked. The tests of that clear it
 const album = (id: number) => pickerState(db, run).proposals.find((p) => p.id === id)!.album!;
 
 /** Steps that end when the test says so, in place of the real ones. */
@@ -129,7 +129,7 @@ test('queue: the whole album in some films waits in the same queue, beside the t
 });
 
 test('copying: an album is copied out while Lightroom works, but not while the originals are moving', async () => {
-  const { claude, jobs, copying, post, add } = await open(), copy = (id: number) => post('run', { step: 'export', album: id }); await add(A);
+  const { claude, jobs, copying, post, add } = await open(), copy = (id: number) => post('run', { step: 'export', album: id }); await add(A); assert.match((await copy(B)).error, /Choose this album/); db.exec('UPDATE album SET upload = 1');
   assert.equal((await copy(B)).copy.title, 'Two'); assert.deepEqual(copying.started, [B]); assert.equal(jobs.current!.album, A);
   await post('stop', { films: true, all: true }); assert.match((await post('run', { step: 'finish', sure: true })).error, /being copied/); copying.end('done');
   claude.start({ step: 'finish', name: 'A trip' }); assert.match((await copy(B)).error, /Wait for A trip/); claude.end('done');

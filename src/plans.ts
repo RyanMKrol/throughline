@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { basename, resolve } from 'node:path';
 import { config } from './config.ts';
 import { otherMarks, runShots, stagesDone, type Db, type Run } from './db.ts';
-import { exportHome, planExport } from './export.ts';
+import { copies, exportHome, planExport } from './export.ts';
 import { gate, unasked } from './ideas.ts';
 import { markingOrder } from './marking.ts';
 import { ungathered } from './picker.ts';
@@ -72,11 +72,11 @@ export async function planFilmPreviews(db: Db, r: Run, proposal: number, only?: 
   };
 }
 
-/** Every album with photos, or the one with this theme's number. */
+/** The albums you chose to upload that aren't in their folder yet, or the one with this theme's number. */
 export async function planCopies(db: Db, r: Run, to?: string, proposal?: number) {
   const only = proposal && (db.prepare('SELECT id FROM album WHERE proposal_id = ?').get(proposal) as { id: number } | undefined)?.id;
-  const home = to ? folderPath(to) : exportHome(r), albums = (await planExport(db, r, home)).filter((a) => !proposal || a.id === only);
-  return { home, albums, lines: albums.map((a) => `${a.title}: ${n(a.items.length, 'photo')}, ${gb(a.bytes)}, film ${a.film || 'not chosen'}\n  to ${a.dir}${a.problems.map((p) => `\n  Problem: ${p}`).join('')}`), problem: albums.length ? undefined : proposal ? 'Choose some photos for this album first. An album marked as posted is left alone.' : 'No albums to copy out. Pick a theme and choose photos for it first. Albums marked as posted are left alone.' };
+  const home = to ? folderPath(to) : exportHome(r), picked = (await planExport(db, r, home)).filter((a) => a.upload && (!proposal || a.id === only)), there = proposal ? null : await copies(db, r, home), albums = picked.filter((a) => there?.get(a.id)?.state !== 'done');
+  return { home, albums, lines: albums.map((a) => `${a.title}: ${n(a.items.length, 'photo')}, ${gb(a.bytes)}, film ${a.film || 'not chosen'}\n  to ${a.dir}${a.problems.map((p) => `\n  Problem: ${p}`).join('')}`), problem: albums.length ? undefined : proposal ? 'Choose this album under "Choose what to upload" first.' : picked.length ? 'Every album you chose to upload is already copied to its folder.' : 'No albums to copy. Pick a theme, choose its photos and film, then choose it under "Choose what to upload".' };
 }
 
 /** What to do next: the command for Terminal, and the same in words for the trips page. */
@@ -94,9 +94,10 @@ export function next(db: Db, r: Run): { command: string; words: string } {
     : { command: 'suggest --go', words: 'get album ideas' };
   const g = gate(db, r.id);
   if (g.hidden) return g.have < g.need ? { command: `serve, then write your own themes (${g.have} of ${g.need})`, words: `write ${n(g.need - g.have, 'theme')} of your own` } : { command: "serve, then see Claude's themes", words: "see Claude's themes" };
-  const [picked, chosen] = (["", ' AND a.id IN (SELECT album_id FROM album_shot)'] as const).map((and) => (db.prepare(`SELECT COUNT(*) n FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? AND a.status = 'picked'${and}`).get(r.id) as { n: number }).n);
+  const [picked, chosen, filmed, upload] = (['', ' AND a.id IN (SELECT album_id FROM album_shot)', " AND a.film != '' AND a.id IN (SELECT album_id FROM album_shot)", ' AND a.upload = 1'] as const).map((and) => (db.prepare(`SELECT COUNT(*) n FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ?${and}`).get(r.id) as { n: number }).n);
   if (picked && !chosen) return { command: 'serve, then choose photos for your albums', words: 'choose photos for your albums' };
   if (done.finish) return { command: 'nothing, this trip is finished', words: 'nothing, this trip is finished' };
   if (picked && done.export) return { command: 'finish', words: 'carry on with your albums, or finish the trip' };
-  return picked ? { command: 'export --go', words: 'carry on with your albums' } : { command: 'serve, then pick themes', words: 'pick themes' };
+  if (picked && !upload) return { command: filmed ? 'serve, then choose which albums to upload' : 'serve, then choose a film for your albums', words: filmed ? 'carry on with your albums, or choose which to upload' : 'carry on with your albums' };
+  return picked ? { command: 'export --go', words: 'carry on with your albums, or copy the ones you chose to folders' } : { command: 'serve, then pick themes', words: 'pick themes' };
 }

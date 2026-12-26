@@ -47,10 +47,11 @@ test('films pages: nothing covers anything else, at any width, size or place on 
       wrong.push(...found.map((f) => `${name}, ${width} wide, size ${size}, scrolled ${place}: ${f}`));
     }
   }
-  // The frame around every page: the side panel, the album's five steps, and the panel folded away.
+  // The frame around every page: the side panel, the album's three steps, and the panel folded away.
   const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
   await page.goto(at); await page.evaluate("localStorage.setItem('panel', 'on')");
-  for (const panel of ['on', 'off']) for (const name of ['album', 'films', 'whole', 'edit', 'posted', 'places', 'finish']) for (const width of [390, 820, 1000, 1530, 2200]) {
+  act(db, { do: 'film', album, film: 'Made-up Slide 4' }, rev(db)); act(db, { do: 'upload', album, on: true }, rev(db)); // so the strip along the bottom is there
+  for (const panel of ['on', 'off']) for (const name of ['album', 'films', 'whole', 'upload', 'places', 'finish']) for (const width of [390, 820, 1000, 1530, 2200]) {
     await page.setViewportSize({ width, height: 900 }); await page.evaluate(`localStorage.setItem('panel', '${panel}')`); await page.goto(`${at}#${name}/${run}/${proposal}`); await page.reload(); await page.waitForSelector('main > :not(.quiet)');
     if (width < 900 && panel === 'on') { await page.locator('#unfold').click(); await page.waitForSelector('#side a'); }
     assert.equal(await page.locator("#side").isVisible(), panel === "on", `${name} at ${width}`);
@@ -59,11 +60,16 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   await page.evaluate("localStorage.setItem('panel', 'on')"); await page.reload();
   assert.equal(wrong.join('\n'), '');
 
+  // Once an album has its film, the way on is in sight, and only albums you choose are to be copied.
+  await page.setViewportSize({ width: 1530, height: 900 }); await page.goto(`${at}#whole/${run}/${proposal}`); await page.locator('#bar').getByRole('link', { name: 'Choose what to upload' }).click(); await page.getByRole('button', { name: 'Copy to a folder' }).waitFor();
+  await page.getByRole('button', { name: 'Chosen to upload' }).click(); await page.getByText('Nothing chosen yet').waitFor(); assert.equal(pickerState(db, run).proposals[0].album!.upload, false); assert.ok(await page.locator('#bar button').isDisabled());
+  act(db, { do: 'film', album, film: '' }, rev(db));
+
   // The side panel shows the trip itself, the same on every page, so every part of it can be reached from every other.
   const flow = page.locator('#side .flow'), spot = (hasText: RegExp) => flow.locator('[aria-current=page]', { hasText }).waitFor(), press = async (name: RegExp, to: string) => { await flow.getByRole('link', { name }).click(); await page.waitForURL((u: URL) => u.hash.startsWith(to)); };
   const asWas = (db.prepare('SELECT stages FROM run WHERE id = ?').get(run) as { stages: string }).stages; finishStage(db, run, 'suggest');
   await page.setViewportSize({ width: 1530, height: 900 }); await page.goto(`${at}#films/${run}/${proposal}`); await page.reload();
-  assert.deepEqual((await flow.locator('.stage > :first-child strong').allInnerTexts()), ['Set-up', 'Themes', 'Albums', 'Finish the trip']); await press(/Themes/, '#themes'); await page.locator('main h1', { hasText: 'Themes' }).first().waitFor(); await spot(/Themes/);
+  assert.deepEqual((await flow.locator('.stage > :first-child strong').allInnerTexts()), ['Set-up', 'Themes', 'Albums', 'Choose what to upload', 'Finish the trip']); await press(/Themes/, '#themes'); await page.locator('main h1', { hasText: 'Themes' }).first().waitFor(); await spot(/Themes/);
   await press(/Set-up/, '#'); await flow.locator('.subs').waitFor(); await press(/Mark what you like/, '#mark'); await spot(/Mark what you like/); await press(/Finish the trip/, '#finish'); await spot(/Finish/); await press(/Albums/, '#'); await page.waitForSelector('.five'); assert.equal(await flow.locator('.item [aria-current]').count(), 1);
   // Before Claude's themes may be seen, the panel doesn't lead to them or say how many there are.
   db.prepare('UPDATE run SET stages = ? WHERE id = ?').run(asWas, run); await page.reload(); await flow.getByText('After set-up').waitFor(); assert.equal(await flow.getByRole('link', { name: /Themes/ }).count(), 0);
@@ -238,12 +244,12 @@ const CHECK = `async ([size, place, over]) => {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const out = [], box = (x) => x.getBoundingClientRect(), name = (x) => x.id || x.innerText?.split('\\n')[0] || x.className, meet = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
   const seen = (x) => x.checkVisibility() && (!x.closest('details:not([open])') || x.matches('summary'));
-  for (const x of document.querySelectorAll(over ? '#side :is(a, button)' : '#side :is(a, button), #top :is(a, button), .tools :is(button, a, select, input, #kept), .outline.over summary, .outline button, .rows .head button')) {
+  for (const x of document.querySelectorAll(over ? '#side :is(a, button)' : '#side :is(a, button), #top :is(a, button), .tools :is(button, a, select, input, #kept), .outline.over summary, .outline button, .rows .head button, #bar :is(a, button)')) {
     if (!seen(x)) continue;
     const r = box(x);
     if (x.closest('#side') && r.bottom > innerHeight) continue; // the panel scrolls
     if (x.closest('.tools') && getComputedStyle(x.closest('.tools')).position === 'static' && r.top < box(document.getElementById('top')).bottom) continue; // in a narrow window the controls scroll away
-    if (x.closest('.rows') && (r.bottom > innerHeight || r.top < Math.max(box(document.querySelector('.tools')).bottom, box(document.getElementById('top')).bottom))) continue; // and the rows do, under the controls
+    const foot = document.getElementById('bar'); if (x.closest('.rows') && (r.bottom > (foot.hidden ? innerHeight : box(foot).top) || r.top < Math.max(box(document.querySelector('.tools')).bottom, box(document.getElementById('top')).bottom))) continue; // and the rows do, under the controls
     if (['#side .items', '#side .flow', '#side #status'].some((q) => { const part = x.closest(q); if (!part) return false; const b = box(part); return r.top < b.top - 1 || r.bottom > b.bottom + 1; })) continue; // and so do its parts
     if (x.scrollWidth > x.clientWidth + 1 && !x.matches('select')) out.push(name(x) + ' has text cut off');
     if (r.left < 0 || r.right > innerWidth) out.push(name(x) + ' is cut off');

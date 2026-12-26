@@ -85,13 +85,11 @@ test('gather: finds more photos for a picked theme, once', async () => {
   assert.match(verdictText(readVerdicts(db, run), []), /BUILT: "Bright"\..* They built it from: thing [A-Z]{3}; .* They passed over: thing/);
 });
 
-test('another run leaves out photos already in an album, and keeps that album', async () => {
-  const p = pickerState(db, run).proposals.find((x) => x.album)!; act(db, { do: 'post', album: p.album!.id }, rev(db));
-  await suggest(db, log, new Claude(log, fakeClaude().send), run);
+test('another run keeps a picked album, and may use its photos again', async () => {
+  const p = pickerState(db, run).proposals.find((x) => x.album)!, asked = fakeClaude();
+  await suggest(db, log, new Claude(log, asked.send), run);
   const now = pickerState(db, run).proposals, mine = now.find((x) => x.id === p.id)!;
-  assert.equal(mine.state, 'posted'); assert.ok(now.length > 1);
-  for (const o of now) if (o !== mine) assert.ok([...o.members, ...o.spares].every((s) => !mine.album!.shots.includes(s)));
-  act(db, { do: 'unpost', album: mine.album!.id }, rev(db));
+  assert.equal(mine.state, 'picked'); assert.deepEqual(mine.album!.shots, p.album!.shots); assert.ok(now.length > 1);
 });
 
 test('your own theme: kept in your words, filled by Claude, and left alone by the next suggestions', async () => {
