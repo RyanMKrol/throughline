@@ -3,6 +3,7 @@ import { runShots, type Db, type Shot } from './db.ts';
 import { filmState, looksFound, readyIn, wholeLooks, wholeState } from './previews.ts';
 import { Refused } from './refused.ts';
 import { when } from './stages/look.ts';
+import { SHAPES, type Shape } from './shape.ts';
 import type { Detail } from './stages/suggest.ts';
 
 /** The page showed an older state than the database holds. Reload and look again. */
@@ -16,16 +17,19 @@ export type Action =
   | { do: 'add'; album: number; shot: number }
   | { do: 'order'; album: number; shots: number[] }
   | { do: 'film'; album: number; film: string }
+  | { do: 'shape'; album: number; shape: Shape }
+  | { do: 'crop'; album: number; shot: number; at: number }
   | { do: 'upload'; album: number; on: boolean }
   | { do: 'undo' };
 
-interface AlbumRow { id: number; proposal_id: number; title: string; film: string; upload: number }
+interface AlbumRow { id: number; proposal_id: number; title: string; film: string; shape: Shape; upload: number }
 interface EventRow { id: number; action: string; detail: string; before: string }
-const TABLES = ['album', 'album_shot'] as const;
+const TABLES = ['album', 'album_shot', 'album_crop'] as const;
 
 export const rev = (db: Db): number => Number((db.prepare("SELECT value FROM meta WHERE key = 'rev'").get() as { value: string } | undefined)?.value ?? 0);
 const albums = (db: Db) => db.prepare('SELECT * FROM album').all() as AlbumRow[];
 const shotsIn = (db: Db, album: number) => (db.prepare('SELECT shot_id FROM album_shot WHERE album_id = ? ORDER BY position').all(album) as { shot_id: number }[]).map((r) => r.shot_id);
+const cropsIn = (db: Db, album: number) => Object.fromEntries((db.prepare('SELECT shot_id, at FROM album_crop WHERE album_id = ?').all(album) as { shot_id: number; at: number }[]).map((r) => [r.shot_id, r.at]));
 const proposed = (db: Db, id: number) => db.prepare('SELECT shot_id AS shot, role FROM proposal_shot WHERE proposal_id = ? ORDER BY role, position').all(id) as { shot: number; role: 'member' | 'spare' }[];
 const lastEvent = (db: Db) => db.prepare('SELECT * FROM event WHERE undone = 0 ORDER BY id DESC LIMIT 1').get() as EventRow | undefined;
 
@@ -49,7 +53,7 @@ function undo(db: Db): void {
   if (!e) throw new Refused('There is nothing to undo.');
   const before = JSON.parse(e.before) as Record<string, Record<string, unknown>[]>;
   for (const t of [...TABLES].reverse()) db.prepare(`DELETE FROM ${t}`).run();
-  for (const t of TABLES) for (const r of before[t]) { const k = Object.keys(r); db.prepare(`INSERT INTO ${t} (${k.join()}) VALUES (${k.map(() => '?').join()})`).run(...Object.values(r)); }
+  for (const t of TABLES) for (const r of before[t] ?? []) { const k = Object.keys(r); db.prepare(`INSERT INTO ${t} (${k.join()}) VALUES (${k.map(() => '?').join()})`).run(...Object.values(r)); }
   db.prepare('UPDATE event SET undone = 1 WHERE id = ?').run(e.id);
 }
 
@@ -69,7 +73,7 @@ function change(db: Db, a: Exclude<Action, { do: 'undo' }>): string {
   const now = shotsIn(db, album.id), held = () => db.prepare('UPDATE album SET upload = 0 WHERE id = ?').run(album.id); // without photos or a film there is nothing to upload
   switch (a.do) {
     case 'unpick':
-      for (const t of ['album_shot WHERE album_id', 'album WHERE id']) db.prepare(`DELETE FROM ${t} = ?`).run(album.id);
+      for (const t of ['album_shot WHERE album_id', 'album_crop WHERE album_id', 'album WHERE id']) db.prepare(`DELETE FROM ${t} = ?`).run(album.id);
       return `putting back ${album.title}`;
     case 'remove':
       if (!now.includes(a.shot)) throw new Refused('That photo is not in this album.');
@@ -85,6 +89,14 @@ function change(db: Db, a: Exclude<Action, { do: 'undo' }>): string {
       a.shots.forEach((s, i) => db.prepare('UPDATE album_shot SET position = ? WHERE album_id = ? AND shot_id = ?').run(i, album.id, s));
       return `reordering ${album.title}`;
     case 'film': db.prepare('UPDATE album SET film = ? WHERE id = ?').run(String(a.film).slice(0, 80), album.id); if (!a.film) held(); return `changing the film for ${album.title}`;
+    case 'shape':
+      if (!Object.hasOwn(SHAPES, a.shape)) throw new Refused('An album is portrait or landscape.');
+      db.prepare('UPDATE album SET shape = ? WHERE id = ?').run(a.shape, album.id); return `making ${album.title} ${a.shape}`;
+    case 'crop':
+      if (!album.shape) throw new Refused('Say whether the album is portrait or landscape first.');
+      if (!db.prepare('SELECT 1 FROM shot WHERE id = ?').get(a.shot)) throw new Refused('That photo no longer exists.');
+      if (typeof a.at !== 'number' || !(a.at >= 0 && a.at <= 1)) throw new Refused('That crop is outside the photo.');
+      db.prepare('INSERT INTO album_crop (shot_id, album_id, at) VALUES (?,?,?) ON CONFLICT (album_id, shot_id) DO UPDATE SET at = excluded.at').run(a.shot, album.id, Math.round(a.at * 1000) / 1000); return `moving a crop in ${album.title}`;
     case 'upload':
       if (a.on && (!now.length || !album.film)) throw new Refused(`Choose ${now.length ? 'a film' : 'photos and a film'} for ${album.title} first.`);
       db.prepare('UPDATE album SET upload = ? WHERE id = ?').run(a.on ? 1 : 0, album.id); return `${a.on ? 'picking' : 'taking back'} ${album.title} to upload`;
@@ -139,7 +151,7 @@ export function pickerState(db: Db, runId: number) {
       id: p.id, title: p.title, axis: p.axis, passed: !!p.passed, detail: JSON.parse(p.detail) as Detail,
       own, gathered: looked.has(p.id), members, examples: own ? oneEach(fits!.strong, byId) : members, fitting: fits?.strong.length ?? 0, spares: ps.filter((r) => r.role === 'spare').map((r) => r.shot),
       state: album ? 'picked' as const : 'available' as const,
-      album: album ? { id: album.id, film: album.film, upload: !!album.upload, shots: shotsIn(db, album.id), gathered: looked.has(p.id), previews: filmState(db, p.id, shotsIn(db, album.id), byId, looks), ready: readyIn(shotsIn(db, album.id), byId), whole: wholeState(db, shotsIn(db, album.id), byId, wholeLooks(db, p.id, album.film, looks)), ...fits! } : null,
+      album: album ? { id: album.id, film: album.film, shape: album.shape, crops: cropsIn(db, album.id), upload: !!album.upload, shots: shotsIn(db, album.id), gathered: looked.has(p.id), previews: filmState(db, p.id, shotsIn(db, album.id), byId, looks), ready: readyIn(shotsIn(db, album.id), byId), whole: wholeState(db, shotsIn(db, album.id), byId, wholeLooks(db, p.id, album.film, looks)), ...fits! } : null,
       // "No" clears a theme off the page. It is worked out from the verdict, so taking the verdict back brings it back.
       cleared: !album && said?.verdict === 'no', verdict: said?.verdict ?? '', note: said?.note ?? '',
     };

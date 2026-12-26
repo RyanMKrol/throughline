@@ -149,6 +149,10 @@ test('export: copies originals, never overwrites a stranger, and names a missing
   assert.equal(readdirSync(p.dir).length, p.items.length + 3);
   for (const i of p.items) assert.deepEqual(readFileSync(join(p.dir, i.files[0].to)), readFileSync(i.files[0].path));
   assert.match(readFileSync(join(p.dir, 'recipe.md'), 'utf8'), /## Film: Kodak Portra 400[\s\S]*\| \+0\.3 \| −200 K \|/);
+  // Once the album has a shape, the folder says how to crop, and a moved crop makes the copy out of date. The originals stay whole.
+  assert.ok(!/Crop/.test(readFileSync(join(p.dir, 'recipe.md'), 'utf8'))); act(db, { do: 'shape', album: p.id, shape: 'portrait' }, rev(db)); assert.equal(await how(), 'old'); const plain = readFileSync(join(p.dir, 'contact-sheet.jpg'));
+  act(db, { do: 'crop', album: p.id, shot: p.items[0].shot, at: 0 }, rev(db)); p = await one(); await exportAlbum(log, trip, p); assert.equal(await how(), 'done'); assert.match(readFileSync(join(p.dir, 'recipe.md'), 'utf8'), /## Shape: portrait, 3:4[\s\S]*\| Also \| Crop \|\n[\s\S]*3:4, right at the left. Keeps 50% \|\n.*in the middle/);
+  assert.notDeepEqual(readFileSync(join(p.dir, 'contact-sheet.jpg')), plain); for (const i of p.items) assert.deepEqual(readFileSync(join(p.dir, i.files[0].to)), readFileSync(i.files[0].path)); act(db, { do: 'crop', album: p.id, shot: p.items[0].shot, at: .3 }, rev(db)); assert.equal(await how(), 'old'); await exportAlbum(log, trip, await one());
   // A new order renames our copies and leaves nothing behind.
   const a = pickerState(db, run).proposals.find((x) => x.album)!.album!; act(db, { do: 'order', album: a.id, shots: [...a.shots].reverse() }, rev(db)); assert.equal(await how(), 'old');
   p = await one(); await exportAlbum(log, trip, p); assert.equal(readdirSync(p.dir).length, p.items.length + 3);

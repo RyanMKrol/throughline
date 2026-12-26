@@ -86,6 +86,21 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   if (await page.locator('#along').isVisible()) { const left = () => page.locator('.rows > section .ph:first-child').evaluateAll((x: any[]) => x.map((e) => Math.round(e.getBoundingClientRect().left))), was = await left(); await page.getByRole('button', { name: 'Later photos' }).click(); await page.waitForTimeout(700); const at = await left(); assert.ok(at[0] < was[0]); assert.equal(new Set(at).size, 1); }
   await page.locator('#size').fill('0'); await page.getByRole('button', { name: 'One film' }).click(); await page.setViewportSize({ width: 1530, height: 900 });
 
+  // An album has no shape until you say so. Then its crops show, a drag moves one without choosing the photo, and a press chooses it without moving anything.
+  const albumNow = () => pickerState(db, run).proposals.find((p) => p.id === proposal)!.album!, settle = async (ok: () => boolean, what: string) => { for (let i = 0; i < 60; i++) { if (ok()) return; await page.waitForTimeout(50); } assert.fail(what); };
+  await page.goto(`${at}#album/${run}/${proposal}`); await page.reload(); await page.getByText('Which way round is this album?').waitFor(); assert.equal(await page.locator('#cuts').count(), 0); assert.equal(await page.locator('.cropped').count(), 0);
+  await page.locator('[data-shape=portrait]').click(); await page.locator('#cuts').waitFor(); assert.equal(albumNow().shape, 'portrait'); await page.locator('details.section').last().evaluate((d: any) => { d.open = true; });
+  const tile = page.locator('.cell').first(), shot = Number(await tile.getAttribute('data-shot')), chosen = albumNow().shots.length; await tile.scrollIntoViewIfNeeded(); await page.waitForTimeout(200);
+  const pull = async (by: number) => { const r = (await tile.locator('.pick').boundingBox())!, x = r.x + r.width / 2, y = Math.max(r.y + 60, 300); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + by / 2, y); await page.mouse.move(x + by, y); await page.mouse.up(); };
+  await pull(80); await settle(() => albumNow().crops[shot] > .5, 'the crop follows the drag'); assert.equal(albumNow().shots.length, chosen); const moved = albumNow().crops[shot];
+  await page.locator('#cuts').uncheck(); assert.equal(await page.locator('.cropped').count(), 0); await pull(80); await settle(() => albumNow().crops[shot] < moved, 'dragging the photo behind its crop goes the other way'); assert.equal(albumNow().shots.length, chosen);
+  const was1 = albumNow().crops[shot]; await tile.locator('.pick').focus(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowRight'); await settle(() => Math.abs(albumNow().crops[shot] - was1 - .1) < .01, 'the arrow keys move it, and it is saved');
+  await tile.locator('.pick').click(); await settle(() => albumNow().shots.length === chosen - 1, 'a press still takes it out'); await tile.locator('.pick').click(); await settle(() => albumNow().shots.length === chosen, 'and puts it back'); await page.locator('#cuts').check();
+  for (const shape of ['portrait', 'landscape'] as const) { act(db, { do: 'shape', album, shape }, rev(db)); for (const name of ['album', 'films', 'whole', 'upload']) for (const width of [390, 1000, 1530, 2200]) {
+    await page.setViewportSize({ width, height: 900 }); await page.goto(`${at}#${name}/${run}/${proposal}`); await page.reload(); await page.waitForSelector('main > :not(.quiet)');
+    for (const place of [0, 90, 1]) wrong.push(...(await page.evaluate(`(${CHECK})([0, ${place}])`) as string[]).map((f) => `${shape} ${name}, ${width} wide, scrolled ${place}: ${f}`)); } }
+  assert.equal(wrong.join('\n'), ''); await page.setViewportSize({ width: 1530, height: 900 });
+
   // How far the photos are with being ready for films, in every state it can be in, beside a step of Claude's and film previews that run at the same time.
   const now = { state: 'running', trip: run, name: 'A trip', started: new Date().toISOString(), logs: '', error: '', done: 3, total: 9 };
   let mock: any = {};

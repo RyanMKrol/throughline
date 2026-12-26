@@ -146,13 +146,15 @@ export function codeFor(shotId: number): string {
 const strip = (w: number, h: number, text: string) =>
   Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="#000"/><text x="8" y="${h - 8}" font-family="Helvetica, Arial, DejaVu Sans, sans-serif" font-weight="700" font-size="${h - 8}" fill="#fff">${text}</text></svg>`);
 
+/** How tall the strip with the code is, in pixels. */
+export const STRIP = 32;
 /** The small copy Claude sees, with its code in a black strip along the bottom. */
 export async function codedCopy(photoId: string, code: string, px: number, quality: number): Promise<string> {
   const out = join(paths.copies(), `${photoId}-${code}-${px}-${quality}.jpg`);
   if (existsSync(out)) return out;
   mkdirSync(paths.copies(), { recursive: true });
   const { data, info } = await sharp(previewPath(photoId)).resize(px, px, { fit: 'inside' }).toBuffer({ resolveWithObject: true });
-  await writeAtomic(out, await sharp(data).extend({ bottom: 32, background: '#000' }).composite([{ input: strip(info.width, 32, code), top: info.height, left: 0 }]).jpeg({ quality }).toBuffer());
+  await writeAtomic(out, await sharp(data).extend({ bottom: STRIP, background: '#000' }).composite([{ input: strip(info.width, STRIP, code), top: info.height, left: 0 }]).jpeg({ quality }).toBuffer());
   return out;
 }
 

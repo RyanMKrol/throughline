@@ -133,10 +133,10 @@ progress { width: min(420px, 100%); height: 8px; accent-color: var(--blue); } .m
 .spread { display: grid; grid-template-columns: minmax(0, 540px) minmax(0, 1fr); gap: 32px; align-items: start; }
 .about h2 { font-size: 1.5rem; margin-bottom: 8px; }
 .frame { position: relative; }
-.reel { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; aspect-ratio: 4/5; background: #0d0c0b; border-radius: 6px; overscroll-behavior-x: contain; }
+.reel { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; aspect-ratio: var(--post, 4/5); background: #0d0c0b; border-radius: 6px; overscroll-behavior-x: contain; }
 .reel::-webkit-scrollbar { display: none; }
 .slide { flex: none; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0; background: none; scroll-snap-align: start; scroll-snap-stop: always; cursor: zoom-in; }
-.slide img { width: 100%; height: 100%; object-fit: cover; background: none; }
+.slide img { width: 100%; height: 100%; object-fit: cover; object-position: var(--at, 50% 50%); background: none; }
 .slide.wide img { object-fit: contain; }
 .hint { margin: 12px 0 20px; }
 .turn { position: absolute; top: calc(50% - 22px); width: 44px; height: 44px; padding: 0 0 4px; justify-content: center; border-radius: 50%; border: 0; background: rgb(255 255 255 / .88); color: #1d1b19; font-size: 1.7rem; line-height: 1; }
@@ -160,13 +160,15 @@ progress { width: min(420px, 100%); height: 8px; accent-color: var(--blue); } .m
 .filmwall figcaption { padding-right: var(--clear, 0px); }
 .filmwall .shots { display: flex; gap: 4px; width: 100%; padding: 0; border: 0; border-radius: 4px; background: none; min-height: 0; align-items: stretch; cursor: zoom-in; } .filmwall div.shots { cursor: default; }
 .pic { position: relative; display: block; flex: var(--r) 1 0; min-width: 0; width: 0; } .pic img { position: absolute; inset: 0; width: 100%; height: 100%; } .pic .without { visibility: hidden; } .filmsoff .pic .without { visibility: visible; }
-.filmwall .pic { aspect-ratio: var(--r); } .filmwall .pic img { object-fit: cover; border-radius: 3px; }
+.filmwall .pic { aspect-ratio: var(--r); } .filmwall .pic img { object-fit: cover; object-position: var(--at); border-radius: 3px; }
 /* With the films off, every row says so. */
 .shots { position: relative; } .filmsoff .shots:has(.without)::after { content: 'Film off'; position: absolute; left: 8px; top: 8px; padding: 2px 10px; border-radius: 99px; background: #fff; color: #1d1b19; font-size: .8125rem; font-weight: 600; box-shadow: 0 1px 6px #0006; } .filmsoff dialog .shots:has(.without)::after { left: 16px; top: 16px; }
 .offswitch.offswitch { gap: 8px; font-weight: 600; } .offswitch kbd { font: inherit; font-size: .75rem; padding: 0 6px; border: 1px solid currentColor; border-radius: 4px; opacity: .6; } .offswitch.offswitch[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--bg); box-shadow: none; } dialog .offswitch.offswitch[aria-pressed=true] { background: #fff; border-color: #fff; color: #1d1b19; }
 .filmwall figcaption button { min-height: 34px; padding: 3px 10px; font-size: .875rem; }
 .using .shots { outline: 4px solid var(--red); outline-offset: 3px; }
-dialog .shots { display: flex; gap: 6px; min-height: 0; padding: 8px; }
+dialog .shots { display: flex; gap: 6px; min-height: 0; padding: 8px; container-type: size; align-items: center; justify-content: center; }
+/* As large as the window allows, all at one height, each in its album's shape. */
+dialog .shots .pic { flex: none; width: auto; height: min(100cqh, (100cqw - var(--gaps) * 6px) / var(--sum)); aspect-ratio: var(--r); } dialog .shots .pic img { object-fit: cover; object-position: var(--at); }
 /* One album: a wall of large, uncropped photos. Each row fills the width, and its photos share a height. */
 main.full { max-width: 2000px; padding-bottom: 160px; } main.full:has(.filmwall) { max-width: none; overflow-anchor: none; }
 /* Comparing films: the controls stay under the menu, and the kinds of film stay at the right. */
@@ -182,28 +184,36 @@ main:has(.filmwall, .whole) .tools { position: sticky; top: var(--top); z-index:
 .outline.over { width: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 10px #0004; } .outline.over[open] { width: 184px; padding-bottom: 6px; } .outline.over summary { cursor: pointer; }
 .filmtabs kbd { font: inherit; font-size: .75rem; padding: 0 6px; border: 1px solid currentColor; border-radius: 4px; opacity: .6; } .filmtabs button { gap: 8px; }
 /* The whole album in film. Every film of a photo lies in the same frame, and only the one you look at shows. */
-.stack { position: relative; display: block; overflow: hidden; width: 100%; aspect-ratio: var(--r); } .stack > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; } .stack .with:not(.on, .stay), .filmsoff .stack .with.with { visibility: hidden; }
+.stack { position: relative; display: block; overflow: hidden; width: 100%; aspect-ratio: var(--r); } .stack > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: var(--at, 50% 50%); } .stack .with:not(.on, .stay), .filmsoff .stack .with.with { visibility: hidden; }
 .notyet { display: grid; place-items: center; background: rgb(13 12 11 / .6); color: #fff; font-size: .8125rem; text-align: center; padding: 8px; }
 #wholeuse { margin-left: auto; }
-.one { display: grid; grid-template-columns: minmax(0, min(760px, (100vh - var(--top) - var(--tools) - 132px) * .8)) minmax(0, 1fr); gap: 28px; align-items: start; margin-top: 16px; } .one .slide .stack { height: 100%; aspect-ratio: auto; background: none; } .one .slide.wide .stack > * { object-fit: contain; }
+.one { display: grid; grid-template-columns: minmax(0, min(max(760px, 580px * var(--post, .8)), 66%, (100vh - var(--top) - var(--tools) - 200px) * var(--post, .8))) minmax(0, 1fr); gap: 28px; align-items: start; margin-top: 16px; } .one .slide .stack { height: 100%; aspect-ratio: auto; background: none; } .one .slide.wide .stack > * { object-fit: contain; }
 @container page (min-width: 861px) { .one .post { position: sticky; top: calc(var(--top) + var(--tools) + 12px); } }
-.one .overview { margin: 0; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } .one .overview .stack { aspect-ratio: 4/5; border-radius: 4px; } .one .overview .ph[aria-current=true] { outline: 3px solid var(--red); outline-offset: 2px; } .one .overview .notyet { font-size: 0; }
+.one .overview { margin: 0; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } .one .overview .stack { aspect-ratio: var(--post, 4/5); border-radius: 4px; } .one .overview .ph[aria-current=true] { outline: 3px solid var(--red); outline-offset: 2px; } .one .overview .notyet { font-size: 0; }
 .filmsoff .one .frame::after { content: 'Film off'; position: absolute; left: 12px; top: 12px; padding: 2px 10px; border-radius: 99px; background: #fff; color: #1d1b19; font-size: .8125rem; font-weight: 600; }
 .picks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 36px; margin-top: 24px; } .picks .head { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; justify-content: space-between; margin-bottom: 10px; } .picks .head > div { min-width: 0; } .picks h2 { margin: 0; overflow-wrap: anywhere; } .picks h2 a { color: inherit; text-decoration: none; } .picks h2 a:hover { text-decoration: underline; } .picks .head p { margin: 2px 0 0; }
-.whole-strip { overflow-x: auto; overscroll-behavior-x: contain; border-radius: 6px; } .whole-strip > div { display: flex; gap: 6px; max-width: calc(var(--sum) * 340px); min-width: calc(var(--sum) * 100px); } .whole-strip .ph { flex: var(--r) 1 0; min-width: 0; aspect-ratio: var(--r); } .whole-strip img { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: 4px; }
+.whole-strip { overflow-x: auto; overscroll-behavior-x: contain; border-radius: 6px; } .whole-strip > div { display: flex; gap: 6px; max-width: calc(var(--sum) * 340px); min-width: calc(var(--sum) * 100px); } .whole-strip .ph { flex: var(--r) 1 0; min-width: 0; aspect-ratio: var(--r); } .whole-strip img { width: 100%; height: 100%; object-fit: cover; object-position: var(--at); display: block; border-radius: 4px; }
 .picks .picked { box-shadow: -4px 0 0 var(--bg), -7px 0 0 var(--red); } .choose { font-weight: 600; } .choose[aria-pressed=true]::before { content: '✓'; margin-right: 6px; } .picks .next { margin: 10px 0 0; max-width: none; overflow-wrap: anywhere; } .next .you { color: var(--red-ink); } .next .work { color: var(--blue); }
 .rows { display: grid; gap: 22px; margin-top: 14px; padding: 4px 4px 14px; margin-inline: -4px; overflow-x: auto; overscroll-behavior-x: contain; } .rows > section { width: max-content; min-width: 100%; }
 .rows .head { position: sticky; left: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; width: fit-content; max-width: var(--wide); margin-bottom: 8px; } .rows .using strong { color: var(--red-ink); } .rows .head button { min-height: 32px; padding: 2px 10px; font-size: .875rem; }
 .rows .along { display: flex; gap: 6px; } .rows .stack { width: auto; height: var(--h); border-radius: 4px; } .rows .notyet { font-size: .75rem; } #along { gap: 6px; } #along[hidden] { display: none; }
-dialog .stack { height: 100%; aspect-ratio: auto; } dialog .stack > * { object-fit: contain; background: none; } dialog .notyet { background: rgb(13 12 11 / .6); }
+dialog .fitted { container-type: size; min-height: 0; display: grid; place-items: center; } dialog .stack { width: min(100cqw, 100cqh * var(--r)); aspect-ratio: var(--r); } dialog .stack > * { object-fit: cover; background: none; } dialog .notyet { background: rgb(13 12 11 / .6); }
 .later { margin-top: 36px; }
 .tools { margin: 16px 0; gap: 8px 14px; } .tools input[type=range] { width: 200px; accent-color: var(--red); min-height: 32px; }
 .wall { display: flex; flex-wrap: wrap; gap: 28px 20px; align-items: flex-start; }
 .wall > i { flex: 1000 0 0; }
 .cell { position: relative; flex: var(--r) 1 calc(var(--r) * var(--tall)); max-width: calc(var(--r) * var(--tall) * 1.5); min-width: 0; }
+/* Wide photos only: a little smaller, so two fit side by side. */
+.wall.flat .cell { flex-basis: calc(var(--r) * var(--tall) * .82); }
 .pick { display: block; width: 100%; padding: 0; border: 0; border-radius: 4px; background: none; min-height: 0; position: relative; }
 .pick[aria-pressed=true] { box-shadow: none; }
-.pick img { width: 100%; aspect-ratio: var(--r); object-fit: contain; border-radius: 4px; }
+.pick .whole { display: block; position: relative; overflow: hidden; aspect-ratio: var(--r); border-radius: 4px; } .pick img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: var(--at); pointer-events: none; }
+/* The whole photo, with everything its crop leaves out dimmed. You drag the bright part. */
+.keeps { display: none; position: absolute; border: 2px solid #fff; box-shadow: 0 0 0 4000px rgb(13 12 11 / .66); pointer-events: none; } .cropped .keeps { display: block; }
+[data-moves=side] .pick { cursor: ew-resize; touch-action: pan-y; } [data-moves=up] .pick { cursor: ns-resize; }
+/* Portrait or landscape. */
+.ways { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; margin: 20px 0 8px; padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; } .ways.ask { border-color: var(--red); } .ways p { margin: 0; flex: 1 1 260px; }
+.way { gap: 12px; text-align: left; line-height: 1.3; } .way small { display: block; font-size: .8125rem; font-weight: 400; color: var(--soft); } .way i { flex: none; border: 2px solid currentColor; border-radius: 3px; width: 18px; height: 24px; } .way i.landscape { width: 27px; height: 18px; }
 .pick:disabled { opacity: 1; }
 .chosen .pick { outline: 5px solid var(--red); outline-offset: 3px; }
 .badge { position: absolute; top: 12px; left: 12px; min-width: 36px; height: 36px; padding: 0 8px; border-radius: 99px; display: grid; place-items: center; font-weight: 700; border: 2px solid #fff; background: rgb(13 12 11 / .35); color: #fff; }
@@ -213,7 +223,7 @@ dialog .stack { height: 100%; aspect-ratio: auto; } dialog .stack > * { object-f
 .nolabels .example { display: none; }
 .frames { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .frames img { height: 64px; width: auto; border-radius: 3px; }
 .frames .ph[aria-pressed=true] { box-shadow: 0 0 0 3px var(--red); }
-.tray { display: flex; gap: 6px; overflow-x: auto; align-items: center; min-height: 56px; min-width: 0; } .tray .ph { flex: none; } .tray img { height: 56px; width: auto; border-radius: 3px; }
+.tray { display: flex; gap: 6px; overflow-x: auto; align-items: center; min-height: 56px; min-width: 0; } .tray .ph { flex: none; } .tray img { height: 56px; width: auto; aspect-ratio: var(--r); object-fit: cover; object-position: var(--at); border-radius: 3px; }
 #bar > .row { flex: none; } #bar > .say { color: var(--ink); font-size: 1rem; min-width: 0; }
 .facts { margin: 0 0 12px; }
 .films { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
@@ -222,7 +232,7 @@ dialog .stack { height: 100%; aspect-ratio: auto; } dialog .stack > * { object-f
 .edit { list-style: none; padding: 0; margin: 12px 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 22px 16px; }
 .spread .edit { margin-top: 0; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
 .edit img { width: 100%; aspect-ratio: 4/3; object-fit: contain; border-radius: 4px; }
-.edit .ph { width: 100%; }
+.edit .ph { width: 100%; } .edit.one-shape img { aspect-ratio: var(--r); object-fit: cover; object-position: var(--at); }
 .edit p { font-size: .875rem; margin: 6px 0; }
 .edit button:not(.ph) { min-height: 34px; padding: 3px 10px; font-size: .875rem; }
 .edit select { min-height: 34px; padding: 3px 8px; font-size: .875rem; }
@@ -255,7 +265,7 @@ dialog button[aria-pressed=true] { border-color: var(--red); }
   .strip img { height: 112px; }
   .post { margin-inline: -16px; } .reel { border-radius: 0; } .overview { grid-template-columns: repeat(4, 1fr); }
   .one .post { margin-inline: 0; } .filmtabs kbd { display: none; } main:has(.whole) .tools { position: static; margin-inline: -16px; padding-inline: 16px; }
-  .cell { flex-basis: 100%; max-width: none; } .tools label[for=size], #size { display: none; } .filmwall { grid-template-columns: minmax(0, 1fr); } .outline { display: none; } main:has(.filmwall) .tools { margin-inline: -16px; padding-inline: 16px; } .tools #short { margin-left: 0; } #bar { flex-direction: column; align-items: stretch; gap: 8px; } dialog .shots { flex-direction: column; overflow-y: auto; }  dialog .pic { width: 100%; flex: none; aspect-ratio: var(--r); } .offswitch kbd { display: none; }
+  .cell { flex-basis: 100%; max-width: none; } .tools label[for=size], #size { display: none; } .filmwall { grid-template-columns: minmax(0, 1fr); } .outline { display: none; } main:has(.filmwall) .tools { margin-inline: -16px; padding-inline: 16px; } .tools #short { margin-left: 0; } #bar { flex-direction: column; align-items: stretch; gap: 8px; } dialog .shots { flex-direction: column; justify-content: flex-start; overflow-y: auto; } dialog .shots .pic { width: 100%; height: auto; flex: none; } .offswitch kbd { display: none; }
   .edit { grid-template-columns: 1fr 1fr; gap: 14px 10px; }
 }
 @media (prefers-reduced-motion: no-preference) { button, .btn { transition: border-color .12s; } }
