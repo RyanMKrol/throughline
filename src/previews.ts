@@ -81,6 +81,9 @@ export function wholeLooks(db: Db, proposal: number, film: string, looks = looks
 /** The whole album in those films. Photos added later are simply not made yet. */
 export const wholeState = (db: Db, chosen: number[], shots: Map<number, Shot>, looks: string[]) => ({ looks, photos: made(db, looks.length ? chosen : [], shots, new Set(looks)) });
 
+/** Whether any of these photos still has to be tried in any of these films. One Lightroom could not do was tried. */
+export const untried = (db: Db, shots: number[], looks: string[]) => shots.length > 0 && looks.length > 0 && (db.prepare(`SELECT COUNT(DISTINCT s.id || ' ' || r.look_id) n FROM shot s JOIN film_render r ON r.photo_id = s.lead_id WHERE s.id IN (${shots.map(() => '?').join()}) AND r.look_id IN (${looks.map(() => '?').join()})`).get(...shots, ...looks) as { n: number }).n < shots.length * looks.length;
+
 /** Shows the films on these photos of the album. Previews are kept by photo, so only a new photo's are missing. */
 export function setFilmPhotos(db: Db, proposal: number, chosen: number[], want: number[]): void {
   const n = Math.min(config.lightroom.photos, chosen.length);
