@@ -14,6 +14,8 @@ export function openDb(file = paths.db()): Db {
   db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
   if (!db.prepare("SELECT 1 FROM pragma_table_info('film_queue') WHERE name = 'looks'").get()) db.exec("ALTER TABLE film_queue ADD COLUMN looks TEXT NOT NULL DEFAULT '[]'"); // from before it held whole albums
   if (!db.prepare("SELECT 1 FROM pragma_table_info('film_queue') WHERE name = 'place'").get()) db.exec('ALTER TABLE film_queue ADD COLUMN place INTEGER NOT NULL DEFAULT 0; ALTER TABLE film_queue ADD COLUMN togo INTEGER NOT NULL DEFAULT 0; UPDATE film_queue SET place = id'); // from before its order could be changed
+  if ((db.prepare("SELECT COUNT(*) n FROM pragma_table_info('album_shot') WHERE pk > 0").get() as { n: number }).n === 1) // from when a photo could be in one album only
+    db.transaction(() => db.exec('ALTER TABLE album_shot RENAME TO album_shot_old; CREATE TABLE album_shot (shot_id INTEGER NOT NULL REFERENCES shot(id), album_id INTEGER NOT NULL REFERENCES album(id), position INTEGER NOT NULL, PRIMARY KEY (album_id, shot_id)); INSERT INTO album_shot (shot_id, album_id, position) SELECT shot_id, album_id, position FROM album_shot_old; DROP TABLE album_shot_old')).immediate();
   db.exec('DROP TABLE IF EXISTS album_removed'); // from before albums started empty; it would block putting an album back
   return db;
 }

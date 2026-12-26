@@ -87,9 +87,10 @@ CREATE TABLE IF NOT EXISTS album (
   status TEXT NOT NULL DEFAULT 'picked' CHECK (status IN ('picked','posted'))
 );
 CREATE TABLE IF NOT EXISTS album_shot (
-  shot_id INTEGER PRIMARY KEY REFERENCES shot(id),   -- the rule: one photo, one album
+  shot_id INTEGER NOT NULL REFERENCES shot(id),   -- a photo can be in any number of albums
   album_id INTEGER NOT NULL REFERENCES album(id),
-  position INTEGER NOT NULL
+  position INTEGER NOT NULL,
+  PRIMARY KEY (album_id, shot_id)
 );
 -- Every photo Claude found that could fit a picked theme.
 CREATE TABLE IF NOT EXISTS gathered (

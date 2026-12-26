@@ -95,8 +95,6 @@ img { display: block; background: var(--sink); }
 .strip img { height: 132px; width: auto; max-width: none; border-radius: 4px; }
 .ph { position: relative; padding: 0; border: 0; background: none; border-radius: 4px; min-height: 0; display: block; }
 .ph:disabled { opacity: 1; }
-.used img { filter: grayscale(1); opacity: .32; }
-.used .tag { position: absolute; inset: auto 6px 6px 6px; font-size: .75rem; line-height: 1.25; background: var(--card); color: var(--ink); padding: 3px 6px; border-radius: 4px; text-align: left; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .grid img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; }
 
@@ -208,7 +206,6 @@ dialog .stack { height: 100%; aspect-ratio: auto; } dialog .stack > * { object-f
 .badge { position: absolute; top: 12px; left: 12px; min-width: 36px; height: 36px; padding: 0 8px; border-radius: 99px; display: grid; place-items: center; font-weight: 700; border: 2px solid #fff; background: rgb(13 12 11 / .35); color: #fff; }
 .chosen .badge { background: var(--red); color: var(--on-red); border-color: var(--red); }
 .larger { position: absolute; top: 10px; right: 10px; width: 40px; padding: 0; justify-content: center; border: 0; border-radius: 50%; background: rgb(13 12 11 / .6); color: #fff; font-size: 1.1rem; }
-.elsewhere-used .pick img { filter: grayscale(1); opacity: .35; } .elsewhere-used .badge { display: none; }
 .under { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-top: 14px; } .under .plain { min-height: 28px; padding-block: 0; }
 .nolabels .example { display: none; }
 .frames { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .frames img { height: 64px; width: auto; border-radius: 3px; }

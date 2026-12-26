@@ -10,16 +10,16 @@ interface Row { photo: string; name: string; mark: string | null; predicted: num
 export function readyOrder(db: Db, run: number): { rows: (Row & { ready: boolean })[]; left: Row[]; spares: Row[]; spare: { total: number; bad: number } } {
   let raw: Set<string>; try { raw = new Set(readdirSync(paths.raw())); } catch { raw = new Set(); }
   const isDone = (r: Row) => !!r.base && raw.has(`${r.photo}.dng`) && existsSync(filmPath(r.photo, 'base'));
-  const rows = (db.prepare(`SELECT s.lead_id photo, p.name, t.mark, t.predicted, a.shot_id IS NOT NULL chosen, b.base, u.photo_id IS NOT NULL bad,
+  const rows = (db.prepare(`SELECT s.lead_id photo, p.name, t.mark, t.predicted, EXISTS (SELECT 1 FROM album_shot a WHERE a.shot_id = s.id) chosen, b.base, u.photo_id IS NOT NULL bad,
       s.lead_by = 'measured' AND (SELECT COUNT(*) FROM shot_photo g WHERE g.shot_id = s.id) > 1 open
-    FROM run_shot x JOIN shot s ON s.id = x.shot_id JOIN photo p ON p.id = s.lead_id LEFT JOIN taste t ON t.shot_id = s.id LEFT JOIN album_shot a ON a.shot_id = s.id
+    FROM run_shot x JOIN shot s ON s.id = x.shot_id JOIN photo p ON p.id = s.lead_id LEFT JOIN taste t ON t.shot_id = s.id
     LEFT JOIN film_base b ON b.photo_id = s.lead_id LEFT JOIN film_unready u ON u.photo_id = s.lead_id WHERE x.run_id = ? ORDER BY x.position`).all(run) as Row[])
     .map((r) => ({ ...r, ready: isDone(r) }));
   const worth = (r: Row) => (r.chosen ? 1000 : r.open ? -2 : r.mark === 'yes' ? 500 : r.mark === 'maybe' ? 300 : r.mark === 'no' ? -1 : r.predicted ?? 50);
   // The other frames of each group, which you can still swap in. A swap makes one the group's own photo, and so moves it to the front.
   const others = (db.prepare(`SELECT g.photo_id photo, p.name, NULL mark, NULL predicted, 0 chosen, b.base, u.photo_id IS NOT NULL bad, 0 open
-    FROM run_shot x JOIN shot s ON s.id = x.shot_id JOIN shot_photo g ON g.shot_id = s.id AND g.photo_id <> s.lead_id JOIN photo p ON p.id = g.photo_id LEFT JOIN album_shot a ON a.shot_id = s.id
-    LEFT JOIN film_base b ON b.photo_id = g.photo_id LEFT JOIN film_unready u ON u.photo_id = g.photo_id WHERE x.run_id = ? ORDER BY a.shot_id IS NULL, x.position`).all(run) as Row[]).map((r) => ({ ...r, ready: isDone(r) }));
+    FROM run_shot x JOIN shot s ON s.id = x.shot_id JOIN shot_photo g ON g.shot_id = s.id AND g.photo_id <> s.lead_id JOIN photo p ON p.id = g.photo_id
+    LEFT JOIN film_base b ON b.photo_id = g.photo_id LEFT JOIN film_unready u ON u.photo_id = g.photo_id WHERE x.run_id = ? ORDER BY EXISTS (SELECT 1 FROM album_shot a WHERE a.shot_id = s.id) DESC, x.position`).all(run) as Row[]).map((r) => ({ ...r, ready: isDone(r) }));
   return { rows, spares: others.filter((r) => !r.ready && !r.bad), spare: { total: others.length, bad: others.filter((r) => !r.ready && r.bad).length }, left: rows.filter((r) => !r.ready && !r.bad).sort((a, b) => worth(b) - worth(a)) };
 }
 export const readySecs = (db: Db) => Number((db.prepare("SELECT value FROM meta WHERE key = 'ready-secs'").get() as { value: string } | undefined)?.value ?? config.lightroom.photoSecs);

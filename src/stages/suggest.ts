@@ -37,14 +37,13 @@ export async function fit(shots: Shot[], px = 512): Promise<Picture[]> {
 }
 
 export async function suggest(db: Db, log: Log, claude: Claude, runId: number): Promise<void> {
-  const used = new Set((db.prepare('SELECT a.shot_id FROM album_shot a JOIN album b ON b.id = a.album_id').all() as { shot_id: number }[]).map((r) => r.shot_id));
   const all = runShots(db, runId);
   if (all.some((s) => !s.note)) throw new Error('Claude has not looked at these photos yet. Run "look" first.');
   const marked = all.filter((s) => s.mark);
   if (marked.length + otherMarks(db, runId, config.taste.minMarks).length < config.taste.minMarks) throw new Error(`Mark at least ${config.taste.minMarks} photos first, so Claude can learn what you like. You have marked ${marked.length}.`);
 
   await log.stage('learn your taste', (progress) => predict(db, log, claude, runId, progress));
-  const shots = runShots(db, runId).filter((s) => !used.has(s.id));
+  const shots = runShots(db, runId);
   const ideas = await log.stage('suggest albums', (progress) => propose(log, claude, shots, readOutings(db, runId), readVerdicts(db, runId), progress));
   if (!ideas.length) throw new Error('Claude found no album ideas in the photos you like. Try marking more photos.');
 
@@ -55,7 +54,7 @@ export async function suggest(db: Db, log: Log, claude: Claude, runId: number): 
 /** Looks for themes in each direction you gave. They are checked like any others, and join the ones you have. */
 export async function steer(db: Db, log: Log, claude: Claude, runId: number): Promise<void> {
   for (let d = unasked(db, runId)[0]; d; d = unasked(db, runId)[0]) {
-    const used = new Set((db.prepare('SELECT shot_id FROM album_shot').all() as { shot_id: number }[]).map((r) => r.shot_id)), shots = runShots(db, runId).filter((s) => !used.has(s.id) && s.note), { id, text } = d;
+    const shots = runShots(db, runId).filter((s) => s.note), { id, text } = d;
     const ideas = await log.stage('look in the direction you gave', (progress) => propose(log, claude, shots, [], readVerdicts(db, runId), progress, { text, have: themesNow(db, runId) }));
     const found = ideas.length ? await checkAndSave(db, log, claude, runId, shots, ideas, text) : 0;
     db.prepare('UPDATE direction SET found = ? WHERE id = ?').run(found, id);
