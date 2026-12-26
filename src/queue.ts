@@ -4,7 +4,7 @@ import { askedShots, filmShots, setFilmPhotos } from './previews.ts';
 import { Refused } from './refused.ts';
 
 export type Kind = 'three' | 'whole';
-export interface Queued { id: number; album: number; kind: Kind; looks: string[]; title: string; trip: number; problem: string; logs: string; togo: number } // album is the theme's number; togo is how many pictures were left when another went ahead of it
+export interface Queued { id: number; album: number; kind: Kind; looks: string[]; title: string; trip: number; problem: string; logs: string; togo: number } // album is the theme's number; togo is how many films, or pictures of a whole album, were left when another went ahead of it
 
 /**
  * The film previews you asked for, one album after another. Lightroom can only do one thing at a time, so these go before
@@ -69,7 +69,7 @@ export class FilmQueue {
     const q = this.list().find((x) => !x.problem);
     const now = this.jobs.busy ? this.jobs.current : null;
     // Asked for while it is being made in the background: the same job goes on, and is yours now. One that also has photos standing in stops, so that your own go first.
-    if (q && now?.early && q.album === now.album && q.kind === now.kind && this.onSame(q, now)) { now.early = false; return; }
+    if (q && now?.early && q.album === now.album && q.kind === now.kind && this.onSame(q, now)) { now.early = false; now.before = true; return; }
     // Background work makes way. This runs again once it has.
     if (q && now && (now.step === 'ready' || now.early)) return this.jobs.stop();
     if (q && !this.jobs.busy) this.jobs.start({ step: 'films', trip: q.trip, name: getRun(this.db, String(q.trip)).name, album: q.album, title: q.title, kind: q.kind, looks: q.kind === 'whole' ? q.looks : undefined, shots: q.kind === 'three' ? this.shots(q.trip, q.album) : undefined });

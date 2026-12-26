@@ -212,7 +212,7 @@ test('early: picking a theme starts its previews on photos that fit, without cho
 test('early: what you ask for goes first, and asking for the one being made makes it yours', async () => {
   start(); const spare = shots.slice(8, 12), T = theme(spare), { jobs, post, add } = await open(); await pick(post, T); assert.equal(jobs.current!.early, true);
   await add(A); assert.deepEqual(jobs.started, [T, A]); assert.equal(jobs.current!.early, undefined); assert.deepEqual((await post('film-queue', {})).queue.early.items.map((x: any) => x.album), [T]);
-  jobs.end('done'); assert.deepEqual(jobs.started, [T, A, T]); await add(T); assert.deepEqual(jobs.started, [T, A, T]); assert.equal(jobs.current!.early, false); assert.equal(row(T) > 0, true); // promoted, not begun again
+  jobs.end('done'); assert.deepEqual(jobs.started, [T, A, T]); await add(T); assert.deepEqual(jobs.started, [T, A, T]); assert.equal(jobs.current!.early, false); assert.equal(jobs.current!.before, true); assert.equal(row(T) > 0, true); // promoted, not begun again
   await add(A); assert.deepEqual(jobs.started, [T, A, T]); make(album(T).previews.photos.map((x) => x.shot)); jobs.end('done'); assert.deepEqual(jobs.started, [T, A, T, A]); jobs.end('done'); assert.equal(jobs.busy, false);
   act(db, { do: 'unpick', album: album(T).id }, rev(db));
 });

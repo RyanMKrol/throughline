@@ -18,7 +18,7 @@ const { act, pickerState, rev } = await import('../src/picker.ts');
 const { catalogPath, contrasting, filmPath, keepFilm, setFilmPhotos } = await import('../src/previews.ts');
 const { readyOrder } = await import('../src/ready.ts');
 const { ready } = await import('../src/stages/ready.ts');
-const { disk, films, forget, lua, planFilms, toMake } = await import('../src/stages/films.ts');
+const { disk, films, howMany, forget, lua, planFilms, toMake } = await import('../src/stages/films.ts');
 const { prepare } = await import('../src/stages/prepare.ts');
 Object.assign(config.lightroom, { pollMs: 20, openMs: 4000, stallMs: 4000 });
 
@@ -95,6 +95,12 @@ test('films: every film on three photos, with the same brightness under each', {
   for (const p of v.photos) { assert.deepEqual(p.base, { Exposure2012: 0.4, Highlights2012: -20, Shadows2012: 15, Whites2012: 0, Blacks2012: 0 }); assert.ok(existsSync(filmPath(p.photo, 'base'))); assert.equal((await sharp(filmPath(p.photo, p.done[0])).metadata()).format, 'jpeg'); }
   assert.deepEqual(readdirSync(config.lightroom.folder).filter((f) => /^(job|out)/.test(f)), []); assert.equal(readdirSync(folder).length, 5); // nothing is left waiting, and nothing is put beside the originals
   assert.deepEqual(readdirSync(join(config.lightroom.folder, 'photos')), []); assert.equal(readFileSync(`${catalogPath()}.contents.txt`, 'utf8'), '/elsewhere/mine.jpg\n'); // the copies are gone from Lightroom and the disk, and nothing else is
+});
+
+test('films: comparing films counts films, the whole album counts pictures, and what was made before counts', () => {
+  const plan = { looks: ['x', 'y', 'z'].map((id) => ({ id })), photos: [{ photo: 'a', todo: ['z'] }, { photo: 'b', todo: ['y', 'z'] }] } as unknown as Parameters<typeof howMany>[0], said: string[] = [];
+  for (const whole of [false, true]) { const made = howMany(plan, whole, (done, total, of) => said.push(`${done}/${total} ${of.films}x${of.photos}`)); made(); made('a', 'z'); made('b', 'y'); made('b', 'z'); }
+  assert.deepEqual(said, ['1/3 3x2', '1/3 3x2', '2/3 3x2', '3/3 3x2', '3/6 3x2', '4/6 3x2', '5/6 3x2', '6/6 3x2']);
 });
 
 test('films: only what is missing is made, and Lightroom stays open for it', { skip }, async () => {
