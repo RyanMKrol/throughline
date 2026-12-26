@@ -85,7 +85,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       const b = await readJson(req), what = url.pathname.slice(5);
       if (what === 'login') { if (process.platform !== 'darwin') throw new Refused('This only works on a Mac.'); await setStartAtLogin(b.on === true); log.event('change', { what, on: b.on === true }); return send(200, { atLogin: startsAtLogin() }); }
       if (what === 'choose') return send(200, { folder: await chooseFolder() });
-      if (what === 'stop') { if (!b.films) jobs.stop(); else { const now = lightroom.busy ? lightroom.current : null, mine = b.all === true ? queue.list() : []; for (const a of [...(now?.step === 'films' && now.kind === 'three' ? [now.album!] : []), ...mine.filter((q) => q.kind === 'three' && !q.problem).map((q) => q.album)]) early.leave(a); if (now?.early) lightroom.stop(); else queue.stop(b.all === true); } return send(200, { ok: true }); }
+      if (what === 'stop') { if (!b.films) jobs.stop(); else { const now = lightroom.busy ? lightroom.current : null, mine = b.all === true ? queue.list() : []; for (const a of [...(now?.step === 'films' ? [now] : []), ...mine.filter((q) => !q.problem)]) early.leave(a.album!, a.kind); if (now?.early) lightroom.stop(); else queue.stop(b.all === true); } return send(200, { ok: true }); }
       if (what === 'folder') {
         const typed = String(b.folder ?? ''); if (!typed.trim()) throw new Refused('Choose a folder first.');
         const p = await planPrepare(typed), same = db.prepare('SELECT id, name FROM run WHERE folder = ?').get(p.folder);
@@ -108,7 +108,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           // It may start much later, so anything already wrong is said now.
           const album = Number(b.album), looks = Array.isArray(b.looks) ? b.looks.map(String) : undefined, p = await planFilmPreviews(db, run, album, looks);
           if (p.problem) throw new Refused(p.problem);
-          if (!looks) early.clear(album);
+          early.clear(album, looks ? 'whole' : 'three');
           queue.add(run.id, album, albumOf(run.id, album).shots, looks); background();
           log.event('change', { what: 'film-queue', add: album, whole: !!looks });
           return send(200, { job: jobs.current, ...films(run.id) });
@@ -141,7 +141,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         db.prepare('INSERT INTO taste (shot_id, mark) VALUES (?,?) ON CONFLICT(shot_id) DO UPDATE SET mark = excluded.mark').run(b.shot, b.mark);
       } else if (what === 'place') editPlace(db, run.id, b.edit);
       else if (what === 'place-list') await names.get(db, run.id);
-      else if (what === 'album') { act(db, b.action, Number(b.rev)); if (b.action.do === 'pick') { early.clear(Number(b.action.proposal)); if (ungathered(db, run.id).length) await also('gather', run); } if (['add', 'remove'].includes(b.action.do)) early.touch(Number(b.action.album)); }
+      else if (what === 'album') { act(db, b.action, Number(b.rev)); if (b.action.do === 'pick') { early.clear(Number(b.action.proposal)); early.clear(Number(b.action.proposal), 'whole'); if (ungathered(db, run.id).length) await also('gather', run); } if (['add', 'remove'].includes(b.action.do)) early.touch(Number(b.action.album)); }
       else if (what === 'theme') { addTheme(db, run.id, b.text); await also('gather', run); }
       else if (what === 'reveal') reveal(db, run.id);
       else if (what === 'direction') { if (gate(db, run.id).hidden) throw new Refused("See Claude's themes first. Then you can ask for more."); addDirection(db, run.id, b.text); await also('steer', run); }
@@ -149,15 +149,15 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       else if (what === 'verdict') setVerdict(db, Number(b.proposal), String(b.verdict ?? ''), String(b.note ?? ''));
       else if (what === 'film-photos' || what === 'film-keep') {
         const album = albumOf(run.id, Number(b.proposal));
-        if (what === 'film-keep') keepFilm(db, Number(b.proposal), String(b.look), !!b.keep);
+        if (what === 'film-keep') { keepFilm(db, Number(b.proposal), String(b.look), !!b.keep); if (b.keep) early.clear(Number(b.proposal), 'whole'); } // it goes on the whole album in the background
         else {
           if (queue.making(Number(b.proposal), 'three') && !lightroom.current!.early) throw new Refused('Wait until the previews being made are finished, or stop them first.');
           setFilmPhotos(db, Number(b.proposal), album.shots, (Array.isArray(b.shots) ? b.shots : []).map(Number));
         }
       } else if (what === 'ready') { if (b.on === true) early.problem = ''; preparer.set(run.id, b.on === true); }
-      else if (what === 'film-open') { const album = Number(b.proposal), a = albumOf(run.id, album); if (early.opened(album)) queue.add(run.id, album, a.shots); }
-      else if (what === 'early') { if (b.leave) { albumOf(run.id, Number(b.leave)); early.leave(Number(b.leave)); } else early.problem = ''; }
-      else if (what === 'film-queue') { if (b.remove) { const q = queue.list().find((x) => x.id === Number(b.remove)); queue.remove(Number(b.remove)); if (q?.kind === 'three') early.leave(q.album); } else if (b.move) { if (!['up', 'down', 'now'].includes(b.to)) throw new Refused('Unknown move.'); queue.move(Number(b.move), b.to); } else queue.go(); } else return send(404, { error: 'Not found' });
+      else if (what === 'film-open') { const album = Number(b.proposal), a = albumOf(run.id, album), kind = b.whole ? 'whole' as const : 'three' as const; if (early.opened(album, kind)) queue.add(run.id, album, a.shots, b.whole ? a.whole.looks : undefined); }
+      else if (what === 'early') { if (b.leave) { albumOf(run.id, Number(b.leave)); early.leave(Number(b.leave), b.whole ? 'whole' : 'three'); } else early.problem = ''; }
+      else if (what === 'film-queue') { if (b.remove) { const q = queue.list().find((x) => x.id === Number(b.remove)); queue.remove(Number(b.remove)); if (q) early.leave(q.album, q.kind); } else if (b.move) { if (!['up', 'down', 'now'].includes(b.to)) throw new Refused('Unknown move.'); queue.move(Number(b.move), b.to); } else queue.go(); } else return send(404, { error: 'Not found' });
       if (what !== 'mark') background();
       log.event('change', { what, ...(b.action ?? b.edit ?? { shot: b.shot, photo: b.photo, mark: b.mark, proposal: b.proposal, verdict: b.verdict }) });
       return send(200, what === 'mark' ? { ok: true } : await state(String(run.id)));

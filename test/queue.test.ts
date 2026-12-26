@@ -47,7 +47,7 @@ async function open() {
   const post = async (what: string, body: object) => { const r = await fetch(`http://127.0.0.1:${(s.address() as AddressInfo).port}/api/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trip: run, ...body }) }), data: any = await r.json(); return { ...data, status: r.status }; };
   return { at: `http://127.0.0.1:${(s.address() as AddressInfo).port}`, claude, jobs, copying, post, add: (id: number) => post('run', { step: 'films', album: id }) };
 }
-const queue = () => db.prepare('SELECT proposal_id id, problem FROM film_queue ORDER BY film_queue.id').all() as { id: number; problem: string }[];
+const queue = () => db.prepare('SELECT proposal_id id, problem FROM film_queue ORDER BY film_queue.id').all() as { id: number; problem: string }[], kinds = () => db.prepare('SELECT kind, problem FROM film_queue').all() as { kind: string; problem: string }[];
 const row = (album: number, kind = 'three') => (db.prepare('SELECT id FROM film_queue WHERE proposal_id = ? AND kind = ?').get(album, kind) as { id: number }).id;
 const [A, B, C] = ids, ID = (await findLooks())[0].id;
 
@@ -255,4 +255,30 @@ test('early: it goes before getting photos ready, and Stop, a failure or quittin
 test('queue: a database from before whole albums is brought up to date', () => {
   db.exec('ALTER TABLE film_queue DROP COLUMN looks; ALTER TABLE film_queue DROP COLUMN place; ALTER TABLE film_queue DROP COLUMN togo'); const again = openDb();
   assert.equal((again.prepare("SELECT dflt_value d FROM pragma_table_info('film_queue') WHERE name = 'looks'").get() as { d: string }).d, "'[]'"); again.close();
+});
+
+test('early: a film you shortlist goes on the whole album by itself, and opening that page puts it first', async () => {
+  start(); const T = theme(shots.slice(8, 12)), { jobs, post, add } = await open(), more = ['W2', 'W3', 'W4']; more.forEach((id, i) => db.prepare('INSERT INTO look (id, name, grp, position) VALUES (?,?,?,?)').run(id, `Film ${id}`, 'RNI Test', 50 + i));
+  const was = config.lightroom.settleMs; (config.lightroom as any).settleMs = 0;
+  const keep = (look: string, on = true) => post('film-keep', { proposal: A, look, keep: on }), show = () => post('film-open', { proposal: A, whole: true }), now = () => jobs.current!, mine = () => album(A).shots, items = async () => (await post('film-queue', {})).queue.early.items;
+  const done = (looks: string[], of = mine()) => { for (const s of of) for (const l of looks) db.prepare('INSERT OR IGNORE INTO film_render (photo_id, look_id) SELECT lead_id, ? FROM shot WHERE id = ?').run(l, s); };
+  try {
+    await pick(post, T); assert.equal(now().album, T); await keep('W2'); assert.deepEqual([now().album, now().kind, now().looks, now().early], [A, 'whole', ['W2'], true]); // ahead of previews for a theme
+    // More of them in quick succession don't disturb it, and are made together straight after.
+    const n = jobs.started.length; await keep('W3'); await keep('W4'); assert.equal(jobs.started.length, n); done(['W2']); jobs.end('done'); assert.deepEqual(now().looks, ['W2', 'W3', 'W4']); assert.equal(now().early, true);
+    // One taken off isn't made any more. What is left to do goes on.
+    await keep('W4', false); assert.deepEqual(now().looks, ['W2', 'W3']); assert.equal(jobs.stops > 0, true);
+    // Opening the page makes the same job yours.
+    const m = jobs.started.length; await show(); assert.equal(now().early, false); assert.equal(jobs.started.length, m); await show(); assert.equal(jobs.started.length, m); done(['W3']); jobs.end('done');
+    assert.equal(now().album, T); assert.equal(now().kind, 'three'); await show(); assert.equal(now().album, T); // all made
+    // A photo chosen later is made too, and one Lightroom could not do isn't tried for ever.
+    const extra = shots[9]; await post('album', { action: { do: 'add', album: album(A).id, shot: extra }, rev: rev(db) }); await post('film-queue', {}); assert.deepEqual([now().album, now().kind], [A, 'whole']);
+    for (const l of ['W2', 'W3']) db.prepare("INSERT INTO film_render (photo_id, look_id, problem) SELECT lead_id, ?, 'no' FROM shot WHERE id = ?").run(l, extra); jobs.end('done'); assert.equal(now().album, T); assert.deepEqual(queue(), []);
+    // Stop is not argued with. Shortlisting another film is asking again.
+    await keep('W4'); assert.equal(now().album, A); await post('stop', { films: true }); assert.equal(now().album, T); await show(); assert.equal(now().album, T); await keep('W4', false); await keep('W4'); assert.equal(now().album, A);
+    // A failure says why where one you asked for does, and waits for you.
+    jobs.end('stopped', { stage: 'put the films on the photos', error: 'Lightroom said no' }); assert.deepEqual(kinds().map((q) => [q.kind, q.problem]), [['whole', 'Lightroom said no']]); assert.equal(now().album, T); assert.ok(!(await items()).some((x: any) => x.album === A));
+    await keep('W4', false); await keep('W4'); assert.deepEqual([kinds(), now().album, now().kind], [[], A, 'whole']); // shortlisting it again tries again
+  } finally { (config.lightroom as any).settleMs = was; }
+  act(db, { do: 'unpick', album: album(T).id }, rev(db)); act(db, { do: 'remove', album: album(A).id, shot: shots[9] }, rev(db)); db.exec("DELETE FROM film_kept; DELETE FROM look WHERE id LIKE 'W%'"); start(); if (jobs.busy) jobs.end('interrupted');
 });

@@ -93,7 +93,7 @@ const running = () => job?.state === 'running';
 const copying = () => copy?.state === 'running';
 const live = (j) => j?.state === 'running', making_ = () => live(filming), readying = () => [queue.ready?.state, queue.ready?.spares?.state].some((s) => s === 'working' || s === 'waiting') || !!queue.ready?.other || ahead().items.length > 0 && !ahead().problem;
 /** Film previews the tool makes before you ask: the one running now, what is still to come, and what stopped it. The rest of the film work is what you asked for. */
-const ahead = () => ({ items: [], left: [], problem: '', ...queue.early }), early_ = () => making_() && !!filming.early, asked_ = () => making_() && !filming.early;
+const ahead = () => ({ items: [], left: [], problem: '', ...queue.early }), early_ = () => making_() && !!filming.early, early_ahead = (p, kind = 'three') => ahead().items.some((x) => x.album === p.id && x.kind === kind), asked_ = () => making_() && !filming.early;
 let timer;
 const toldReady = new Set(); // the trips whose photos were already said to be ready. Swapping one in can undo that for a moment
 /** Asks how the running step is getting on, and refreshes the page once it ends. */
@@ -587,7 +587,7 @@ function standing(p) {
   if (a.film) return is(end, 'done', a.upload ? 'Chosen to upload' : 'Film chosen');
   if (w.looks.length && !missing(w, w.looks).pictures) return is(3, 'you', `Ready in ${count(w.looks.length, 'film')}. Pick one`);
   // Made ahead of time, while you are still choosing: that is what waits for you.
-  if (v.photos.some((x) => x.stand) || v.status !== 'ready' && !v.kept.length && (filmJob(p) && early_() || ahead().items.some((x) => x.album === p.id))) return is(1, 'you', `${a.shots.length} chosen so far`);
+  if (v.photos.some((x) => x.stand) || v.status !== 'ready' && !v.kept.length && (filmJob(p) && early_() || early_ahead(p))) return is(1, 'you', `${a.shots.length} chosen so far`);
   if (v.made && v.kept.length) return is(2, 'you', `${v.kept.length} of ${S.looks.length} films shortlisted`);
   if (v.made) return is(2, 'you', v.status === 'ready' ? 'Film previews ready' : 'Some film previews made');
   return is(1, 'you', `${a.shots.length} chosen so far`);
@@ -741,20 +741,21 @@ async function turn(q, to) {
 /** On the album's own page: its turn is up, whatever is being made. */
 const makeNow = (q) => !queue.held && !queue.yielding && h('button', { onclick: () => turn(q, 'now') }, 'Make it now');
 async function enqueue(p, looks) { const r = await start('films', { album: p.id, looks }), at = waiting().findIndex((q) => q.album === p.id && q.kind === (looks ? 'whole' : 'three')); if (r && at >= 0) toast(`${p.title} is ${at ? `${nth(at + 1)} in the queue` : 'next in the queue'}.`); }
-/** Opening an album's films, or choosing the photos for them, asks for what its own photos still lack. It then goes before the background work. */
+/** Opening an album's films or the whole album, or choosing the photos for the films, asks for what its own photos still lack. It then goes before the background work. */
 async function openFilms() {
-  const p = where().page === 'films' && album_(); if (!p || p.album.film || !p.album.previews.photos.some((x) => !x.stand && x.done.length + x.failed.length < S.looks.length)) return;
-  const at = location.hash, s = await post('film-open', { proposal: p.id });
+  const { page } = where(), whole = page === 'whole', p = (page === 'films' || whole) && album_();
+  if (!p || (whole ? !untried(p.album.whole) : p.album.film || !p.album.previews.photos.some((x) => !x.stand && x.done.length + x.failed.length < S.looks.length))) return;
+  const at = location.hash, s = await post('film-open', { proposal: p.id, whole });
   if (s && at === location.hash) { S = s; job = s.job; filming = s.filming; queue = s.queue; follow(); }
 }
 /** The top of the film step: which photos the films go on, and whether previews are not made, being made or ready. */
 function filmPanel(p, a) {
   const v = a.previews, live = filmJob(p) && making_(), plan = asking?.step === 'films' && asking.album === p.id && asking, more = { album: p.id };
-  const stand = v.photos.filter((x) => x.stand).length, soon = !live && ahead().items.some((x) => x.album === p.id) && !ahead().problem, left = ahead().left.find((x) => x.album === p.id && x.problem);
+  const stand = v.photos.filter((x) => x.stand).length, soon = !live && early_ahead(p) && !ahead().problem, left = ahead().left.find((x) => x.album === p.id && x.problem);
   const at = waiting().findIndex((q) => q.album === p.id && q.kind === 'three'), wait = at >= 0, broke = queue.items.find((q) => q.album === p.id && q.kind === 'three' && q.problem), pick = picking(p);
   const own = v.photos.length - stand, yours = own > 0 && stand > 0 && v.photos.every((x) => x.stand || x.done.length + x.failed.length >= S.looks.length); // your photos are done, and only those standing in are left
   const said = yours && (live || soon) ? `Your ${own === 1 ? 'photo is' : `${own} photos are`} ready to compare. The ${stand === 1 ? 'one' : count(stand, 'photo')} standing in ${stand === 1 ? 'follows' : 'follow'} in the background.`
-    : live && early_() ? 'Previews are being made in the background. Look at the finished ones now, or carry on choosing photos.' : live ? `Lightroom is putting every film on ${!own ? 'these photos' : `${count(filming.photos ?? own, 'photo')} from your album`}, so you can compare them. The next step puts only your shortlist on the whole album.`
+    : live && early_() ? 'Previews are being made in the background. Look at the finished ones now, or carry on choosing photos.' : live ? `Lightroom is putting every film on ${!own ? 'these photos' : `${count(filming.photos ?? own, 'photo')} from your album`}, so you can compare them. Your shortlist goes on the whole album by itself.`
     : wait ? `${at ? `${nth(at + 1)} in the queue` : 'Next in the queue'} for film previews. ${queue.held ? 'The queue has stopped.' : 'It starts by itself. You can work on another album.'}`
     : !v.photos.length ? 'No previews yet. Choose some photos for this album first.'
     : v.status === 'ready' ? `${count(S.looks.length, 'film')} on ${count(v.photos.length, 'photo')}, ready to compare.`
@@ -810,7 +811,7 @@ function filmsPage() {
   const list = groups.flatMap((g) => (!filmGroup || g === filmGroup ? made.filter((l) => l.grp === g) : []));
   const bad = v.photos.reduce((n, x) => n + x.failed.length, 0), pick = picking(p);
   show(filmPanel(p, p.album), bad > 0 && !live && h('p', { className: 'warn' }, `Lightroom could not do ${count(bad, 'preview')}.`), filmNamed(p, p.album),
-    made.length > 0 && !pick && [h('p', { className: 'quiet' }, 'Shortlist the ones worth seeing across the whole album. Press a film to see it large. Before the film, each photo only had its brightness evened out, the same way for every film.'), h('div', { className: 'row tools' }, sizeTool(),
+    made.length > 0 && !pick && [h('p', { className: 'quiet' }, 'Shortlist a film and Lightroom puts it on the whole album by itself. Press one to see it large. Before the film, each photo only had its brightness evened out, the same way every time.'), h('div', { className: 'row tools' }, sizeTool(),
       groups.length > 1 && h('select', { 'aria-label': 'Kind of film', onchange: (e) => { filmGroup = e.target.value; draw(); } }, h('option', { value: '' }, `All ${made.length} films${made.length < S.looks.length ? ' so far' : ''}`), groups.map((g) => h('option', { value: g, selected: g === filmGroup }, `${kindName(g)} (${made.filter((l) => l.grp === g).length})`))), offSwitch(), h('span', { id: 'short', className: 'row' })),
       !filmGroup && groups.length > 1 && outline(groups, made), filmWall(p, list)]);
   shortTools(p);
@@ -967,6 +968,8 @@ function filmView(id, list, at) {
 // ---- the whole album in film ----
 let wholeFilm = '', wholeSide = remember('whole-side') === 'on', wholeAt = 0, wholeOf = 0;
 /** What Lightroom still has to make for these films, and roughly how long that takes. One it couldn't do counts as missing, so it can be tried again. */
+/** Whether Lightroom still has to try any film on any photo here. One it could not do was tried. */
+const untried = (w) => w.photos.some((x) => w.looks.some((l) => !x.done.includes(l) && !x.failed.includes(l)));
 function missing(w, looks) {
   const need = w.photos.map((x) => ({ fresh: !x.ready, n: looks.filter((l) => !x.done.includes(l)).length })), pictures = need.reduce((n, x) => n + x.n, 0);
   return { pictures, mins: Math.max(1, Math.round((pictures * S.filmSecs.picture + need.filter((x) => x.n && x.fresh).length * S.filmSecs.photo) / 60)) };
@@ -996,12 +999,13 @@ function wholePage() {
   wholeAt = Math.min(wholeAt, Math.max(0, w.photos.length - 1));
   const live = filmJob(p, 'whole') && making_(), at = waiting().findIndex((q) => q.album === p.id && q.kind === 'whole'), wait = at >= 0, broke = queue.items.find((q) => q.album === p.id && q.kind === 'whole' && q.problem);
   const words = (n, x) => `${count(x.pictures, 'picture')}, about ${count(x.mins, 'minute')}`, add = asked_() ? 'Add to the queue' : 'Make them';
-  if (!looks.length || !w.photos.length) return show(h('p', {}, !p.album.shots.length ? 'Choose some photos for this album first.' : 'Shortlist the films you like first. Then Lightroom can put them on every photo here, so you can compare the album from start to end.'), h('div', { className: 'row' }, h('a', { className: 'btn main', href: p.album.shots.length ? filmLink(p) : albumLink(p) }, p.album.shots.length ? 'Compare films' : 'Choose photos'), putBack(p)));
-  const box = live ? [h('p', { className: 'state-line' }, 'Lightroom is making the whole album. You can work on another one.'), progress(filming), h('button', { onclick: () => load().then(draw) }, 'Show the ones made so far')]
+  if (!looks.length || !w.photos.length) return show(h('p', {}, !p.album.shots.length ? 'Choose some photos for this album first.' : 'Shortlist the films you like first. Lightroom then puts each one on every photo here by itself, so you can compare the album from start to end.'), h('div', { className: 'row' }, h('a', { className: 'btn main', href: p.album.shots.length ? filmLink(p) : albumLink(p) }, p.album.shots.length ? 'Compare films' : 'Choose photos'), putBack(p)));
+  const box = live ? [h('p', { className: 'state-line' }, `Lightroom is putting ${looks.length > 1 ? `your ${looks.length} films` : lookName(S.looks.find((x) => x.id === looks[0]))} on the whole album. You can work on another one.`), progress(filming), h('button', { onclick: () => load().then(draw) }, 'Show the ones made so far')]
     : wait ? [h('p', { className: 'state-line' }, `${at ? `${nth(at + 1)} in the queue` : 'Next in the queue'}, in ${count(waiting()[at].looks.length, 'film')}. ${queue.held ? 'The queue has stopped.' : 'It starts by itself.'}`), queue.held && h('p', { className: 'warn' }, queue.held),
       h('div', { className: 'row' }, queue.held && h('button', { className: 'main', onclick: () => queued({}) }, 'Try again'), makeNow(waiting()[at]), h('button', { onclick: () => queued({ remove: waiting()[at].id }) }, 'Take out of the queue'))]
-    : need.pictures ? [broke ? ending({ state: 'stopped', error: broke.problem, logs: broke.logs }) : filmJob(p, 'whole') && failed(filming) && ending(filming),
-      h('p', {}, `${looks.length > 1 ? `All ${looks.length} films` : lookName(S.looks.find((x) => x.id === looks[0]))} on ${count(w.photos.length, 'photo')}: ${words(looks, need)} still to make. Lightroom does it in the background.`),
+    : early_ahead(p, 'whole') && !ahead().problem ? h('p', { className: 'state-line' }, `${count(need.pictures, 'picture')} still to make. Lightroom does it by itself, in the background.`)
+    : need.pictures ? [broke ? ending({ state: 'stopped', error: broke.problem, logs: broke.logs }) : filmJob(p, 'whole') && failed(filming) && ending(filming), !untried(w) && h('p', {}, `Lightroom could not make ${count(need.pictures, 'picture')}.`),
+      untried(w) && h('p', {}, `${looks.length > 1 ? `All ${looks.length} films` : lookName(S.looks.find((x) => x.id === looks[0]))} on ${count(w.photos.length, 'photo')}: ${words(looks, need)} still to make. Lightroom does it in the background.`),
       readyHere(p, w.photos), h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => enqueue(p, looks) }, add), looks.length > 1 && just?.pictures > 0 && h('button', { onclick: () => enqueue(p, [own]) }, `Only ${p.album.film} (${words([own], just)})`))] : null;
   const anything = w.photos.some((x) => x.done.length), side = wholeSide && looks.length > 1, flip = (on) => { wholeSide = on; remember('whole-side', on ? 'on' : 'off'); draw(); };
   show(h('p', { className: 'quiet' }, 'For choosing a film. These are previews with only the brightness evened out, not finished photos. The edit is still yours to do in Lightroom.'), box && h('div', { className: 'found' }, box),
@@ -1173,13 +1177,13 @@ function queueEntry() {
 function earlyEntry() {
   const { items, problem } = ahead(), j = early_() ? filming : null, next = waiting()[0], one = items[0], also = j ? items : items.slice(1);
   if (!j && !one) return null;
-  const now = (x) => small('Make now', () => start('films', { album: x.album, trip: x.trip }), `Make film previews for ${x.title} now`), name = (x) => h('a', { className: 'small', href: toFilms(x) }, x.title);
-  const skip = (x) => small('Skip', () => post('early', { leave: x.album, trip: x.trip }).then((s) => { if (s) { queue = s.queue; filming = s.filming; follow(); draw(); } }), `Skip film previews for ${x.title}`);
-  const more = also.length > 0 && h('details', { open: earlyOpen, ontoggle: (e) => { earlyOpen = e.target.open; } }, h('summary', { className: 'small' }, `${count(also.length, 'more theme')} after it`), h('ol', {}, also.map((x) => h('li', { 'data-of': x.album }, name(x), h('div', { className: 'turns' }, now(x), skip(x))))));
-  const e = j ? entry('early', 'calm', 'Making film previews for a theme you picked', { about: name(j), bar: j, far: j.total && COUNTS[j.stage] ? howFar(j) : stageOf(j),
+  const whole = (x) => x.kind === 'whole', now = (x) => small('Make now', () => start('films', { album: x.album, trip: x.trip, looks: whole(x) ? x.looks : undefined }), `Make film previews for ${x.title} now`), name = (x) => h('a', { className: 'small', href: toFilms(x) }, x.title);
+  const skip = (x) => small('Skip', () => post('early', { leave: x.album, whole: whole(x), trip: x.trip }).then((s) => { if (s) { queue = s.queue; filming = s.filming; follow(); draw(); } }), `Skip film previews for ${x.title}`);
+  const more = also.length > 0 && h('details', { open: earlyOpen, ontoggle: (e) => { earlyOpen = e.target.open; } }, h('summary', { className: 'small' }, `${count(also.length, 'more album')} after it`), h('ol', {}, also.map((x) => h('li', { 'data-of': x.album }, name(x), h('div', { className: 'turns' }, now(x), skip(x))))));
+  const e = j ? entry('early', 'calm', whole(j) ? 'Putting your shortlist on the whole album' : 'Making film previews for a theme you picked', { about: name(j), bar: j, far: j.total && COUNTS[j.stage] ? howFar(j) : stageOf(j),
     say: next && !queue.held ? `Pausing, so ${next.title} can go first. Its finished pictures are kept, and it carries on after that.` : 'Nothing waits for this. If you ask Lightroom for something, that goes first and this carries on afterwards.', actions: [small('Stop', () => stop(j))] })
-    : problem ? entry('early', '', 'Film previews for your themes: stopped', { about: name(one), warn: problem, actions: [small('Try again', () => post('early', ofTrip(one.trip)).then((s) => { if (s) { queue = s.queue; filming = s.filming; follow(); draw(); } }))] })
-    : entry('early', 'calm', 'Film previews for a theme you picked: waiting', { about: name(one), say: queue.held ? 'Waiting until Lightroom can be opened.' : asked_() ? 'Waiting while what you asked for is made.' : 'It starts by itself once you have stopped choosing photos for a minute.', actions: [now(one), skip(one)] });
+    : problem ? entry('early', '', 'Film previews: stopped', { about: name(one), warn: problem, actions: [small('Try again', () => post('early', ofTrip(one.trip)).then((s) => { if (s) { queue = s.queue; filming = s.filming; follow(); draw(); } }))] })
+    : entry('early', 'calm', whole(one) ? 'Your shortlist on the whole album: waiting' : 'Film previews for a theme you picked: waiting', { about: name(one), say: queue.held ? 'Waiting until Lightroom can be opened.' : asked_() ? 'Waiting while what you asked for is made.' : 'It starts by itself once you have stopped choosing photos for a minute.', actions: [now(one), skip(one)] });
   if (more) e.append(more);
   return e;
 }
