@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 const { openDb } = await import('../src/db.ts');
 const { act, pickerState, rev, setFrame, setVerdict } = await import('../src/picker.ts');
+const { crop, cropWords } = await import('../src/shape.ts');
 type Db = ReturnType<typeof openDb>;
 
 /** A trip with 40 photos, and albums given as lists of photo numbers. */
@@ -63,6 +64,19 @@ test('11. a change that is refused changes nothing', () => {
   assert.throws(() => t.go({ do: 'add', album: b, shot: 1 }), /already has 20/); assert.equal(rev(t.db), before); assert.deepEqual(t.see('B').album!.shots, range(11, 30));
 });
 test('12. no clears a theme, unless you picked it', () => { const t = trip({ A: range(1, 6), B: range(1, 6) }); setVerdict(t.db, t.id.A, 'no', ''); assert.equal(t.see('A').cleared, true); t.pick('B'); setVerdict(t.db, t.id.B, 'no', ''); assert.equal(t.see('B').cleared, false); });
+test('13. an album is portrait or landscape once you say so, and a crop belongs to the photo in that album', () => {
+  const t = trip({ A: range(1, 6), B: range(1, 6) }), a = t.pick('A', [1]), b = t.pick('B', [1]), at = (name: string) => t.see(name).album!; assert.equal(at('A').shape, '');
+  assert.throws(() => t.go({ do: 'crop', album: a, shot: 1, at: .2 }), /portrait or landscape first/); assert.throws(() => t.go({ do: 'shape', album: a, shape: 'square' }), /portrait or landscape/); assert.throws(() => t.go({ do: 'shape', album: a, shape: '' }), /portrait or landscape/);
+  t.go({ do: 'shape', album: a, shape: 'portrait' }); t.go({ do: 'shape', album: b, shape: 'portrait' }); assert.deepEqual([at('A').shape, at('A').crops], ['portrait', {}]);
+  t.go({ do: 'crop', album: a, shot: 1, at: .2 }); t.go({ do: 'crop', album: a, shot: 2, at: 1 }); /* not chosen yet */ assert.deepEqual([at('A').crops, at('B').crops], [{ 1: .2, 2: 1 }, {}]);
+  for (const x of [-.1, 1.1, NaN, '0.5']) assert.throws(() => t.go({ do: 'crop', album: a, shot: 1, at: x }), /outside the photo/);
+  t.go({ do: 'crop', album: a, shot: 1, at: .7 }); t.go({ do: 'undo' }); assert.equal(at('A').crops[1], .2); t.go({ do: 'shape', album: a, shape: 'landscape' }); assert.deepEqual([at('A').shots, at('A').crops[1]], [[1], .2]); t.go({ do: 'undo' }); assert.equal(at('A').shape, 'portrait');
+  t.go({ do: 'unpick', album: a }); t.go({ do: 'undo' }); assert.deepEqual([at('A').shape, at('A').crops], ['portrait', { 1: .2, 2: 1 }]);
+});
+test('a crop: what stays, and in words', () => {
+  assert.equal(crop(1.5, '', .5), null); assert.equal(crop(1.5, 'landscape'), null); assert.deepEqual(crop(1.5, 'portrait', 1), { x: .5, y: 0, w: .5, h: 1 }); const c = crop(2 / 3, 'portrait', 0)!; assert.deepEqual([c.x, c.y, c.w, Math.round(c.h * 100)], [0, 0, 1, 89]);
+  assert.equal(cropWords(1.5, 'portrait', .5), '3:4, in the middle. Keeps 50%'); assert.equal(cropWords(1.5, 'portrait', .4), '3:4, a little towards the left. Keeps 50%'); assert.equal(cropWords(2 / 3, 'portrait', 1), '3:4, right at the bottom. Keeps 89%'); assert.equal(cropWords(2 / 3, 'landscape', .2), '3:2, towards the top. Keeps 44%'); assert.equal(cropWords(1.5, 'landscape', .2), 'none needed');
+});
 test('undo brings back an album with its edits', () => { const t = trip({ A: range(1, 6) }), a = t.pick('A', [1, 2, 3]); t.go({ do: 'order', album: a, shots: [3, 2, 1] }); t.go({ do: 'film', album: a, film: 'Kodak Ektar 100' }); t.go({ do: 'unpick', album: a }); t.go({ do: 'undo' }); assert.deepEqual(t.see('A').album!.shots, [3, 2, 1]); assert.equal(t.see('A').album!.film, 'Kodak Ektar 100'); for (let i = 0; i < 6; i++) t.go({ do: 'undo' }); assert.equal(t.see('A').album, null); });
 test('albums from when a photo could be in one album only are carried over', () => {
   const file = join(mkdtempSync(join(tmpdir(), 'old-')), 'albums.sqlite'), old = openDb(file); old.pragma('foreign_keys = OFF');

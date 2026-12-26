@@ -133,6 +133,7 @@ async function checkAndSave(db: Db, log: Log, claude: Claude, runId: number, sho
   });
 }
 
+const turned = (s: Shot) => (s.width > s.height ? 'wide' : 'upright');
 /** Claude writes about photos by code. You know them by file name. */
 export const nameCodes = (text: string, byCode: Map<string, { name: string }>) => text.replace(/\b[A-Z]{3}\b/g, (m) => byCode.get(m)?.name ?? m);
 
@@ -167,6 +168,8 @@ And every photo must be strong alone. Build from YES (the photographer said so) 
 const PLACE_RULES = `This album is about ONE PLACE: a single outing or day on foot.
 Every photo must be strong alone. Every swipe must show something new: a different subject and scale, at most one photo per scene. And the set must hold together with no title: it should feel like the same place on the same day, through shared light, weather and palette, and like a journey (arrive, move through, look closer, look up, leave). Mix scales: one wide or landmark shot, a path or passage, details, something alive, a quiet end.
 Build from YES (the photographer said so) and LIKELY YES (predicted), with at most two MAYBE or POSSIBLE. 5 to 8 photos in posting order, plus 3 to 5 spares. "constant" is what the eye sees held: light, palette, the texture of the place. "what_varies" is what changes. Propose one album, or none if the photos cannot carry it.`;
+/** An album is posted in one shape, so its examples have to work in one. The photographer still decides which. */
+const ONE_SHAPE = `ONE SHAPE. Instagram shows every photo of an album in the same shape, and each photo here is marked upright or wide. So choose photos that all work as one: either every photo is wide, for a landscape album, or it is a portrait album (3:4) of upright photos. A portrait album can also hold a wide photo, but only if it survives losing half its width: the subject fits in an upright crop, and no important part sits at either end. Don't put an upright photo in a landscape album. The spares follow the same rule. This never excuses a weaker photo or a weaker link.`;
 interface Asked { text: string; have: string[] }
 /** Your words come first here, but the photos still have to be good. */
 const askedFor = ({ text, have }: Asked) => `The photographer asked for this, in their own words: ${JSON.stringify(text)}
@@ -230,10 +233,10 @@ async function propose(log: Log, claude: Claude, shots: Shot[], outings: OutingR
     const keep = new Set([...xs].sort((a, b) => order[a.tier] - order[b.tier] || (b.predicted ?? 60) - (a.predicted ?? 60)).slice(0, config.albums.poolMax));
     return xs.filter((s) => keep.has(s));
   };
-  const row = (s: Shot) => `${codeFor(s.id)}: ${s.tier} | scene: ${s.scene} | ${s.note!.subject}`;
+  const row = (s: Shot) => `${codeFor(s.id)}: ${s.tier} | scene: ${s.scene} | ${s.note!.subject} | ${turned(s)}`;
   const byId = new Map(shots.map((s) => [s.id, s])), main = like(liked);
-  const jobs: { lens: Lens; name: string; text: string; shots: Shot[] }[] = asked ? [{ lens: 'asked', name: 'asked', text: `${RULES}\n\n${askedFor(asked)}`, shots: main }] : (Object.keys(ANGLES) as Exclude<Lens, 'place' | 'asked'>[]).map((lens) => ({ lens, name: lens, text: `${RULES}\n\n${ANGLES[lens]}`, shots: main }));
-  for (const [i, p] of placeGroups(outings, byId).entries()) { const s = like(p.ids.map((x) => byId.get(x)).filter((x): x is Shot => !!x && x.tier in order)); jobs.push({ lens: 'place', name: `place-${i + 1}`, text: `${PLACE_RULES}\n\nThe place: ${p.name}.`, shots: s }); }
+  const jobs: { lens: Lens; name: string; text: string; shots: Shot[] }[] = asked ? [{ lens: 'asked', name: 'asked', text: `${RULES}\n${ONE_SHAPE}\n\n${askedFor(asked)}`, shots: main }] : (Object.keys(ANGLES) as Exclude<Lens, 'place' | 'asked'>[]).map((lens) => ({ lens, name: lens, text: `${RULES}\n${ONE_SHAPE}\n\n${ANGLES[lens]}`, shots: main }));
+  for (const [i, p] of placeGroups(outings, byId).entries()) { const s = like(p.ids.map((x) => byId.get(x)).filter((x): x is Shot => !!x && x.tier in order)); jobs.push({ lens: 'place', name: `place-${i + 1}`, text: `${PLACE_RULES}\n${ONE_SHAPE}\n\nThe place: ${p.name}.`, shots: s }); }
   const found = await pool(jobs, config.claude.parallel, async (job) => {
     const known = new Set(job.shots.map((s) => codeFor(s.id)));
     const a = await claude.ask<{ albums: Omit<Idea, 'lens'>[] }>({
@@ -253,13 +256,13 @@ async function propose(log: Log, claude: Claude, shots: Shot[], outings: OutingR
 }
 
 async function judge(claude: Claude, idea: Idea, byCode: Map<string, Shot>, n: number): Promise<Judged> {
-  const films = filmPack(), known = [...idea.codes, ...idea.spares], line = (c: string) => { const s = byCode.get(c)!; return `${c}: scene ${s.scene}, ${s.tier}, measured light ${s.facts.light}, warmth ${s.facts.warmth}`; };
+  const films = filmPack(), known = [...idea.codes, ...idea.spares], line = (c: string) => { const s = byCode.get(c)!; return `${c}: scene ${s.scene}, ${s.tier}, measured light ${s.facts.light}, warmth ${s.facts.warmth}, ${turned(s)}`; };
   const a = await claude.ask<Judged>({
     name: `check-${n + 1}`, model: config.claude.strong, effort: 'medium',
     system: `You are a demanding photo editor who knows film. You decide whether a carousel is worth posting. Same-looking frames bore you as much as mismatched ones. ${NO_NAMES}`,
     text: `Album: "${idea.title}". Idea: ${idea.constant} What varies: ${idea.what_varies} ${idea.lens === 'place' ? 'This is one place on one outing: it must feel like one walk, and every swipe must be new.' : 'It must be visible at a glance without the title, and every swipe must be new.'}
 In the album, in order:\n${idea.codes.map(line).join('\n')}\nSpares you may swap in:\n${idea.spares.map(line).join('\n') || 'none'}
-YES means the photographer said they like it; LIKELY YES is predicted. Light runs from 0 (black) to 1 (white); warmth is below 0 for cool and above for warm.
+YES means the photographer said they like it; LIKELY YES is predicted. Light runs from 0 (black) to 1 (white); warmth is below 0 for cool and above for warm. The album is posted in one shape: landscape if every photo is wide, otherwise portrait (3:4), where a wide photo is cropped to half its width. Take out a wide photo that can't bear that when the others are upright.
 
 First fix the album: remove photos that jar, are weak, or repeat another frame, and add spares only where they make it better. Keep at least ${config.albums.min} if they deserve it. Then score the fixed album, using the whole range:
 cohesion: one idea and one feel. variety: does each swipe show something new (the same scene again scores low). photo_strength: how good the individual photos are. interest: would a stranger swipe to the end and remember it.

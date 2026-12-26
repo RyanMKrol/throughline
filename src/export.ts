@@ -5,16 +5,17 @@ import { extname, join } from 'node:path';
 import sharp, { type OverlayOptions } from 'sharp';
 import type { Db, Run } from './db.ts';
 import { filmPack } from './films.ts';
-import { codedCopy, fingerprint, writeAtomic } from './images.ts';
+import { codedCopy, fingerprint, STRIP, writeAtomic } from './images.ts';
 import type { Log } from './log.ts';
+import { crop, cropWords, SHAPES, type Shape } from './shape.ts';
 import type { Detail } from './stages/suggest.ts';
 
 export const exportHome = (run: Run) => join(homedir(), 'Pictures', 'Photo albums', safe(run.name));
 const safe = (s: string) => s.normalize('NFC').replace(/[/\\:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 80) || 'album';
 
-interface Item { shot: number; photo: string; name: string; files: { path: string; fingerprint: string; bytes: number; to: string }[] }
-export interface AlbumPlan { id: number; title: string; film: string; upload: boolean; dir: string; items: Item[]; detail: Detail; problems: string[]; bytes: number }
-interface Manifest { tool: string; album: number; trip: string; title: string; film: string; complete: boolean; files: { file: string; from: string; bytes: number }[] }
+interface Item { shot: number; photo: string; name: string; ratio: number; at: number; files: { path: string; fingerprint: string; bytes: number; to: string }[] }
+export interface AlbumPlan { id: number; title: string; film: string; shape: Shape; crops: string; upload: boolean; dir: string; items: Item[]; detail: Detail; problems: string[]; bytes: number }
+interface Manifest { tool: string; album: number; trip: string; title: string; film: string; crops?: string; complete: boolean; files: { file: string; from: string; bytes: number }[] }
 
 function readManifest(dir: string): Manifest | null {
   try { const m = JSON.parse(readFileSync(join(dir, 'album.json'), 'utf8')); return m.tool === 'photo-album-picker' ? m : null; } catch { return null; }
@@ -28,11 +29,11 @@ export function copiedOut(p: AlbumPlan, run: Run): boolean {
 
 /** Whether each album is in its folder: not yet, as it stands now, or as it stood before you changed it. Worked out from the folder, never stored. */
 export async function copies(db: Db, run: Run, home: string): Promise<Map<number, { dir: string; state: 'none' | 'old' | 'done' }>> {
-  return new Map((await planExport(db, run, home)).map((p) => { const m = readManifest(p.dir); return [p.id, { dir: p.dir, state: !m ? 'none' : copiedOut(p, run) && m.film === p.film ? 'done' : 'old' }]; }));
+  return new Map((await planExport(db, run, home)).map((p) => { const m = readManifest(p.dir); return [p.id, { dir: p.dir, state: !m ? 'none' : copiedOut(p, run) && m.film === p.film && (m.crops ?? '') === p.crops ? 'done' : 'old' }]; }));
 }
 
 export async function planExport(db: Db, run: Run, home: string): Promise<AlbumPlan[]> {
-  const albums = db.prepare("SELECT a.id, a.title, a.film, a.upload, p.detail FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? ORDER BY a.id").all(run.id) as { id: number; title: string; film: string; upload: number; detail: string }[];
+  const albums = db.prepare("SELECT a.id, a.title, a.film, a.shape, a.upload, p.detail FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? ORDER BY a.id").all(run.id) as { id: number; title: string; film: string; shape: Shape; upload: number; detail: string }[];
   const plans: AlbumPlan[] = [], used = new Set<string>();
   for (const a of albums) {
     let dir = join(home, safe(a.title));
@@ -40,7 +41,7 @@ export async function planExport(db: Db, run: Run, home: string): Promise<AlbumP
     for (let n = 2; used.has(dir.toLowerCase()) || (existsSync(dir) && (readManifest(dir)?.album !== a.id || readManifest(dir)?.trip !== run.name)); n++) dir = join(home, `${safe(a.title)} ${n}`);
     used.add(dir.toLowerCase());
     const problems: string[] = [], items: Item[] = [];
-    const rows = db.prepare('SELECT s.id AS shot, s.lead_id AS photo, p.name FROM album_shot x JOIN shot s ON s.id = x.shot_id JOIN photo p ON p.id = s.lead_id WHERE x.album_id = ? ORDER BY x.position').all(a.id) as { shot: number; photo: string; name: string }[];
+    const rows = db.prepare('SELECT s.id AS shot, s.lead_id AS photo, p.name, 1.0 * p.width / p.height AS ratio, COALESCE(c.at, 0.5) AS at FROM album_shot x JOIN shot s ON s.id = x.shot_id JOIN photo p ON p.id = s.lead_id LEFT JOIN album_crop c ON c.album_id = x.album_id AND c.shot_id = x.shot_id WHERE x.album_id = ? ORDER BY x.position').all(a.id) as Omit<Item, 'files'>[];
     for (const [i, r] of rows.entries()) {
       const files: Item['files'] = [];
       for (const f of db.prepare('SELECT path, fingerprint, bytes FROM photo_file WHERE photo_id = ? ORDER BY path').all(r.photo) as { path: string; fingerprint: string; bytes: number }[]) {
@@ -52,7 +53,9 @@ export async function planExport(db: Db, run: Run, home: string): Promise<AlbumP
       items.push({ ...r, files });
     }
     if (!items.length) continue; // a theme you haven't chosen photos for yet
-    plans.push({ id: a.id, title: a.title, film: a.film, upload: !!a.upload, dir, items, detail: JSON.parse(a.detail), problems, bytes: items.flatMap((i) => i.files).reduce((s, f) => s + f.bytes, 0) });
+    // The guide in the folder shows these, so a copy made before you moved one is out of date.
+    const crops = a.shape && `${a.shape} ${items.map((i) => (crop(i.ratio, a.shape) ? i.at : '-')).join(' ')}`;
+    plans.push({ id: a.id, title: a.title, film: a.film, shape: a.shape, crops, upload: !!a.upload, dir, items, detail: JSON.parse(a.detail), problems, bytes: items.flatMap((i) => i.files).reduce((s, f) => s + f.bytes, 0) });
   }
   return plans;
 }
@@ -64,7 +67,7 @@ export async function exportAlbum(log: Log, run: Run, p: AlbumPlan): Promise<voi
   const wanted = p.items.flatMap((i) => i.files.map((f) => ({ file: f.to, from: f.fingerprint, bytes: f.bytes, path: f.path })));
   const extras = ['contact-sheet.jpg', 'recipe.md'];
   for (const w of [...wanted.map((x) => x.file), ...(old ? [] : [...extras, 'album.json'])]) if (existsSync(join(p.dir, w)) && !ours.has(w)) throw new Error(`${join(p.dir, w)} already exists and this tool didn't make it, so nothing was changed`);
-  const save = (complete: boolean, files: Manifest['files']) => writeAtomic(join(p.dir, 'album.json'), JSON.stringify({ tool: 'photo-album-picker', album: p.id, trip: run.name, title: p.title, film: p.film, complete, files } satisfies Manifest, null, 2));
+  const save = (complete: boolean, files: Manifest['files']) => writeAtomic(join(p.dir, 'album.json'), JSON.stringify({ tool: 'photo-album-picker', album: p.id, trip: run.name, title: p.title, film: p.film, crops: p.crops, complete, files } satisfies Manifest, null, 2));
 
   // Take away our own copies that no longer belong, but only if they are still as we left them.
   const same = (f: { file: string; from: string }) => wanted.some((w) => w.file === f.file && w.from === f.from), kept = [...ours.values()];
@@ -89,9 +92,17 @@ export async function exportAlbum(log: Log, run: Run, p: AlbumPlan): Promise<voi
   log.event('exported', { album: p.title, files: wanted.length, to: p.dir });
 }
 
+/** A picture for the contact sheet, with what the crop leaves out dimmed. The black strip below it stays as it is. */
+async function framed(file: string, i: Item, shape: Shape): Promise<Buffer> {
+  const c = crop(i.ratio, shape, i.at), im = sharp(file);
+  if (!c) return im.toBuffer();
+  const { width: W, height } = await im.metadata(), H = height! - STRIP, [x, y, w, h] = [c.x * W!, c.y * H, c.w * W!, c.h * H].map(Math.round);
+  return im.composite([{ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${height}"><path fill-rule="evenodd" fill="#0d0c0b" fill-opacity=".66" d="M0 0H${W}V${H}H0ZM${x} ${y}V${y + h}H${x + w}V${y}Z"/><rect x="${x + 2}" y="${y + 2}" width="${w - 4}" height="${h - 4}" fill="none" stroke="#fff" stroke-width="4"/></svg>`) }]).toBuffer();
+}
+
 async function contactSheet(p: AlbumPlan): Promise<Buffer> {
   const W = 420, across = Math.min(4, p.items.length), parts: OverlayOptions[] = [];
-  const cells = await Promise.all(p.items.map(async (i, n) => sharp(await sharp(await codedCopy(i.photo, String(n + 1).padStart(2, '0'), 640, 85)).toBuffer()).resize(W, W, { fit: 'contain', background: '#161616' }).toBuffer()));
+  const cells = await Promise.all(p.items.map(async (i, n) => sharp(await framed(await codedCopy(i.photo, String(n + 1).padStart(2, '0'), 640, 85), i, p.shape)).resize(W, W, { fit: 'contain', background: '#161616' }).toBuffer()));
   cells.forEach((input, n) => parts.push({ input, left: (n % across) * (W + 12) + 12, top: Math.floor(n / across) * (W + 12) + 12 }));
   return sharp({ create: { width: across * (W + 12) + 12, height: Math.ceil(cells.length / across) * (W + 12) + 12, channels: 3, background: '#161616' } }).composite(parts).jpeg({ quality: 86 }).toBuffer();
 }
@@ -100,7 +111,7 @@ export const signed = (n: number, unit = '') => (n ? `${n > 0 ? '+' : '−'}${Ma
 
 export function recipe(p: AlbumPlan): string {
   const d = p.detail, film = d.films.find((f) => f.film === p.film), others = d.films.filter((f) => f.film !== p.film), pack = d.pack || filmPack().pack;
-  const rows = p.items.map((i, n) => { const f = d.fixes.find((x) => x.shot === i.shot); return `| ${String(n + 1).padStart(2, '0')} ${i.name} | ${f ? signed(f.exposure) : 'by eye'} | ${f ? signed(f.warmth, ' K') : 'by eye'} | ${f ? signed(f.tint) : 'by eye'} | ${f?.note || ''} |`; });
+  const rows = p.items.map((i, n) => { const f = d.fixes.find((x) => x.shot === i.shot); return `| ${String(n + 1).padStart(2, '0')} ${i.name} | ${f ? signed(f.exposure) : 'by eye'} | ${f ? signed(f.warmth, ' K') : 'by eye'} | ${f ? signed(f.tint) : 'by eye'} | ${f?.note || ''} |${p.shape ? ` ${cropWords(i.ratio, p.shape, i.at)} |` : ''}`; });
   return `# ${p.title}
 
 ${d.lookInWords}
@@ -109,7 +120,11 @@ ${d.lookInWords}
 
 ${film ? `${film.reason}${film.variant ? ` Try the "${film.variant}" variant.` : ''}\n` : ''}
 ${others.length ? `Other films from ${pack} that would suit it:\n${others.map((f) => `- **${f.film}**${f.variant ? ` (${f.variant})` : ''}: ${f.reason}`).join('\n')}\n` : ''}
-## In Lightroom
+${p.shape ? `## Shape: ${p.shape}, ${SHAPES[p.shape].name}
+
+Instagram gives every photo in a post one shape. These copies are whole. The bright frames in contact-sheet.jpg show the crops you chose, and the table below says the same in words. In Lightroom, open Crop, choose ${SHAPES[p.shape].name.replace(':', ' x ')} and move the photo to match.
+
+` : ''}## In Lightroom
 
 1. Import this folder as one album. On the iPad, put the folder in iCloud Drive first, then use Add photos, From Files.
 2. Apply the film to the first photo. Copy its settings to all the others, so they look like one roll.
@@ -117,8 +132,8 @@ ${others.length ? `Other films from ${pack} that would suit it:\n${others.map((f
 4. If the film looks too strong, lower its Amount. Use the same Amount on every photo.
 5. Look at all of them together in the grid. If one stands out, fix that one, not the film.
 
-| Photo | Exposure | White balance | Tint | Also |
-| --- | --- | --- | --- | --- |
+| Photo | Exposure | White balance | Tint | Also |${p.shape ? ' Crop |' : ''}
+| --- | --- | --- | --- | --- |${p.shape ? ' --- |' : ''}
 ${rows.join('\n')}
 
 These numbers are Claude's estimates from small copies, so treat them as a starting point. White balance is a shift from the photo's own setting: plus is warmer. Tint: plus is pinker, minus is greener.
