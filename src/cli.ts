@@ -132,8 +132,8 @@ async function main(): Promise<void> {
   }
   if (command === 'finish') {
     const p = await planFinish(db, r);
-    if (p.problem || !o.go) return p.problem ? say(...p.lines, p.problem) : plan(...p.lines, 'It also needs --sure, which says your albums are in Lightroom and the originals are safe somewhere else.');
-    if (!o.sure) throw new Error('Add --sure once your albums are in Lightroom and the originals are safe somewhere else, such as Photos.');
+    if (p.problem || !o.go) return p.problem ? say(...p.lines, p.problem) : plan(...p.lines, 'It also needs --sure, which says the albums you want are in Lightroom and the originals are safe somewhere else.');
+    if (!o.sure) throw new Error('Add --sure once the albums you want are in Lightroom and the originals are safe somewhere else, such as Photos.');
     return logged('finish', (log) => finishTrip(db, log, r.id, !!o['albums-too']));
   }
   if (command === 'export') {

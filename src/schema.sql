@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS album (
   proposal_id INTEGER NOT NULL UNIQUE REFERENCES proposal(id),
   title TEXT NOT NULL,
   film TEXT NOT NULL DEFAULT '',
-  status TEXT NOT NULL DEFAULT 'picked' CHECK (status IN ('picked','posted'))
+  upload INTEGER NOT NULL DEFAULT 0   -- 1 once you choose it to upload, which needs photos and a film
 );
 CREATE TABLE IF NOT EXISTS album_shot (
   shot_id INTEGER NOT NULL REFERENCES shot(id),   -- a photo can be in any number of albums

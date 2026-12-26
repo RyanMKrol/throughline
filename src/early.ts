@@ -39,7 +39,7 @@ export class Early {
     // The films are only known once the pack has been read. Without a pack there is nothing to make.
     if (!looks.length) { this.scan ??= findLooks().then((l) => { if (l.length) { saveLooks(this.db, l); this.next(); } }, () => {}); return []; }
     const rows = this.db.prepare(`SELECT a.id, p.id album, p.title, p.run_id trip FROM album a JOIN proposal p ON p.id = a.proposal_id LEFT JOIN film_early e ON e.proposal_id = p.id
-      WHERE a.status = 'picked' AND a.film = '' AND COALESCE(e.off, 0) = 0 AND COALESCE(e.problem, '') = '' AND NOT EXISTS (SELECT 1 FROM film_queue q WHERE q.proposal_id = p.id AND q.kind = 'three') ORDER BY a.id DESC`).all() as { id: number; album: number; title: string; trip: number }[];
+      WHERE a.film = '' AND COALESCE(e.off, 0) = 0 AND COALESCE(e.problem, '') = '' AND NOT EXISTS (SELECT 1 FROM film_queue q WHERE q.proposal_id = p.id AND q.kind = 'three') ORDER BY a.id DESC`).all() as { id: number; album: number; title: string; trip: number }[];
     for (const r of rows) {
       if (r.trip === this.preparer.hold || stagesDone(getRun(this.db, String(r.trip))).finish) continue;
       if (!trips.has(r.trip)) trips.set(r.trip, runShots(this.db, r.trip));

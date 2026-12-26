@@ -46,12 +46,12 @@ test('5. the photos that fit: best first, loose ones apart, and one marked no is
 });
 test('6. the last photo can be taken out too', () => { const t = trip({ A: range(1, 6) }), a = t.pick('A', [6]); t.go({ do: 'remove', album: a, shot: 6 }); assert.deepEqual(t.see('A').album!.shots, []); assert.throws(() => t.go({ do: 'remove', album: a, shot: 6 }), /not in this album/); });
 test('7. an album holds a shot once, whichever of its frames is used', () => { const t = trip({ A: range(1, 6) }), a = t.pick('A', [1]); assert.throws(() => t.db.prepare('INSERT INTO shot_photo VALUES (?,?)').run('p1', 30), /UNIQUE/); assert.throws(() => t.go({ do: 'add', album: a, shot: 1 }), /already in this album/); assert.throws(() => t.db.prepare('INSERT INTO album_shot VALUES (1, ?, 99)').run(a), /UNIQUE/); });
-test('8. a posted album is locked until you say it was a mistake', () => {
-  const t = trip({ A: range(1, 6) }), a = t.pick('A'); assert.throws(() => t.go({ do: 'post', album: a }), /no photos/);
-  for (const s of [1, 2, 3]) t.go({ do: 'add', album: a, shot: s }); t.go({ do: 'post', album: a });
-  for (const x of [{ do: 'unpick', album: a }, { do: 'remove', album: a, shot: 1 }, { do: 'add', album: a, shot: 9 }, { do: 'film', album: a, film: 'x' }]) assert.throws(() => t.go(x), /posted/);
-  assert.throws(() => setFrame(t.db, 1, 'p1'), /posted/); assert.throws(() => t.go({ do: 'undo' }), /nothing to undo/);
-  t.go({ do: 'unpost', album: a }); t.go({ do: 'remove', album: a, shot: 1 }); assert.equal(t.see('A').album!.shots.length, 2);
+test('8. you choose which albums to upload, and only one with photos and a film can be chosen', () => {
+  const t = trip({ A: range(1, 6), B: range(7, 12) }), a = t.pick('A'), up = (name = 'A') => t.see(name).album!.upload; assert.throws(() => t.go({ do: 'upload', album: a, on: true }), /photos and a film/);
+  t.go({ do: 'add', album: a, shot: 1 }); assert.throws(() => t.go({ do: 'upload', album: a, on: true }), /a film for A/); t.go({ do: 'film', album: a, film: 'x' }); assert.equal(up(), false); // a film alone chooses nothing
+  t.go({ do: 'upload', album: a, on: true }); assert.equal(up(), true); t.go({ do: 'upload', album: a, on: false }); assert.equal(up(), false); t.go({ do: 'undo' }); assert.equal(up(), true);
+  t.go({ do: 'film', album: a, film: 'y' }); assert.equal(up(), true); t.go({ do: 'film', album: a, film: '' }); assert.equal(up(), false); t.go({ do: 'undo' }); assert.equal(up(), true);
+  t.go({ do: 'remove', album: a, shot: 1 }); assert.equal(up(), false); const b = t.pick('B', [7]); t.go({ do: 'film', album: b, film: 'x' }); assert.equal(up('B'), false);
 });
 test('9. another near-identical frame can stand in, but only one of its own', () => {
   const t = trip({ A: range(1, 6) }); t.db.prepare("INSERT INTO photo (id, name, taken, width, height, facts) VALUES ('p1b','P1b',1.5,2,3,'{}')").run(); t.db.prepare("INSERT INTO shot_photo VALUES ('p1b', 1)").run();
