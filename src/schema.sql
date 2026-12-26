@@ -84,12 +84,20 @@ CREATE TABLE IF NOT EXISTS album (
   proposal_id INTEGER NOT NULL UNIQUE REFERENCES proposal(id),
   title TEXT NOT NULL,
   film TEXT NOT NULL DEFAULT '',
+  shape TEXT NOT NULL DEFAULT '',     -- portrait or landscape, once you say which
   upload INTEGER NOT NULL DEFAULT 0   -- 1 once you choose it to upload, which needs photos and a film
 );
 CREATE TABLE IF NOT EXISTS album_shot (
   shot_id INTEGER NOT NULL REFERENCES shot(id),   -- a photo can be in any number of albums
   album_id INTEGER NOT NULL REFERENCES album(id),
   position INTEGER NOT NULL,
+  PRIMARY KEY (album_id, shot_id)
+);
+-- Where a photo's crop sits in an album, once you move it: 0 is the left or the top, 1 the right or the bottom. The photo need not be chosen yet.
+CREATE TABLE IF NOT EXISTS album_crop (
+  shot_id INTEGER NOT NULL REFERENCES shot(id),
+  album_id INTEGER NOT NULL REFERENCES album(id),
+  at REAL NOT NULL,
   PRIMARY KEY (album_id, shot_id)
 );
 -- Every photo Claude found that could fit a picked theme.
