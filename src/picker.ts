@@ -14,7 +14,6 @@ export type Action =
   | { do: 'unpick'; album: number }
   | { do: 'remove'; album: number; shot: number }
   | { do: 'add'; album: number; shot: number }
-  | { do: 'move'; album: number; shot: number; to: number }
   | { do: 'order'; album: number; shots: number[] }
   | { do: 'film'; album: number; film: string }
   | { do: 'post'; album: number }
@@ -28,7 +27,6 @@ const TABLES = ['album', 'album_shot'] as const;
 export const rev = (db: Db): number => Number((db.prepare("SELECT value FROM meta WHERE key = 'rev'").get() as { value: string } | undefined)?.value ?? 0);
 const albums = (db: Db) => db.prepare('SELECT * FROM album').all() as AlbumRow[];
 const shotsIn = (db: Db, album: number) => (db.prepare('SELECT shot_id FROM album_shot WHERE album_id = ? ORDER BY position').all(album) as { shot_id: number }[]).map((r) => r.shot_id);
-const takenBy = (db: Db) => new Map((db.prepare('SELECT shot_id, album_id FROM album_shot').all() as { shot_id: number; album_id: number }[]).map((r) => [r.shot_id, r.album_id]));
 const proposed = (db: Db, id: number) => db.prepare('SELECT shot_id AS shot, role FROM proposal_shot WHERE proposal_id = ? ORDER BY role, position').all(id) as { shot: number; role: 'member' | 'spare' }[];
 const lastEvent = (db: Db) => db.prepare('SELECT * FROM event WHERE undone = 0 ORDER BY id DESC LIMIT 1').get() as EventRow | undefined;
 /** Posting happened in the real world, so undo stops there. "Marked by mistake" is the way back. */
@@ -65,7 +63,7 @@ function change(db: Db, a: Exclude<Action, { do: 'undo' }>): string {
     const p = db.prepare('SELECT * FROM proposal WHERE id = ?').get(a.proposal) as { id: number; title: string; detail: string } | undefined;
     if (!p) throw new Refused('That suggestion no longer exists.');
     if (db.prepare('SELECT 1 FROM album WHERE proposal_id = ?').get(p.id)) throw new Refused('You already picked this theme.');
-    // It starts empty, with no film: Claude's examples are ideas, and only the photos you choose are kept from other albums.
+    // It starts empty, with no film: Claude's examples are ideas, and only you choose its photos.
     db.prepare('INSERT INTO album (proposal_id, title, film) VALUES (?,?,?)').run(p.id, p.title, '');
     return `picking ${p.title}`;
   }
@@ -76,32 +74,24 @@ function change(db: Db, a: Exclude<Action, { do: 'undo' }>): string {
     db.prepare("UPDATE album SET status = 'picked' WHERE id = ?").run(album.id);
     return `unmarking ${album.title}`;
   }
-  const open = (x: AlbumRow) => { if (x.status === 'posted') throw new Refused(`${x.title} is posted, so it can't be changed. If that was a mistake, unmark it first.`); };
-  open(album);
-  const now = shotsIn(db, album.id), has = (s: number) => { if (!now.includes(s)) throw new Refused('That photo is not in this album.'); };
-  const append = (s: number, to: number) => {
-    const there = shotsIn(db, to);
-    if (there.length >= max) throw new Refused(`That album already has ${max} photos, which is Instagram's limit.`);
-    db.prepare('INSERT INTO album_shot (shot_id, album_id, position) VALUES (?,?,?)').run(s, to, 1 + ((db.prepare('SELECT MAX(position) m FROM album_shot WHERE album_id = ?').get(to) as { m: number | null }).m ?? -1));
-  };
-  const takeOut = (s: number) => { has(s); db.prepare('DELETE FROM album_shot WHERE shot_id = ?').run(s); };
+  if (album.status === 'posted') throw new Refused(`${album.title} is posted, so it can't be changed. If that was a mistake, unmark it first.`);
+  const now = shotsIn(db, album.id);
   switch (a.do) {
     case 'unpick':
       for (const t of ['album_shot WHERE album_id', 'album WHERE id']) db.prepare(`DELETE FROM ${t} = ?`).run(album.id);
       return `putting back ${album.title}`;
-    case 'remove': takeOut(a.shot); return `removing a photo from ${album.title}`;
+    case 'remove':
+      if (!now.includes(a.shot)) throw new Refused('That photo is not in this album.');
+      db.prepare('DELETE FROM album_shot WHERE album_id = ? AND shot_id = ?').run(album.id, a.shot); return `removing a photo from ${album.title}`;
     case 'add':
-      if (takenBy(db).has(a.shot)) throw new Refused('That photo is already in an album.');
+      if (now.includes(a.shot)) throw new Refused('That photo is already in this album.');
       if (!db.prepare('SELECT 1 FROM shot WHERE id = ?').get(a.shot)) throw new Refused('That photo no longer exists.');
-      append(a.shot, album.id); return `adding a photo to ${album.title}`;
-    case 'move': {
-      const to = get(a.to); open(to);
-      if (to.id === album.id) throw new Refused('It is already in that album.');
-      takeOut(a.shot); append(a.shot, to.id); return `moving a photo to ${to.title}`;
-    }
+      if (now.length >= max) throw new Refused(`That album already has ${max} photos, which is Instagram's limit.`);
+      db.prepare('INSERT INTO album_shot (shot_id, album_id, position) VALUES (?,?,?)').run(a.shot, album.id, 1 + ((db.prepare('SELECT MAX(position) m FROM album_shot WHERE album_id = ?').get(album.id) as { m: number | null }).m ?? -1));
+      return `adding a photo to ${album.title}`;
     case 'order':
       if (a.shots.length !== now.length || new Set(a.shots).size !== now.length || a.shots.some((s) => !now.includes(s))) throw new Stale('The photos in this album changed. The page has been refreshed.');
-      a.shots.forEach((s, i) => db.prepare('UPDATE album_shot SET position = ? WHERE shot_id = ?').run(i, s));
+      a.shots.forEach((s, i) => db.prepare('UPDATE album_shot SET position = ? WHERE album_id = ? AND shot_id = ?').run(i, album.id, s));
       return `reordering ${album.title}`;
     case 'film': db.prepare('UPDATE album SET film = ? WHERE id = ?').run(String(a.film).slice(0, 80), album.id); return `changing the film for ${album.title}`;
     case 'post': if (!now.length) throw new Refused('This album has no photos yet.'); db.prepare("UPDATE album SET status = 'posted' WHERE id = ?").run(album.id); return `posting ${album.title}`;
@@ -143,9 +133,9 @@ function oneEach(ids: number[], shots: Map<number, Shot>): number[] {
   return [...first, ...ids.filter((id) => !first.includes(id))].slice(0, config.albums.examples);
 }
 
-/** Everything the theme and album pages show. Which photos are taken is worked out here every time, never stored. */
+/** Everything the theme and album pages show. A photo can be in any number of albums. */
 export function pickerState(db: Db, runId: number) {
-  const all = new Map(albums(db).map((a) => [a.id, a])), taken = takenBy(db), shots = runShots(db, runId), looks = looksFound(db), byId = new Map(shots.map((s) => [s.id, s]));
+  const all = new Map(albums(db).map((a) => [a.id, a])), used = new Set((db.prepare('SELECT DISTINCT shot_id FROM album_shot').all() as { shot_id: number }[]).map((r) => r.shot_id)), shots = runShots(db, runId), looks = looksFound(db), byId = new Map(shots.map((s) => [s.id, s]));
   const verdicts = new Map((db.prepare('SELECT * FROM verdict').all() as { proposal_id: number; verdict: string; note: string }[]).map((v) => [v.proposal_id, v]));
   const looked = new Set((db.prepare('SELECT proposal_id FROM gathered').all() as { proposal_id: number }[]).map((r) => r.proposal_id));
   const frames = new Map<number, { id: string; name: string; ratio: number }[]>();
@@ -165,7 +155,7 @@ export function pickerState(db: Db, runId: number) {
   const last = undoable(lastEvent(db));
   return {
     rev: rev(db), max: config.albums.max, undo: last ? (JSON.parse(last.detail) as { what: string }).what : null, order: shots.map((s) => s.id),
-    shots: Object.fromEntries(shots.map((s) => [s.id, { name: s.name, when: when(s.taken), lead: s.lead, wide: s.width > s.height, ratio: s.width / s.height, frames: frames.get(s.id)!.length > 1 ? frames.get(s.id)! : [], taken: taken.has(s.id) ? { album: taken.get(s.id)!, title: all.get(taken.get(s.id)!)!.title, posted: all.get(taken.get(s.id)!)!.status === 'posted' } : null }])),
-    proposals, leftovers: shots.filter((s) => !taken.has(s.id) && (s.tier === 'YES' || s.tier === 'LIKELY YES')).map((s) => s.id),
+    shots: Object.fromEntries(shots.map((s) => [s.id, { name: s.name, when: when(s.taken), lead: s.lead, wide: s.width > s.height, ratio: s.width / s.height, frames: frames.get(s.id)!.length > 1 ? frames.get(s.id)! : [] }])),
+    proposals, leftovers: shots.filter((s) => !used.has(s.id) && (s.tier === 'YES' || s.tier === 'LIKELY YES')).map((s) => s.id),
   };
 }

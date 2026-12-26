@@ -39,10 +39,10 @@ export function filmShots(db: Db, proposal: number, chosen: number[], shots: Map
   return contrasting(chosen.flatMap((s) => shots.get(s) ?? []), config.lightroom.photos, mine);
 }
 
-/** Photos that stand in for an album's own while it has fewer than three. One that has gone to another album no longer does. */
+/** Photos that stand in for an album's own while it has fewer than three. */
 export function standIns(db: Db, proposal: number, shots: Map<number, Shot>): number[] {
   const row = db.prepare('SELECT stand FROM film_early WHERE proposal_id = ?').get(proposal) as { stand: string } | undefined;
-  return row ? (JSON.parse(row.stand) as number[]).filter((s) => shots.has(s) && !db.prepare('SELECT 1 FROM album_shot x JOIN album a ON a.id = x.album_id WHERE x.shot_id = ? AND a.proposal_id <> ?').get(s, proposal)) : [];
+  return row ? (JSON.parse(row.stand) as number[]).filter((s) => shots.has(s)) : [];
 }
 /** What the films go on: the album's own photos, filled up with stand-ins to three. */
 export function showing(db: Db, proposal: number, chosen: number[], shots: Map<number, Shot>): number[] {

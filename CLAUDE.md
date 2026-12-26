@@ -44,7 +44,7 @@ A **photo** is one picture, perhaps with two files (RAW+JPEG). A **shot** is one
 ## Rules that must hold
 
 1. Originals are read-only. Nothing may write, rename or delete outside the data folder, the export folder and `Album film previews` in Pictures, except the one login file in `src/login.ts`. The one exception is `src/finish.ts`: when the owner presses it, and has said the albums are in Lightroom, a trip's originals go to the Bin. It never deletes them, and leaves anything the tool didn't read, or that changed since.
-2. A shot is in at most one album. `album_shot.shot_id` is the primary key, so the database enforces it. Only choosing a photo takes it: picking a theme doesn't. What is free is worked out from that table and never stored.
+2. A shot can be in any number of albums, once in each (`album_shot`'s key is both). The owner chose this over the old rule of one album each: nothing greys out, labels, warns about or leaves out a photo because another album has it.
 3. Album changes go through `act()`: one transaction, refused when the page is out of date, with a snapshot for undo. Posted albums are locked.
 4. No metadata or coordinates leave the Mac, in pictures or in text. Places are looked up in a list kept there: `src/gazetteer.ts` only ever downloads whole country files, and nothing in a request may come from a photo but its country.
 5. Every photo sent has a code burned into a strip below it, and Claude must list the codes. Above roughly 24 MB of images in one request, photos were silently dropped, so this check and the 15 MB limit both matter. Claude sometimes misreads a code (HKK for HNQ), which `lostPictures` tells apart from a lost photo by counting.
@@ -56,7 +56,7 @@ A **photo** is one picture, perhaps with two files (RAW+JPEG). A **shot** is one
 11. The owner chooses the photos. Claude suggests and sorts, and never fills an album. It never rewrites, scores or corrects a theme the owner wrote.
 12. No film is marked as a favourite or chosen in advance. The owner picks from the previews.
 13. The plug-in works only in the catalog named `Album film previews.lrcat`, so it can't touch the owner's own.
-14. Getting photos ready only ever holds up film previews. Nothing else may wait for it, film previews always go before it, and it never reopens Lightroom after the owner quit it. The same goes for previews made early: the owner never waits for them, and a stand-in is never put in the album or reserved.
+14. Getting photos ready only ever holds up film previews. Nothing else may wait for it, film previews always go before it, and it never reopens Lightroom after the owner quit it. The same goes for previews made early: the owner never waits for them, and a stand-in is never put in the album.
 15. Use model aliases (`opus`), not versions.
 16. On a new trip Claude's themes stay hidden until the owner has written `ownFirst` of their own and asked to see them (`gate` in `src/ideas.ts`). The server leaves them out of what it sends, so no page, count or message may hint at them. Until then `readVerdicts` leaves out the owner's own themes for that trip, so neither side leads the other.
 

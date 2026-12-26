@@ -167,23 +167,23 @@ function afterPlaces() {
 /** One photo, as large as the window. On an album page it can also be chosen from here. */
 function view(list, at, choose) {
   const box = $('big'), paint = () => {
-    const s = list[at], x = info(s), mine = choose && album_().album.shots.includes(s), other = x.taken && !mine;
+    const s = list[at], x = info(s), mine = choose && album_().album.shots.includes(s);
     // Each button has its own place, whatever the name or the number of frames, so it doesn't move from photo to photo.
     box.replaceChildren(img(s, 1620), h('div', { className: 'viewer' },
-      h('button', { onclick: () => step(-1), disabled: at === 0 }, 'Previous'), h('div', { className: 'about' }, h('span', {}, `${x.name} · ${x.when}${choose && other ? ` · In ${x.taken.title}` : ''}`),
+      h('button', { onclick: () => step(-1), disabled: at === 0 }, 'Previous'), h('div', { className: 'about' }, h('span', {}, `${x.name} · ${x.when}`),
       choose && x.frames.length > 0 && h('span', { className: 'row' }, 'Similar frames: ', x.frames.map((f, i) => h('button', { ariaPressed: String(f.id === x.lead), 'aria-label': `Frame ${i + 1}, ${f.name}`, onclick: () => frame(s, f.id).then(paint) }, i + 1)))),
-      choose && h('button', { className: `choose ${mine ? '' : 'main'}`, style: other ? 'visibility: hidden' : '', onclick: () => choose(s).then(paint) }, mine ? 'Take out' : 'Choose'),
+      choose && h('button', { className: `choose ${mine ? '' : 'main'}`, onclick: () => choose(s).then(paint) }, mine ? 'Take out' : 'Choose'),
       h('button', { onclick: () => step(1), disabled: at === list.length - 1 }, 'Next'), h('button', { onclick: () => box.close() }, 'Close')));
   };
   const step = (d) => { at = Math.max(0, Math.min(list.length - 1, at + d)); paint(); };
   box.onkeydown = (e) => { if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1); };
   paint(); box.showModal();
 }
-const photo = (s, list, extra = {}) => h('button', { className: `ph ${extra.used ? 'used' : ''}`, type: 'button', onclick: () => view(list, list.indexOf(s)), 'aria-label': `Open ${info(s).name}${extra.used ? `, used in ${extra.used}` : ''}` }, img(s, extra.size), extra.used && h('span', { className: 'tag' }, `In ${extra.used}`));
+const photo = (s, list, extra = {}) => h('button', { className: 'ph', type: 'button', onclick: () => view(list, list.indexOf(s)), 'aria-label': `Open ${info(s).name}` }, img(s, extra.size));
 
 /** An album as a post: one large photo at a time, swiped in order, in the shape Instagram's "Mixed" setting gives. Its place is kept when the page redraws. */
 function post45(p, list, { draw = (s) => img(s, 1620), open = (i) => view(list, i), key = 'reel', start = 0, moved = () => {} } = {}) {
-  if (!list.length) return h('div', { className: 'post' }, h('p', { className: 'quiet empty' }, 'All its photos are in other albums.'));
+  if (!list.length) return h('div', { className: 'post' }, h('p', { className: 'quiet empty' }, 'It has no example photos.'));
   const at = () => Math.max(0, Math.min(list.length - 1, Math.round(reel.scrollLeft / (reel.clientWidth || 1))));
   const go = (i) => reel.scrollTo({ left: i * reel.clientWidth, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
   const reel = h('div', { className: 'reel', tabIndex: 0, role: 'group', 'aria-label': `${p.title}, ${count(list.length, 'photo')}`, 'data-keep': `${key}-${p.id}`, onscroll: () => mark(),
@@ -469,14 +469,14 @@ const directionLine = (d) => h('div', { className: 'found' }, h('p', {}, h('stro
 function ownCard(p) {
   const pickIt = h('button', { className: 'main', onclick: () => album({ do: 'pick', proposal: p.id }).then((s) => { if (s) location.hash = albumLink(p); }) }, p.examples.length ? 'Choose the photos' : 'Choose photos yourself'), away = h('button', { onclick: () => verdict(p, 'no', p.note) }, 'Put it away');
   return h('article', { className: 'album own', id: `a${p.id}` }, h('h2', {}, p.title), !sameWords(p) && h('p', { className: 'facts' }, p.detail.same),
-    p.gathered ? [h('p', { className: 'small quiet' }, p.examples.length ? `${count(p.fitting, 'photo')} ${p.fitting === 1 ? 'fits' : 'fit'}. ${p.fitting > p.examples.length ? 'The closest ones:' : ''}` : 'No photo is a close fit. You can still look through all of them.'), p.examples.length > 0 && h('div', { className: 'overview' }, p.examples.map((s) => photo(s, p.examples, { used: info(s).taken?.title })))] : looking_('gather', 'Find the photos', !waitsHere('gather') && !(running() && job.step === 'gather' && job.trip === S.trip.id) && !p.cleared && away),
+    p.gathered ? [h('p', { className: 'small quiet' }, p.examples.length ? `${count(p.fitting, 'photo')} ${p.fitting === 1 ? 'fits' : 'fit'}. ${p.fitting > p.examples.length ? 'The closest ones:' : ''}` : 'No photo is a close fit. You can still look through all of them.'), p.examples.length > 0 && h('div', { className: 'overview' }, p.examples.map((s) => photo(s, p.examples)))] : looking_('gather', 'Find the photos', !waitsHere('gather') && !(running() && job.step === 'gather' && job.trip === S.trip.id) && !p.cleared && away),
     (p.gathered || p.cleared || waitsHere('gather') || running() && job.step === 'gather' && job.trip === S.trip.id) && h('div', { className: 'row' }, p.gathered && pickIt, p.cleared ? h('button', { onclick: () => verdict(p, '', p.note) }, 'Bring back') : away));
 }
 const albumLink = (p) => `#album/${S.trip.id}/${p.id}`;
 
 function card(p) {
   const open = openThemes.has(p.id), post = post45(p, p.members), d = p.detail;
-  const thumb = (s, i) => { const used = info(s).taken?.title; return h('button', { className: `ph ${used ? 'used' : ''}`, onclick: () => post.go(i), 'aria-label': `Show ${info(s).name}${used ? `, used in ${used}` : ''}` }, img(s, 360), used && h('span', { className: 'tag' }, `In ${used}`)); };
+  const thumb = (s, i) => h('button', { className: 'ph', onclick: () => post.go(i), 'aria-label': `Show ${info(s).name}` }, img(s, 360));
   const line = (t) => (/[.!?]$/.test(t.trim()) ? t.trim() : `${t.trim()}.`);
   return h('article', { className: 'album', id: `a${p.id}` },
     h('div', { className: 'spread' }, post, h('div', { className: 'about' },
@@ -542,12 +542,12 @@ function albumPage() {
   bar(p);
 }
 
-/** Puts the theme back with the others and frees its photos. The choices come back with Undo. */
+/** Puts the theme back with the others. The choices come back with Undo. */
 async function unpick(p) {
   const n = album_().album.shots.length, s = await post('album', { action: { do: 'unpick', album: p.album.id }, rev: S.rev });
   if (!s) return;
   S = s; location.hash = link('themes');
-  toast(`${p.title} is back with the other themes.${n ? ` ${n === 1 ? 'Its photo is' : `Its ${n} photos are`} free again.` : ''}`, () => album({ do: 'undo' }));
+  toast(`${p.title} is back with the other themes.${n ? ` Undo brings back ${n === 1 ? 'the photo' : `the ${n} photos`} you chose.` : ''}`, () => album({ do: 'undo' }));
 }
 
 function choosing(p, a) {
@@ -575,19 +575,18 @@ function cell(p, s, list) {
   box.style.setProperty('--r', ratio);
   box.append(h('button', { className: 'pick', onclick: () => choose(s) }, img(s, 1620), h('span', { className: 'badge' })),
     h('button', { className: 'larger', 'aria-label': `See ${x.name} larger`, title: 'See it larger', onclick: () => view(list, list.indexOf(s), choose) }, '⤢'),
-    h('div', { className: 'under small' }, p.members.includes(s) && h('span', { className: 'example quiet' }, "Claude's example"), h('span', { className: 'elsewhere' }),
+    h('div', { className: 'under small' }, p.members.includes(s) && h('span', { className: 'example quiet' }, "Claude's example"),
       x.frames.length > 0 && h('span', { className: 'frames' }, h('span', { className: 'quiet' }, `${x.frames.length} similar frames`), x.frames.map((f) => h('button', { className: 'ph', 'data-frame': f.id, 'aria-label': `Use frame ${f.name}`, onclick: () => frame(s, f.id) }, h('img', { src: frameSrc(f.id, 360), alt: '', loading: 'lazy' }))))));
   paintCell(box, p);
   return box;
 }
 /** Changes a cell in place, so choosing a photo never makes the wall flicker or jump. */
 function paintCell(box, p) {
-  const s = Number(box.dataset.shot), x = info(s), at = p.album.shots.indexOf(s), other = at < 0 && x.taken, pick = box.querySelector('.pick'), locked = p.state === 'posted';
-  box.classList.toggle('chosen', at >= 0); box.classList.toggle('elsewhere-used', !!other);
-  pick.ariaPressed = String(at >= 0); pick.disabled = locked || !!other;
-  pick.setAttribute('aria-label', other ? `${x.name}, in ${x.taken.title}` : at >= 0 ? `Take out ${x.name}` : `Choose ${x.name}`);
+  const s = Number(box.dataset.shot), x = info(s), at = p.album.shots.indexOf(s), pick = box.querySelector('.pick'), locked = p.state === 'posted';
+  box.classList.toggle('chosen', at >= 0);
+  pick.ariaPressed = String(at >= 0); pick.disabled = locked;
+  pick.setAttribute('aria-label', at >= 0 ? `Take out ${x.name}` : `Choose ${x.name}`);
   box.querySelector('.badge').textContent = at >= 0 ? at + 1 : '';
-  box.querySelector('.elsewhere').replaceChildren(...(other ? [`In ${x.taken.title}. `, ...(x.taken.posted || locked ? [] : [h('button', { className: 'plain', onclick: () => change({ do: 'move', album: x.taken.album, shot: s, to: p.album.id }) }, 'Move it here')])] : []));
   box.querySelectorAll('[data-frame]').forEach((f) => { f.ariaPressed = String(f.dataset.frame === x.lead); });
   const im = pick.querySelector('img'), want = src(s, 1620);
   if (im.getAttribute('src') !== want) im.src = want;
@@ -635,7 +634,7 @@ function postedPage() {
   const a = p.album, locked = p.state === 'posted', sure = (e) => { if (e.target.dataset.sure) return album({ do: 'post', album: a.id }); e.target.dataset.sure = '1'; e.target.textContent = 'Press again to confirm it is on Instagram'; setTimeout(() => { delete e.target.dataset.sure; e.target.textContent = 'Mark as posted'; }, 4000); };
   if (!a.shots.length) return show(h('p', {}, 'Choose some photos for this album first.'), h('a', { className: 'btn main', href: albumLink(p) }, 'Choose photos'));
   show(h('div', { className: 'spread' }, post45(p, a.shots), h('div', { className: 'about' },
-    h('div', { className: 'found first' }, h('h2', {}, locked ? 'Posted' : 'Is it on Instagram?'), h('p', {}, locked ? 'This album is locked, and its photos stay out of your other albums.' : 'Mark it once you have posted it. That locks the album, so its photos stay out of your others.'), locked ? h('button', { onclick: () => album({ do: 'unpost', album: a.id }) }, 'Marked as posted by mistake') : h('button', { className: 'main', onclick: sure }, 'Mark as posted')),
+    h('div', { className: 'found first' }, h('h2', {}, locked ? 'Posted' : 'Is it on Instagram?'), h('p', {}, locked ? 'This album is locked, so it stays as you posted it.' : 'Mark it once you have posted it. That locks the album, so it stays as you posted it.'), locked ? h('button', { onclick: () => album({ do: 'unpost', album: a.id }) }, 'Marked as posted by mistake') : h('button', { className: 'main', onclick: sure }, 'Mark as posted')),
     opinion(p), !p.own && checks(p))));
 }
 function fixText(p, s) {

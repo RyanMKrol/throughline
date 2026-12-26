@@ -46,9 +46,9 @@ export class Early {
       const byId = new Map(trips.get(r.trip)!.map((s) => [s.id, s])), chosen = (this.db.prepare('SELECT shot_id FROM album_shot WHERE album_id = ? ORDER BY position').all(r.id) as { shot_id: number }[]).map((x) => x.shot_id);
       const stand = standIns(this.db, r.album, byId), short = most - chosen.length - stand.filter((s) => !chosen.includes(s)).length;
       if (short > 0) {
-        // The closest fits that no album has, and of those the ones that differ most.
-        const taken = new Set((this.db.prepare('SELECT shot_id FROM album_shot').all() as { shot_id: number }[]).map((x) => x.shot_id)), fits = pool(this.db, r.album, byId);
-        const close = [...fits.strong, ...fits.loose].filter((s) => !taken.has(s) && !stand.includes(s)).slice(0, config.lightroom.standFrom);
+        // The closest fits, and of those the ones that differ most.
+        const fits = pool(this.db, r.album, byId);
+        const close = [...fits.strong, ...fits.loose].filter((s) => !stand.includes(s)).slice(0, config.lightroom.standFrom);
         const more = contrasting([...stand, ...close].map((s) => byId.get(s)!), stand.length + short, stand);
         if (more.length > stand.length) this.db.prepare('INSERT INTO film_early (proposal_id, stand) VALUES (?,?) ON CONFLICT DO UPDATE SET stand = excluded.stand').run(r.album, JSON.stringify(more));
       }

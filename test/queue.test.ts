@@ -198,8 +198,8 @@ const pick = (post: any, proposal: number) => post('album', { action: { do: 'pic
 test('early: picking a theme starts its previews on photos that fit, without choosing any', async () => {
   start(); act(db, { do: 'unpick', album: album(C).id }, rev(db)); const spare = shots.slice(8, 12), T = theme([...spare, shots[0]]), { jobs, post, claude } = await open();
   claude.start({ step: 'look', trip: run, name: 'A trip' }); const s = await pick(post, T), now = jobs.current!, p = s.picker.proposals.find((x: any) => x.id === T); assert.deepEqual(jobs.started, [T]); assert.equal(claude.busy, true); // beside Claude
-  assert.equal(now.early, true); assert.equal(now.shots!.length, 3); assert.ok(now.shots!.every((x) => spare.includes(x))); // the one in another album can't stand in
-  assert.deepEqual(p.album.shots, []); assert.deepEqual(p.album.previews.photos.map((x: any) => [x.shot, x.stand]), now.shots!.map((x) => [x, true])); assert.equal(s.picker.shots[now.shots![0]].taken, null); assert.deepEqual(s.queue.items, []);
+  assert.equal(now.early, true); assert.equal(now.shots!.length, 3); assert.ok(now.shots!.every((x) => [...spare, shots[0]].includes(x))); // one in another album can stand in too
+  assert.deepEqual(p.album.shots, []); assert.deepEqual(p.album.previews.photos.map((x: any) => [x.shot, x.stand]), now.shots!.map((x) => [x, true])); assert.deepEqual(s.queue.items, []);
   make(now.shots!); jobs.end('done'); assert.equal(jobs.busy, false); assert.equal(album(T).previews.status, 'ready'); // and it doesn't start again
   // Your own photos: one that stood in keeps its pictures, and only the others are made, once you have paused.
   const mine = [now.shots![1], spare.find((x) => !now.shots!.includes(x))!]; for (const shot of mine) await post('album', { action: { do: 'add', album: album(T).id, shot }, rev: rev(db) });
