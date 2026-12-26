@@ -5,7 +5,7 @@ import { Refused } from './picker.ts';
 import type { Step } from './plans.ts';
 
 export interface Job {
-  step: Step; trip: number | null; name: string; folder: string | null; album?: number; title?: string; kind?: 'three' | 'whole'; looks?: string[]; albumsToo?: boolean; early?: boolean; shots?: number[]; // early is for previews nobody asked for yet, and shots the photos those go on; album is the theme's number, title its title; looks are the films for a whole album
+  step: Step; trip: number | null; name: string; folder: string | null; album?: number; title?: string; kind?: 'three' | 'whole'; looks?: string[]; albumsToo?: boolean; early?: boolean; before?: boolean; shots?: number[]; films?: number; photos?: number; // early is for previews nobody asked for yet, before says it was early until they were asked for, films and photos are how many it works on, and shots the photos those go on; album is the theme's number, title its title; looks are the films for a whole album
   state: 'running' | 'done' | 'paused' | 'stopped' | 'interrupted';
   stage: string; done: number; total: number; started: string; error: string; logs: string;
 }
@@ -37,7 +37,7 @@ export class Jobs {
     child.on('message', (m: any) => {
       if (m.event === 'run-start') job.logs = m.dir;
       else if (m.event === 'stage-start') Object.assign(job, { stage: m.stage, done: 0, total: 0 });
-      else if (m.event === 'step') Object.assign(job, { done: m.done, total: m.total });
+      else if (m.event === 'step') Object.assign(job, { done: m.done, total: m.total, films: m.films, photos: m.photos });
       else if (m.event === 'run-end') { how = m.how; job.error = m.error ?? m.why ?? ''; }
     });
     const ended = (code: number | null) => {

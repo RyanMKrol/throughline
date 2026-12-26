@@ -34,14 +34,14 @@ export class Log {
   }
 
   /** Runs one named stage: logs start, finish or failure with timing, and progress on long ones. */
-  async stage<T>(name: string, work: (progress: (done: number, total: number) => void) => Promise<T>): Promise<T> {
+  async stage<T>(name: string, work: (progress: (done: number, total: number, of?: { films: number; photos: number }) => void) => Promise<T>): Promise<T> {
     const t = Date.now();
     let latest = '';
     const secs = () => Math.round((Date.now() - t) / 100) / 10;
     this.event('stage-start', { stage: name });
     const tick = setInterval(() => this.event('progress', { stage: name, done: latest || 'working', secs: secs() }), 60_000);
     try {
-      const out = await work((done, total) => { latest = `${done}/${total}`; tell({ event: 'step', done, total }); });
+      const out = await work((done, total, of) => { latest = `${done}/${total}`; tell({ event: 'step', done, total, ...of }); });
       this.event('stage-finish', { stage: name, secs: secs() });
       return out;
     } catch (e) {

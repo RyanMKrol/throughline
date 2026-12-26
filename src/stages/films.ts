@@ -159,7 +159,7 @@ export async function films(db: Db, log: Log, runId: number, proposal: number, l
       await place(db, plan.photos.map((p) => ({ ...p, ready: true })));
       const id = `${Date.now()}f`;
       await send(id, { looks: used.map((l) => ({ id: l.id, settings: l.settings })), photos: plan.photos.map((p) => ({ id: p.photo, path: smallOf(p), base: baseOf(db, p.photo), looks: Object.fromEntries(p.todo.map((t) => [`n${number.get(t)}`, true])) })) });
-      await collect(db, lr, plan, id, toMake(plan), progress);
+      await collect(db, lr, plan, id, toMake(plan), howMany(plan, !!only, progress));
     });
   });
   const bad = asked.flatMap((p) => db.prepare("SELECT look_id, problem FROM film_render WHERE photo_id = ? AND problem <> ''").all(p.photo) as { look_id: string; problem: string }[]);
@@ -235,8 +235,17 @@ export async function clearUp(id = `${Date.now()}c`): Promise<void> {
 }
 const OURS = /^[0-9a-f]{32}(-small\.dng|\.\w+)(\.part|\.away)?$/;
 
+/**
+ * How far it is, as the pages say it. Comparing films counts films: one is done once it is on every photo. The whole album in a few films counts pictures.
+ * What was made before counts as done, so carrying on doesn't start again at nothing.
+ */
+export function howMany(plan: Pick<FilmPlan, 'looks' | 'photos'>, whole: boolean, progress: (done: number, total: number, of: { films: number; photos: number }) => void): (photo?: string, look?: string) => void {
+  const left = new Map(plan.looks.map((l) => [l.id, new Set(plan.photos.filter((p) => p.todo.includes(l.id)).map((p) => p.photo))])), of = { films: plan.looks.length, photos: plan.photos.length }, total = whole ? of.films * of.photos : of.films;
+  return (photo, look) => { if (photo) left.get(look!)?.delete(photo); progress(total - [...left.values()].reduce((n, x) => n + (whole ? x.size : Math.min(1, x.size)), 0), total, of); };
+}
+
 /** Takes in each picture as Lightroom finishes it, so stopping halfway keeps the rest. */
-async function collect(db: Db, lr: Lightroom, plan: FilmPlan, job: string, total: number, progress: (done: number, total: number) => void): Promise<void> {
+async function collect(db: Db, lr: Lightroom, plan: FilmPlan, job: string, total: number, made: (photo?: string, look?: string) => void): Promise<void> {
   const began = Date.now(), base = new Map<string, Buffer>(), alike = new Map<string, string[]>();
   for (const p of plan.photos) base.set(p.photo, await small(await readFile(filmPath(p.photo, 'base'))));
   let done = 0, failed = 0;
@@ -246,12 +255,12 @@ async function collect(db: Db, lr: Lightroom, plan: FilmPlan, job: string, total
     if (unchanged(tiny, base.get(photo)!)) { failed++; save(photo, look, 'Lightroom showed the photo without the film'); }
     else { await writeAtomic(filmPath(photo, look), jpeg); save(photo, look, ''); const k = `${photo} ${tiny.toString('base64')}`; alike.set(k, [...alike.get(k) ?? [], look]); }
   };
-  progress(0, total);
+  made();
   // Only the photos' own folders: Lightroom writes each picture in `making` first, and moves it when it is whole.
   await watch(lr, job, async () => (await Promise.all(plan.photos.map(async (p) => (await readdir(join(at.out(), p.photo)).catch(() => [])).map((f) => `${p.photo}/${f}`)))).flat().filter((f) => /\.(jpg|err)$/.test(f)), async (f) => {
     const [photo, file] = f.split('/'), look = file.replace(/\.\w+$/, ''), from = join(at.out(), f);
     if (file.endsWith('.err')) { save(photo, look, reason(await readFile(from, 'utf8')) || 'Lightroom could not do this one'); failed++; } else await take(photo, look, from);
-    await rm(from); progress(++done, total);
+    await rm(from); done++; made(photo, look);
     if (failed >= 6 && failed === done) throw new Error(`None of the first ${done} films worked: ${(db.prepare("SELECT problem FROM film_render WHERE photo_id = ? AND look_id = ?").get(photo, look) as { problem: string }).problem}`);
   }, () => done < total && `${total - done} pictures`);
   // Without a film's own colour table, Lightroom shows only its sliders and says nothing. Many films then come out exactly the same.

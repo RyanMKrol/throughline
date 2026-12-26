@@ -130,16 +130,17 @@ function sync(old, now) {
 }
 /** The stages that count things you know, and what those are. The rest count batches or comparisons, which look like a wrong number of photos, so they show a percentage. */
 const COUNTS = { 'read photos': 'photos', 'get the photos ready': 'photos', 'put the films on the photos': 'pictures', 'check every original': 'files', 'move to the Bin': 'files' };
-const howFar = (j) => (!j.total ? '' : COUNTS[j.stage] ? `${j.done} of ${j.total} ${COUNTS[j.stage]}` : `${Math.floor((100 * j.done) / j.total)}%`);
+/** Comparing films counts films, because every film is on the same few photos: "470 of 578 pictures" was read as a number of photos. */
+const howFar = (j, short) => (!j.total ? '' : j.stage === 'put the films on the photos' && j.kind !== 'whole' ? `${j.done} of ${count(j.total, 'film')}${j.photos && !short ? `, on ${count(j.photos, 'photo')}` : ''}` : j.stage === 'put the films on the photos' && j.photos && !short ? `${j.done} of ${count(j.total, 'picture')}, ${count(j.photos, 'photo')} in ${count(j.films, 'film')}` : COUNTS[j.stage] ? `${j.done} of ${j.total} ${COUNTS[j.stage]}` : `${Math.floor((100 * j.done) / j.total)}%`);
 /** What a stage does, as the pages say it. Reading finds the groups of near-identical photos, and Claude later picks one from each, so the two must not sound alike. */
 const STAGES = { 'read photos': 'Reading photos', 'group near-identical photos': 'Finding near-identical photos', 'choose the best of near-identical photos': 'Picking the best photo from each group', 'describe every photo': 'Describing every photo', 'group photos of the same subject': 'Matching up subjects', 'guess the places': 'Naming the places' };
 const stageOf = (j) => STAGES[j.stage] ?? j.stage[0].toUpperCase() + j.stage.slice(1);
-/** The running step in a few words, such as "Making previews, 384 of 621 pictures". */
-const doing = (j) => `${j.step === 'films' ? (j.stage === 'get the photos ready' ? 'Getting its photos ready' : j.kind === 'whole' ? 'Making the whole album' : 'Making previews') : DOING[j.step]}${j.total ? `, ${howFar(j)}` : ''}`;
+/** The running step in a few words, such as "Making previews, 128 of 207 films". */
+const doing = (j) => `${j.step === 'films' ? (j.stage === 'get the photos ready' ? 'Getting its photos ready' : j.kind === 'whole' ? 'Making the whole album' : 'Making previews') : DOING[j.step]}${j.total ? `, ${howFar(j, true)}` : ''}`;
 const stop = (j, all) => post('stop', { films: j.step === 'films', all });
 function progress(j = job) {
   const mins = Math.round((Date.now() - new Date(j.started)) / 60000), stage = stageOf(j);
-  return h('div', { className: 'job', 'data-of': j.step === 'films' ? 'films' : 'job' }, h('p', {}, `${stage}${j.total ? `: ${howFar(j)}` : ''}`, h('span', { className: 'quiet' }, mins ? ` · ${count(mins, 'minute')} so far` : '')),
+  return h('div', { className: 'job', 'data-of': j.step === 'films' ? 'films' : 'job' }, h('p', {}, `${stage}${j.total ? `: ${howFar(j)}` : ''}`, h('span', { className: 'quiet' }, !mins ? '' : j.before ? ` · began in the background ${count(mins, 'minute')} ago` : ` · ${count(mins, 'minute')} so far`)),
     h('div', { className: 'row' }, h('progress', { ...(j.total ? { max: j.total, value: j.done } : {}), 'aria-label': stage }), h('button', { onclick: () => stop(j) }, 'Stop')));
 }
 /** How the last try ended, when it didn't finish. */
@@ -679,12 +680,12 @@ function filmPanel(p, a) {
   const at = waiting().findIndex((q) => q.album === p.id && q.kind === 'three'), wait = at >= 0, broke = queue.items.find((q) => q.album === p.id && q.kind === 'three' && q.problem), pick = picking(p);
   const own = v.photos.length - stand, yours = own > 0 && stand > 0 && v.photos.every((x) => x.stand || x.done.length + x.failed.length >= S.looks.length); // your photos are done, and only those standing in are left
   const said = yours && (live || soon) ? `Your ${own === 1 ? 'photo is' : `${own} photos are`} ready to compare. The ${stand === 1 ? 'one' : count(stand, 'photo')} standing in ${stand === 1 ? 'follows' : 'follow'} in the background.`
-    : live && early_() ? 'Previews are being made in the background. Look at the finished ones now, or carry on choosing photos.' : live ? `Previews of ${own && stand ? 'the photos you chose' : own ? 'your photos' : 'these photos'} are being made in Lightroom now. Look at the finished ones, or work on another album.`
+    : live && early_() ? 'Previews are being made in the background. Look at the finished ones now, or carry on choosing photos.' : live ? `Lightroom is putting every film on ${!own ? 'these photos' : `${count(filming.photos ?? own, 'photo')} from your album`}, so you can compare them. The next step puts only your shortlist on the whole album.`
     : wait ? `${at ? `${nth(at + 1)} in the queue` : 'Next in the queue'} for film previews. ${queue.held ? 'The queue has stopped.' : 'It starts by itself. You can work on another album.'}`
     : !v.photos.length ? 'No previews yet. Choose some photos for this album first.'
     : v.status === 'ready' ? `${count(S.looks.length, 'film')} on ${count(v.photos.length, 'photo')}, ready to compare.`
-    : soon ? `${v.made ? `${v.made} of ${v.all} previews are made. The rest are` : 'Previews are'} made in the background, once Lightroom is free. You don't need to wait here.`
-    : v.status === 'some' ? `${v.made} of ${v.all} previews are made.`
+    : soon ? `${v.made ? `${madeWords(v)} The rest are` : 'Previews are'} made in the background, once Lightroom is free. You don't need to wait here.`
+    : v.status === 'some' ? madeWords(v)
     : S.lightroom ? 'Lightroom can put every film in your pack on three photos from this album, so you can compare them side by side.' : 'Lightroom needs a one-off setup on this Mac before it can make previews.';
   const swap = !live && !locked && a.shots.length > v.photos.length && h('button', { className: 'plain', onclick: () => { const shots = v.photos.map((x) => x.shot); trying = { album: p.id, shots, order: [...shots, ...a.shots.filter((s) => !shots.includes(s))] }; draw(); } }, 'Choose different photos');
   // Once there is something to compare, the films come first and this is one line.
@@ -702,6 +703,8 @@ function filmPanel(p, a) {
             : !live && v.photos.length > 0 && S.lightroom && v.status !== 'ready' && h('button', { className: v.made || soon || !a.shots.length ? '' : 'main', onclick: () => (asked_() || soon ? enqueue(p) : ask('films', more)) }, soon && !asked_() ? 'Make now' : asked_() ? v.made ? 'Add the rest to the queue' : 'Add to the queue' : v.made ? 'Make the rest' : 'Make film previews')]));
 }
 const standInWords = (v, n) => (n === v.photos.length ? 'These photos fit the theme and stand in until you choose your own. They are not in your album.' : `Until you have chosen three photos, ${n === 1 ? 'one that fits' : `${n} that fit`} the theme ${n === 1 ? 'stands' : 'stand'} in.`);
+/** How many films can be compared on all of the photos. After a photo is swapped, none may be. */
+const madeWords = (v) => { const n = S.looks.filter((l) => v.photos.every((x) => x.done.includes(l.id) || x.failed.includes(l.id))).length; return n ? `${n} of ${S.looks.length} films are on ${v.photos.length > 1 ? `all ${v.photos.length} photos` : 'the photo'}.` : 'Some previews are made.'; };
 const picking = (p) => trying?.album === p.id && p.state !== 'posted' && !(filmJob(p) && making_());
 /** The film the album has, and other ways to name one. */
 const filmNamed = (p, a) => [a.film && h('p', { className: 'chosenfilm' }, h('strong', {}, a.film), h('span', { className: 'quiet small' }, ' is the film for this album.'), p.state !== 'posted' && h('button', { className: 'plain', onclick: () => album({ do: 'film', album: a.id, film: '' }) }, 'Clear')),
@@ -734,7 +737,7 @@ function filmsPage() {
   const bad = v.photos.reduce((n, x) => n + x.failed.length, 0), pick = picking(p);
   show(filmPanel(p, p.album), bad > 0 && !live && h('p', { className: 'warn' }, `Lightroom could not do ${count(bad, 'preview')}.`), filmNamed(p, p.album),
     made.length > 0 && !pick && [h('p', { className: 'quiet' }, 'Shortlist the ones worth seeing across the whole album. Press a film to see it large. Before the film, each photo only had its brightness evened out, the same way for every film.'), h('div', { className: 'row tools' }, sizeTool(),
-      groups.length > 1 && h('select', { 'aria-label': 'Kind of film', onchange: (e) => { filmGroup = e.target.value; draw(); } }, h('option', { value: '' }, `All ${made.length} films`), groups.map((g) => h('option', { value: g, selected: g === filmGroup }, `${kindName(g)} (${made.filter((l) => l.grp === g).length})`))), offSwitch(), h('span', { id: 'short', className: 'row' })),
+      groups.length > 1 && h('select', { 'aria-label': 'Kind of film', onchange: (e) => { filmGroup = e.target.value; draw(); } }, h('option', { value: '' }, `All ${made.length} films${made.length < S.looks.length ? ' so far' : ''}`), groups.map((g) => h('option', { value: g, selected: g === filmGroup }, `${kindName(g)} (${made.filter((l) => l.grp === g).length})`))), offSwitch(), h('span', { id: 'short', className: 'row' })),
       !filmGroup && groups.length > 1 && outline(groups, made), filmWall(p, list)]);
   shortTools(p);
   fit();
@@ -1062,7 +1065,7 @@ function queueEntry() {
   if (!list.length) return null;
   return h('div', { className: 'entry', 'data-of': 'queue' }, queue.held && h('p', { className: 'small warn' }, queue.held, ' ', small('Try again', () => queued(ofTrip(list[0].trip)))),
     h('details', { open: queueOpen, ontoggle: (e) => { queueOpen = e.target.open; } }, h('summary', {}, `${count(list.length, 'album')} waiting`, h('span', { className: 'small' }, `Next: ${list[0].title}`)),
-      h('ol', {}, list.map((q, i) => h('li', { 'data-of': q.id }, h('span', {}, h('a', { href: toFilms(q) }, q.title), h('span', { className: 'small' }, `${q.kind === 'whole' ? `Whole album in ${count(q.looks.length, 'film')}` : 'Film previews'}${q.togo ? `. Paused, ${count(q.togo, 'picture')} to go` : ''}`)),
+      h('ol', {}, list.map((q, i) => h('li', { 'data-of': q.id }, h('span', {}, h('a', { href: toFilms(q) }, q.title), h('span', { className: 'small' }, `${q.kind === 'whole' ? `Whole album in ${count(q.looks.length, 'film')}` : 'Film previews'}${q.togo ? `. Paused, ${count(q.togo, q.kind === 'whole' ? 'picture' : 'film')} to go` : ''}`)),
         h('div', { className: 'turns' }, list.length > 1 && [['up', '↑', !i], ['down', '↓', i === list.length - 1]].map(([to, sign, disabled]) => h('button', { className: 'arrow', 'data-turn': to, disabled, 'aria-label': `Move ${q.title} ${to}`, title: `Move ${to}`, onclick: () => turn(q, to) }, sign)),
           !queue.held && !queue.yielding && h('button', { className: 'plain small', 'data-turn': 'now', 'aria-label': `Make ${q.title} now`, onclick: () => turn(q, 'now') }, 'Make now'), h('button', { className: 'plain small', 'aria-label': `Take ${q.title} out of the queue`, onclick: () => queued({ remove: q.id, ...ofTrip(q.trip) }) }, 'Take out'))))),
       asked_() && small('Stop, and empty the queue', () => stop(filming, true))));
