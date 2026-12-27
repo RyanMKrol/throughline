@@ -13,7 +13,7 @@ let markMore = false;    // carry on marking after there are enough
 const openThemes = new Set();
 let openMore = false, openRest = false; // the lower parts of an album page
 let reveal = false;      // show albums that didn't pass
-let revealNo = false;    // show albums you said no to
+let revealNo = false;    // show the themes you removed
 let T = { trips: [], job: null, canChoose: false, atLogin: null }; // the trips page
 let job = null;          // the step that is running, or the last one that ended
 let filming = null;      // Lightroom making film previews, or how that last ended. It runs beside job
@@ -448,11 +448,11 @@ function themes() {
   show(h('h1', {}, 'Themes'), h('p', { className: 'quiet' }, 'Pick a theme below to start another album, or write your own. Nothing is chosen for it until you choose.'), compared(), ideaBox(true),
     own.length > 0 && [h('h1', { className: 'later' }, 'Themes you wrote'), own.map(ownCard)],
     (asked.length > 0 || S.directions.some((d) => !d.found)) && [h('h1', { className: 'later' }, 'Themes you asked for'), S.directions.filter((d) => !d.found).map(directionLine), asked.map(card)],
-    h('h1', { className: 'later' }, "Claude's themes"), h('p', {}, 'Ideas for albums, each with a few example photos. Pick one you like, and Claude finds every photo that could fit it. Then you choose which ones to use.'),
+    h('h1', { className: 'later' }, "Claude's themes"), h('p', {}, 'Ideas for albums, each with a few example photos. Pick one you like, and Claude finds every photo that could fit it. Then you choose which ones to use. Remove the ones you don\'t like, and the list gets shorter.'),
     h('p', { className: 'small quiet hint' }, 'Tall photos are trimmed to 4:5 here, and wide ones have space above and below. Once you pick a theme, you say whether its album is portrait or landscape. Press a photo to see all of it.'),
-    passed.length ? passed.map(card) : h('p', { className: 'quiet' }, 'Nothing here.'),
+    passed.length ? passed.map(card) : h('p', { className: 'quiet' }, claudes.length || no.length ? 'None left here.' : 'Nothing here.'),
     failed.length > 0 && h('details', { className: 'section', open: reveal, ontoggle: (e) => { reveal = e.target.open; } }, h('summary', {}, `Didn't pass the checks (${failed.length})`), h('p', { className: 'quiet' }, 'The link was hard to see, or the photos were too alike. You can still pick them.'), failed.map(card)),
-    no.length > 0 && h('details', { className: 'section', open: revealNo, ontoggle: (e) => { revealNo = e.target.open; } }, h('summary', {}, `You said no (${no.length})`), h('p', { className: 'quiet' }, "Kept so you can bring them back. Claude won't suggest these again."), no.map((p) => (p.own ? ownCard(p) : card(p)))),
+    removed(no),
     h('details', { className: 'section' }, h('summary', {}, `Leftovers you like (${S.picker.leftovers.length})`), h('p', { className: 'quiet' }, 'Photos you like, or probably like, that are in no album. Ask for new themes below to use these.'), h('div', { className: 'grid' }, S.picker.leftovers.map((s) => photo(s, S.picker.leftovers)))),
     h('section', { className: 'section' }, h('h2', {}, 'New themes from Claude'), h('p', { className: 'quiet' }, 'Marked more photos, or said what you think of the albums? Claude takes that into account. It replaces the themes above that you have not picked, asked for or commented on.'), runner('suggest', 'Get new themes', { look: '' })));
 }
@@ -468,7 +468,7 @@ function ownFirst() {
         waitsHere('suggest') ? h('div', { className: 'row' }, waitingButtons(waitsHere('suggest'))) : runner('suggest', 'Let Claude start', { wait: !S.done.look ? 'Claude has to look at the photos first.' : short > 0 ? `You can start this once you have written ${short} more of your own.` : '' })),
     ideaBox(true),
     left.length > 0 && [h('h1', { className: 'later' }, 'Themes you wrote'), left.map(ownCard)],
-    away.length > 0 && h('details', { className: 'section', open: revealNo, ontoggle: (e) => { revealNo = e.target.open; } }, h('summary', {}, `Put away (${away.length})`), away.map(ownCard)),
+    removed(away),
     h('h1', { className: 'later' }, 'Your photos'), h('p', { className: 'quiet' }, 'The whole trip, in the order you took it. Press one to see it larger.'),
     S.places.map((o) => h('section', { className: 'browse' }, h('h3', {}, o.name || 'Somewhere', h('span', { className: 'quiet small' }, ` ${o.from}`)), h('div', { className: 'grid' }, o.shots.map((s) => photo(s, S.picker.order))))));
 }
@@ -476,7 +476,7 @@ function ownFirst() {
 /** After the reveal: where the two of you met, and what only one of you saw. */
 function compared() {
   if (!S.compare.length) return null;
-  const by = new Map(S.picker.proposals.map((p) => [p.id, p])), met = new Set(S.compare.flatMap((c) => c.close.map((x) => x.id))), only = S.picker.proposals.filter((p) => !p.own && p.axis !== 'asked' && p.passed && !met.has(p.id));
+  const by = new Map(S.picker.proposals.map((p) => [p.id, p])), met = new Set(S.compare.flatMap((c) => c.close.map((x) => x.id))), only = S.picker.proposals.filter((p) => !p.own && p.axis !== 'asked' && p.passed && !p.cleared && !met.has(p.id));
   const box = h('details', { className: 'compared', open: remember(`compared-${S.trip.id}`) !== 'closed', ontoggle: () => remember(`compared-${S.trip.id}`, box.open ? 'open' : 'closed') }, h('summary', {}, h('h1', {}, "Your ideas and Claude's")),
     h('ul', {}, S.compare.map((c) => h('li', {}, h('strong', {}, by.get(c.own).title), h('p', { className: 'quiet' }, !c.looked ? 'Claude is still finding photos for this one.' : c.close.length ? ['Claude saw something close: ', c.close.slice(0, 3).map((x, i) => [i ? ', ' : '', h('a', { href: `#a${x.id}`, onclick: (e) => { e.preventDefault(); const card = document.getElementById(`a${x.id}`); card ? (card.closest('details:not([open])')?.setAttribute('open', ''), card.scrollIntoView({ behavior: 'instant' })) : by.get(x.id).album && (location.hash = albumLink(by.get(x.id))); } }, by.get(x.id).title), ` (${x.shared} of its ${x.of} examples fit yours)`]), '.'] : 'Only you saw this.')))),
     only.length > 0 && [h('strong', {}, 'Only Claude saw'), h('ul', { className: 'only' }, only.map((p) => h('li', {}, p.title)))]);
@@ -499,11 +499,18 @@ const looking_ = (step, words, also) => { const here = job?.trip === S.trip.id &
 const directionLine = (d) => h('div', { className: 'found' }, h('p', {}, h('strong', {}, d.text)), d.found === 0 ? h('p', { className: 'quiet' }, "Claude found nothing new for this that your photos could carry. Try other words, or use \"Find photos for this\" to look for yourself.") : looking_('steer', 'Look now'));
 /** A theme in your words. Its photos are the closest fits, and nothing scores the idea. */
 function ownCard(p) {
-  const pickIt = h('button', { className: 'main', onclick: () => album({ do: 'pick', proposal: p.id }).then((s) => { if (s) location.hash = albumLink(p); }) }, p.examples.length ? 'Choose the photos' : 'Choose photos yourself'), away = h('button', { onclick: () => verdict(p, 'no', p.note) }, 'Put it away');
+  const pickIt = h('button', { className: 'main', onclick: () => album({ do: 'pick', proposal: p.id }).then((s) => { if (s) location.hash = albumLink(p); }) }, p.examples.length ? 'Choose the photos' : 'Choose photos yourself');
   return h('article', { className: 'album own', id: `a${p.id}` }, h('h2', {}, p.title), !sameWords(p) && h('p', { className: 'facts' }, p.detail.same),
-    p.gathered ? [h('p', { className: 'small quiet' }, p.examples.length ? `${count(p.fitting, 'photo')} ${p.fitting === 1 ? 'fits' : 'fit'}. ${p.fitting > p.examples.length ? 'The closest ones:' : ''}` : 'No photo is a close fit. You can still look through all of them.'), p.examples.length > 0 && h('div', { className: 'overview' }, p.examples.map((s) => photo(s, p.examples)))] : looking_('gather', 'Find the photos', !waitsHere('gather') && !(running() && job.step === 'gather' && job.trip === S.trip.id) && !p.cleared && away),
-    (p.gathered || p.cleared || waitsHere('gather') || running() && job.step === 'gather' && job.trip === S.trip.id) && h('div', { className: 'row' }, p.gathered && pickIt, p.cleared ? h('button', { onclick: () => verdict(p, '', p.note) }, 'Bring back') : away));
+    p.gathered ? [h('p', { className: 'small quiet' }, p.examples.length ? `${count(p.fitting, 'photo')} ${p.fitting === 1 ? 'fits' : 'fit'}. ${p.fitting > p.examples.length ? 'The closest ones:' : ''}` : 'No photo is a close fit. You can still look through all of them.'), p.examples.length > 0 && h('div', { className: 'overview' }, p.examples.map((s) => photo(s, p.examples)))] : looking_('gather', 'Find the photos', !waitsHere('gather') && !(running() && job.step === 'gather' && job.trip === S.trip.id) && removeButton(p)),
+    (p.gathered || waitsHere('gather') || running() && job.step === 'gather' && job.trip === S.trip.id) && h('div', { className: 'row' }, p.gathered && pickIt, removeButton(p)));
 }
+/** Takes a theme off the list. What is typed in its note goes along, also when it isn't saved yet. */
+const removeButton = (p) => h('button', { 'data-remove': p.id, 'aria-label': `Remove ${p.title}`, onclick: (e) => verdict(p, 'no', e.target.closest('article').querySelector('textarea')?.value ?? p.note) }, 'Remove');
+/** The themes you removed, folded away and small, so they are out of sight but never lost. */
+const removed = (ps) => ps.length > 0 && h('details', { className: 'section', open: revealNo, ontoggle: (e) => { revealNo = e.target.open; } }, h('summary', {}, `Removed (${ps.length})`), h('p', { className: 'quiet' }, "Claude won't suggest these again, unless you bring them back."),
+  h('ul', { className: 'removed' }, ps.map((p) => h('li', { id: `a${p.id}` }, h('div', { className: 'thumbs' }, (p.own ? p.examples : p.members).slice(0, 3).map((s, i, few) => photo(s, few))),
+    h('div', { className: 'what' }, h('strong', {}, p.title), !sameWords(p) && h('span', { className: 'small quiet' }, p.detail.same), p.note && h('span', { className: 'small quiet' }, `You wrote: ${p.note}`)),
+    h('button', { 'aria-label': `Bring back ${p.title}`, onclick: () => verdict(p, '', p.note) }, 'Bring back')))));
 const albumLink = (p) => `#album/${S.trip.id}/${p.id}`;
 
 function card(p) {
@@ -517,7 +524,7 @@ function card(p) {
       h('div', { className: 'overview' }, p.members.map(thumb)),
       d.failedWhy && h('p', { className: 'small warn' }, d.failedWhy),
       h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => album({ do: 'pick', proposal: p.id }).then((s) => { if (s) location.hash = albumLink(p); }) }, 'Pick this theme'),
-        p.cleared && h('button', { onclick: () => verdict(p, '', p.note) }, 'Bring back'),
+        removeButton(p),
         h('button', { 'aria-expanded': String(open), onclick: () => { open ? openThemes.delete(p.id) : openThemes.add(p.id); draw(); } }, open ? 'Close' : 'Details')))),
     open && h('div', {}, checks(p), opinion(p)));
 }
@@ -527,7 +534,7 @@ const checks = (p) => { const d = p.detail; return [h('h3', {}, 'What the checks
 function opinion(p) {
   const say = (v, label) => h('button', { ariaPressed: String(p.verdict === v), onclick: () => verdict(p, p.verdict === v ? '' : v, note.value) }, label);
   const note = h('textarea', { value: p.note, placeholder: 'Anything to change?', 'aria-label': `Note on ${p.title}`, onchange: () => verdict(p, p.verdict, note.value) });
-  return [h('h3', {}, 'What do you think?'), h('p', { className: 'small quiet' }, 'Claude reads your verdicts and notes the next time you get album ideas.', !p.album && ' "No" also clears the theme away.'), h('div', { className: 'row' }, say('post', 'Would post'), say('nearly', 'Nearly'), say('no', 'No')), h('br'), note];
+  return [h('h3', {}, 'What do you think?'), h('p', { className: 'small quiet' }, 'Claude reads your verdicts and notes the next time you get new themes. Not for you? Press Remove.'), h('div', { className: 'row' }, say('post', 'Would post'), say('nearly', 'Nearly')), h('br'), note];
 }
 
 // ---- one album ----
@@ -1076,13 +1083,16 @@ function wholeView(p, at) {
 // 1, 2, 3 change the film.
 addEventListener('keydown', (e) => { const l = where().page === 'whole' && /^[1-9]$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey && album_()?.album.whole.looks[e.key - 1]; if (l) setWhole(l); });
 
-/** Saves what you think. "No" clears a theme you haven't picked off the page, and can be undone. */
+/** Saves what you think. "No" is what Remove says: it takes a theme you haven't picked off the list, and can be undone. */
 async function verdict(p, v, note) {
   const s = await post('verdict', { proposal: p.id, verdict: v, note });
   if (!s) return;
   const was = p.verdict, gone = !p.cleared && s.picker.proposals.find((x) => x.id === p.id)?.cleared;
+  // The next theme moves up into its place, so the focus goes to that one's Remove, never to its Pick.
+  const buttons = [...document.querySelectorAll('[data-remove]')], at = buttons.findIndex((b) => b.dataset.remove === String(p.id)), next = gone && (buttons[at + 1] ?? buttons[at - 1])?.dataset.remove;
   S = s; draw();
-  if (gone) toast(`${p.title} is cleared away. It's under "You said no" at the bottom.`, () => verdict({ ...p, cleared: true }, was, note));
+  if (gone) (document.querySelector(`[data-remove="${next}"]`) ?? main).focus({ preventScroll: true });
+  if (gone) toast(`Removed ${p.title}. It's at the bottom of the page.`, () => verdict({ ...p, cleared: true }, was, note));
 }
 
 // ---- frame ----

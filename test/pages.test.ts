@@ -9,6 +9,7 @@ import sharp from 'sharp';
 const { finishStage, openDb, runShots } = await import('../src/db.ts');
 const { Log } = await import('../src/log.ts');
 const { act, pickerState, rev } = await import('../src/picker.ts');
+const { addTheme } = await import('../src/ideas.ts');
 const { filmPath, keepFilm } = await import('../src/previews.ts');
 const { prepare } = await import('../src/stages/prepare.ts');
 const { serve } = await import('../src/server.ts');
@@ -249,6 +250,39 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   await page.keyboard.press('3'); assert.equal(await film(), 'Negative3,Negative3,Negative3'); assert.equal(await place(), '2/3');
   await page.locator('.one .slide').nth(1).click(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('2'); await page.keyboard.press('Escape'); await page.locator('.where', { hasText: '3/3' }).waitFor(); assert.equal(await film(), 'Instant1,Instant1,Instant1');
   await page.getByRole('button', { name: 'Use this film' }).click(); await page.locator('#wholeuse', { hasText: 'Instant' }).or(page.locator('#wholeuse [aria-pressed=true]')).first().waitFor(); assert.equal(pickerState(db, run).proposals[0].album!.film, 'Made-up Instant 1'); await page.locator('.where', { hasText: '3/3' }).waitFor();
+  assert.equal(wrong.join('\n'), '');
+});
+
+test('themes page: Remove takes a theme off the list, and it can come back', { skip: chromium ? false : 'Playwright is not installed' }, async (t) => {
+  const db = openDb(), log = new Log('test', true), folder = join(home, 'themes'); mkdirSync(folder);
+  for (let i = 0; i < 6; i++) await photo(join(folder, `T${i}.jpg`), { seed: 400 + i * 9, minute: i * 70 });
+  const run = await prepare(db, log, folder, 'Another trip'), shots = runShots(db, run);
+  const add = (title: string, rank: number, passed = 1) => { const id = Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?, ?, 'colour', ?, ?, ?)").run(run, title, passed, rank, JSON.stringify({ strangerSaid: [], same: `What links ${title}`, different: 'Near and far, day and night', scores: { obvious: 8, variety: 8, strength: 7, interest: 7 }, weakest: '' })).lastInsertRowid); shots.forEach((s, i) => db.prepare("INSERT INTO proposal_shot (proposal_id, shot_id, role, position) VALUES (?, ?, 'member', ?)").run(id, s.id, i)); return id; };
+  const [one, two, three, four] = [add('Made-up reds', 4), add('Made-up circles', 3), add('A much longer made-up title about quiet corners and long shadows', 2), add('Made-up blur', 1, 0)];
+  finishStage(db, run, 'suggest'); finishStage(db, run, 'reveal'); const own = addTheme(db, run, 'a theme in my own words');
+  const server = await serve(db, log, 0), browser = await chromium.launch(), page = await browser.newPage({ viewport: { width: 1530, height: 1210 } });
+  t.after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
+  const wrong: string[] = []; page.on('pageerror', (e: Error) => wrong.push(e.message));
+  const said = (id: number) => db.prepare('SELECT verdict, note FROM verdict WHERE proposal_id = ?').get(id) as { verdict: string; note: string } | undefined, listed = () => page.locator('article.album').evaluateAll((x: any[]) => x.filter((e) => !e.closest('details')).map((e) => Number(e.id.slice(1))));
+  const gone = (id: number) => page.locator(`.removed #a${id}`), out = (id: number) => page.locator(`[data-remove="${id}"]`), folded = page.locator('details:has(> .removed)');
+  await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/#themes/${run}`); await out(one).waitFor(); assert.deepEqual(await listed(), [own, one, two, three]); assert.equal(await folded.count(), 0);
+
+  // It goes to the folded list, the next one takes its place on screen, and the focus never lands on a button that picks.
+  const spot = async (id: number) => Math.round((await page.locator(`#a${id}`).boundingBox())!.y); await out(one).scrollIntoViewIfNeeded(); const was = await spot(one);
+  await out(one).click(); await gone(one).waitFor({ state: 'attached' }); assert.equal(await gone(one).isVisible(), false); assert.deepEqual(await listed(), [own, two, three]); assert.equal(await spot(two), was); assert.equal(await page.evaluate('document.activeElement.dataset.remove'), String(two)); assert.equal(said(one)!.verdict, 'no');
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/removed.png` });
+  await page.getByRole('button', { name: 'Undo' }).click(); await out(one).waitFor(); assert.deepEqual(await listed(), [own, one, two, three]); assert.equal(await folded.count(), 0); assert.equal(said(one)!.verdict, '');
+
+  // A note typed just before goes along with it.
+  await page.locator(`#a${two}`).getByRole('button', { name: 'Details' }).click(); await page.locator(`#a${two} textarea`).fill('too many circles'); await out(two).click(); await gone(two).waitFor({ state: 'attached' }); await page.waitForTimeout(300); assert.deepEqual({ ...said(two) }, { verdict: 'no', note: 'too many circles' });
+  // So do your own themes and those that didn't pass. Reloading keeps them there, and each can come back.
+  await out(own).click(); await gone(own).waitFor({ state: 'attached' }); await page.getByText("Didn't pass the checks (1)").click(); await out(four).click(); await gone(four).waitFor({ state: 'attached' }); await out(three).click(); await gone(three).waitFor({ state: 'attached' });
+  await page.reload(); await out(one).waitFor(); assert.deepEqual(await listed(), [one]); await page.getByText('Removed (4)').click(); await gone(three).waitFor();
+  for (const panel of ['on', 'off']) for (const width of [390, 1000, 1530, 2200]) {
+    await page.evaluate(`localStorage.setItem('panel', '${panel}')`); await page.setViewportSize({ width, height: 1210 }); await page.reload(); await page.getByText('Removed (4)').click(); await gone(three).waitFor();
+    for (const place of [0, 90, .5, 1]) { wrong.push(...(await page.evaluate(`(${CHECK})([0, ${place}])`) as string[]).map((f) => `themes, ${width} wide, panel ${panel}, scrolled ${place}: ${f}`)); if (process.env.SHOTS) { await page.waitForTimeout(150); await page.screenshot({ path: `${process.env.SHOTS}/themes-${panel}-${width}-${place}.png` }); } }
+  }
+  await gone(two).getByRole('button', { name: /^Bring back/ }).click(); await out(two).waitFor(); assert.deepEqual(await listed(), [one, two]); assert.deepEqual({ ...said(two) }, { verdict: '', note: 'too many circles' });
   assert.equal(wrong.join('\n'), '');
 });
 
