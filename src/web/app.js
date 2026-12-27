@@ -305,6 +305,8 @@ function pile(shots, live) {
 // ---- set-up: once per trip ----
 const ready = () => !S.gate.hidden; // Claude's themes are there to see, so albums can start
 const written = () => S.gate.have >= S.gate.need; // your own ideas, so Claude's no longer have to wait for them
+/** Themes opens with your own ideas. Claude's join them there whenever they are made, so you never wait for its search. */
+const themesOpen = () => ready() || written();
 /** Your shortlist of themes is done, or you went on to an album's photos already. Until then the albums wait behind it. */
 const begun = () => S.shortlisted || albumsNow().some((p) => p.album.shots.length);
 async function toAlbums() { const s = S.shortlisted ? S : await post('shortlisted', {}); if (s) { S = s; location.hash = landing('home'); } }
@@ -434,7 +436,7 @@ function marking() {
   marking.set = null;
   if (done >= enough && !markMore) return show(hero("That's plenty", order.filter((s) => marks[s] === 'yes'), false,
     h('p', {}, `${count(done, 'photo')} marked, enough for Claude to learn your taste.`),
-    h('div', { className: 'row enough' }, h('a', { className: 'btn main', href: ready() ? link('home') : link('ideas') }, ready() ? 'Back to your albums' : `Next: write ${S.gate.need} ideas of your own`), h('button', { onclick: () => { markMore = true; draw(); } }, 'Keep going anyway')),
+    h('div', { className: 'row enough' }, h('a', { className: 'btn main', href: ready() ? link('home') : link(written() ? 'themes' : 'ideas') }, ready() ? 'Back to your albums' : written() ? 'Next: go through your themes' : `Next: write ${S.gate.need} ideas of your own`), h('button', { onclick: () => { markMore = true; draw(); } }, 'Keep going anyway')),
     ideas && h('p', { className: 'small quiet' }, 'New marks count the next time you ask for themes.')));
   // Where you were, also after the page reloads, such as for a new version. Otherwise the first one without a mark.
   const spot = `mark-${S.trip.id}`;
@@ -465,18 +467,18 @@ addEventListener('keydown', (e) => {
 // ---- themes ----
 const KIND = { colour: 'Colour', light: 'Light', shape: 'Shape', subject: 'Subject', place: 'One place' };
 function themes() {
-  if (S.gate.hidden) return location.replace(link('ideas'));
+  if (!themesOpen()) return location.replace(link('ideas'));
   const all = S.picker.proposals.filter((p) => !p.cleared), no = S.picker.proposals.filter((p) => p.cleared), left = all.filter((p) => !p.album);
   const own = left.filter((p) => p.own), asked = left.filter((p) => p.axis === 'asked'), claudes = left.filter((p) => !p.own && p.axis !== 'asked'), passed = claudes.filter((p) => p.passed), failed = claudes.filter((p) => !p.passed);
   show(h('h1', {}, 'Which themes make the cut?'), h('p', { className: 'quiet' }, 'Shortlist the ones you love. Remove the rest.'), yourList(), compared(), ideaBox(true),
     own.length > 0 && [h('h1', { className: 'later' }, 'From you'), own.map(ownCard)],
     (asked.length > 0 || S.directions.some((d) => !d.found)) && [h('h1', { className: 'later' }, 'You asked for these'), S.directions.filter((d) => !d.found).map(directionLine), asked.map(card)],
-    h('h1', { className: 'later' }, 'From Claude'), h('p', { className: 'quiet hint' }, 'A few examples of each. Shortlist one and Claude finds the rest. Press a photo to see all of it.'),
-    passed.length ? passed.map(card) : h('p', { className: 'quiet' }, claudes.length || no.length ? 'None left here.' : 'Nothing here.'),
+    h('h1', { className: 'later' }, 'From Claude'), !ready() ? theirs(0) : [h('p', { className: 'quiet hint' }, 'A few examples of each. Shortlist one and Claude finds the rest. Press a photo to see all of it.'),
+    passed.length ? passed.map(card) : h('p', { className: 'quiet' }, claudes.length || no.length ? 'None left here.' : 'Nothing here.')],
     failed.length > 0 && h('details', { className: 'section', open: reveal, ontoggle: (e) => { reveal = e.target.open; } }, h('summary', {}, `Long shots (${failed.length})`), h('p', { className: 'quiet' }, 'The link was hard to see, or the photos were too alike. You might disagree.'), failed.map(card)),
     removed(no),
-    h('details', { className: 'section' }, h('summary', {}, `Good photos without an album (${S.picker.leftovers.length})`), h('p', { className: 'quiet' }, 'You like these, or probably would.'), h('div', { className: 'grid' }, S.picker.leftovers.map((s) => photo(s, S.picker.leftovers)))),
-    h('section', { className: 'section' }, h('h2', {}, 'Want a fresh batch?'), h('p', { className: 'quiet' }, "Claude's themes above are replaced, using your latest marks and notes. The ones you shortlisted, asked for or commented on stay."), runner('suggest', 'Get new themes', { look: '', wait: S.costs.problem, note: cost('100 to 150') })));
+    ready() && [h('details', { className: 'section' }, h('summary', {}, `Good photos without an album (${S.picker.leftovers.length})`), h('p', { className: 'quiet' }, 'You like these, or probably would.'), h('div', { className: 'grid' }, S.picker.leftovers.map((s) => photo(s, S.picker.leftovers)))),
+    h('section', { className: 'section' }, h('h2', {}, 'Want a fresh batch?'), h('p', { className: 'quiet' }, "Claude's themes above are replaced, using your latest marks and notes. The ones you shortlisted, asked for or commented on stay."), runner('suggest', 'Get new themes', { look: '', wait: S.costs.problem, note: cost('100 to 150') }))]);
   if (S.done.finish) return;
   const n = albumsNow().length, open = left.filter((p) => p.passed || p.own || p.axis === 'asked').length;
   foot(n ? `${count(n, 'theme')} shortlisted${open ? `, ${open} to go` : ''}` : 'Nothing shortlisted yet', h('button', { className: 'main', id: 'toalbums', disabled: !n, onclick: toAlbums }, S.shortlisted ? 'Go to the albums' : 'Done, go to the albums'));
@@ -488,7 +490,7 @@ const searching = () => running() && job.trip === S.trip.id && job.step === 'sug
 const searchNeeds = () => setupSteps().find((s) => !s.done && s.page !== 'ideas');
 /** How Claude's own themes are coming along. It looks for them by itself, so there is only something to press after it stopped. */
 function theirs(short) {
-  const { held } = S.search, { problem } = S.costs, q = waitsHere('suggest'), needs = searchNeeds(), then = short > 0 ? '' : ' They land here as soon as they are ready.', go = (label) => h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => start('suggest') }, label));
+  const { held } = S.search, { problem } = S.costs, q = waitsHere('suggest'), needs = searchNeeds(), then = short > 0 ? '' : where().page === 'themes' ? ' They land here as soon as they are ready.' : ' They join yours on Themes as soon as they are ready.', go = (label) => h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => start('suggest') }, label));
   if (S.gate.ready) return h('p', {}, `Claude's themes are in. Write ${short} more to see them.`);
   if (searching()) return onIt(`Claude is hunting for its own themes, without peeking at yours.${then}`, true);
   if (q) return h('div', { className: 'found' }, h('p', { className: q.problem ? 'warn' : '' }, q.problem || `Claude's own search is in the queue. ${waitingWords(q)}`), h('div', { className: 'row' }, waitingButtons(q)));
@@ -504,10 +506,10 @@ function ownFirst() {
   // Claude's themes can arrive while you are in the middle of something here. Then they wait behind a button.
   if (shown && !(draw.at === location.hash && (idea.trim() || $('big').open))) return location.replace(link('themes'));
   const own = S.picker.proposals.filter((p) => p.own && !p.cleared), away = S.picker.proposals.filter((p) => p.own && p.cleared), left = own.filter((p) => !p.album), short = need - have;
-  show(h('h1', {}, 'You go first'),
-    h('p', {}, `Scroll through your photos and write ${need} themes you spot. Rough is good. Once you have ${need}, you see Claude's too.`),
+  show(h('h1', {}, short > 0 ? 'You go first' : `That's your ${need}`),
+    h('p', {}, short > 0 ? `Scroll through your photos and write ${need} themes you spot. Rough is good. Once you have ${need}, you see Claude's too.` : 'Ready when you are. Themes is open, and you can still add more here.'),
     h('ol', { className: 'earned', 'aria-label': `${Math.min(have, need)} of ${need} written` }, Array.from({ length: need }, (_, i) => h('li', { className: i < have ? 'on' : '' }, i < have ? '✓' : i + 1)), h('span', { className: 'quiet' }, short > 0 ? `${count(short, 'idea')} to go` : 'All done')),
-    shown ? h('p', { className: 'row' }, "Claude's themes are in.", h('a', { className: 'btn main', href: link('themes') }, 'See all the themes')) : theirs(short),
+    shown ? h('p', { className: 'row' }, "Claude's themes are in.", h('a', { className: 'btn main', href: link('themes') }, 'See all the themes')) : [short <= 0 && h('p', { className: 'row' }, h('a', { className: 'btn main', href: link('themes') }, 'Go through your themes')), theirs(short)],
     yourList(), ideaBox(true),
     left.length > 0 && [h('h1', { className: 'later' }, 'So far'), left.map(ownCard)],
     removed(away),
@@ -1218,7 +1220,8 @@ const SETUP = ['read', 'look', 'places', 'mark', 'ideas'], ALBUM = Object.fromEn
 /** Where a trip opens: set-up until that is done, then the first album that waits for you. */
 function landing(page) {
   const list = inTurn(), p = list.find((x) => standing(x).kind === 'you') ?? list.find((x) => standing(x).kind !== 'done');
-  if (page === 'setup' || !ready()) return link((setupSteps().find((s) => !s.done) ?? { page: ready() ? 'places' : 'ideas' }).page);
+  const undone = setupSteps().find((s) => !s.done);
+  if (page === 'setup' || !themesOpen() || !ready() && undone) return link((undone ?? { page: ready() ? 'places' : 'ideas' }).page);
   if (list.length && !begun()) return link('themes');
   return p ? stepLink(p, standing(p).at) : list.length ? link(S.done.finish ? 'finish' : 'upload') : link('themes');
 }
@@ -1260,20 +1263,25 @@ $('side').addEventListener('focusout', (e) => { if (e.relatedTarget && e.target.
 function tripFlow(page) {
   const list = inTurn(), on = SETUP.includes(page) ? 1 : page === 'themes' ? 2 : ALBUM[page] ? 3 : page === 'upload' ? 4 : page === 'finish' ? 5 : 0, sent = uploads(), free = candidates().length, copyOut = sent.filter((p) => sending(p).kind === 'you').length, busy = sent.some((p) => sending(p).kind === 'work'), steps = setupSteps(), at = steps.find((s) => !s.done), yours = list.filter((p) => standing(p).kind === 'you').length, making = list.some((p) => standing(p).kind === 'work'), over = list.filter((p) => standing(p).kind === 'done').length, go = begun();
   const more = S.picker.proposals.filter((p) => !p.cleared && !p.album && (p.passed || p.own || p.axis === 'asked')).length;
-  // Claude's own themes stay out of sight until yours are written. Then Themes opens as soon as they are made, and until that leads to the page that says how it is going.
+  // Claude's own themes stay out of sight until yours are written. Then Themes opens with yours, and says how Claude's are coming along.
   const suits = S.gate.hidden && written(), looking = suits && searching(), stuck = suits && !looking && !waitsHere('suggest') && (S.search.held || searchNeeds() || S.costs.problem), first = list.find((p) => standing(p).kind === 'you') ?? list[0];
-  const themesSay = looking ? 'Claude is hunting for its own' : S.search.held && stuck ? "Claude's search has stopped" : stuck ? 'After places and marks' : suits ? "Claude's own are next" : !ready() ? 'After set-up' : list.length ? `${list.length} shortlisted${more ? `, ${more} left` : ''}` : more ? `${more} to go through` : 'Write your own, or ask for more';
-  const stage = (n, t, href, say, { done, kind = '', go } = {}, inside) => {
+  const mine = S.picker.proposals.filter((p) => p.own && p.gathered && !p.cleared && !p.album).length;
+  const themesSay = suits && mine && !stuck ? `${mine} to go through, Claude's to come` : looking ? 'Claude is hunting for its own' : S.search.held && stuck ? "Claude's search has stopped" : stuck ? 'After places and marks' : suits ? "Claude's own are next" : !ready() ? 'After set-up' : list.length ? `${list.length} shortlisted${more ? `, ${more} left` : ''}` : more ? `${more} to go through` : 'Write your own, or ask for more';
+  // Where you can go on to from here: the next step that has something for you. Its number pulses. Only ever one, so it stays a hint, and never the one you are on.
+  const over_ = !!S.done.finish, toUpload = !yours && (copyOut || !sent.length && free), wrap = sent.length > 0 && !copyOut && !busy && !yours && !free;
+  const open = over_ ? [] : [at && !at.work && !waitsHere({ read: 'prepare', look: 'look' }[at.page]) && !ready() && 1, themesOpen() && !S.shortlisted && (mine || more && ready() || stuck) && 2, list.length && (go ? yours : themesOpen()) && 3, toUpload && 4, wrap && 5].filter((n) => n && n !== on), next = open.find((n) => n > on) ?? open[0];
+  const stage = (n, t, href, say, { done, kind = '', go, quiet } = {}, inside) => {
     const words = [h('span', { className: 'num', 'aria-hidden': 'true' }, done ? '✓' : n), h('span', {}, h('strong', {}, t), h('span', { className: 'say' }, say))];
-    return h('li', { className: `stage ${done ? 'done' : ''} ${kind}` }, href ? h('a', { href, onclick: go && ((e) => { e.preventDefault(); go(); }), 'aria-current': on === n ? (inside ? 'true' : 'page') : null }, words) : h('span', { className: 'shut' }, words), inside);
+    return h('li', { className: `stage ${done ? 'done' : ''} ${kind || (n === next ? 'yours' : '')} ${n === next ? 'next' : ''} ${quiet ? 'ahead' : ''}` }, href ? h('a', { href, onclick: go && ((e) => { e.preventDefault(); go(); }), 'aria-current': on === n ? (inside ? 'true' : 'page') : null }, words) : h('span', { className: 'shut' }, words), inside);
   };
   const sub = (s) => h('li', { className: s.work ? 'work' : s === at ? 'you' : '' }, h('a', { href: link(s.page), 'aria-current': s.page === page ? 'page' : null }, h('span', { 'aria-hidden': 'true' }, s.done ? '✓' : ''), h('span', {}, s.t, !s.done && h('span', { className: 'say' }, s.say))));
   const flow = h('ol', { className: 'flow', 'aria-label': 'This trip, step by step' },
     stage(1, 'Set-up', link('setup'), !at || ready() ? 'Photos, places and marks' : 'Once per trip', { done: ready() || !at }, (on === 1 || !ready() && at) && h('ul', { className: 'subs' }, steps.filter((s) => s.page !== 'ideas' || !ready()).map(sub))),
-    stage(2, 'Themes', ready() ? link('themes') : suits && link('ideas'), themesSay, { done: ready() && S.shortlisted, kind: looking ? 'back' : stuck || ready() && !S.shortlisted ? 'yours' : '' }),
-    stage(3, 'Albums', first && stepLink(first, standing(first).at), !list.length ? 'After your shortlist' : !go ? `${list.length} to go through next` : `${over} of ${list.length} done${yours ? `, ${yours} waiting for you` : ''}`, { done: S.shortlisted && over > 0 && over === list.length, kind: !go ? '' : yours ? 'yours' : making ? 'work' : '', go: !go && ready() && toAlbums }, go && list.length > 0 && h('ul', { className: 'items' }, panelOrder().map(albumItem))),
-    stage(4, 'Upload', list.length && link('upload'), busy ? 'Copying to folders' : copyOut ? `${copyOut} to copy to folders` : sent.length ? `${count(sent.length, 'album')} copied` : free && !S.done.finish ? `${free} to choose from` : 'Once an album has a film', { kind: busy ? 'work' : copyOut && !S.done.finish ? 'yours' : '' }),
-    stage(5, 'Finish', link('finish'), S.done.finish ? "That's a wrap" : "Once they're in Lightroom", { done: !!S.done.finish }));
+    stage(2, 'Themes', themesOpen() && link('themes'), themesSay, { done: themesOpen() && S.shortlisted, kind: stuck || (ready() || mine) && !S.shortlisted ? 'yours' : looking ? 'back' : '' }),
+    stage(3, 'Albums', first && stepLink(first, standing(first).at), !list.length ? 'After your shortlist' : !go ? `${list.length} to go through next` : `${over} of ${list.length} done${yours ? `, ${yours} waiting for you` : ''}`, { done: S.shortlisted && over > 0 && over === list.length, kind: !go ? '' : yours ? 'yours' : making ? 'work' : '', go: !go && themesOpen() && toAlbums }, go && list.length > 0 && h('ul', { className: 'items' }, panelOrder().map(albumItem))),
+    stage(4, 'Upload', list.length && link('upload'), busy ? 'Copying to folders' : copyOut ? `${copyOut} to copy to folders` : sent.length ? `${count(sent.length, 'album')} copied` : free && !S.done.finish ? `${free} to choose from` : 'Once an album has a film', { kind: busy ? 'work' : copyOut && !S.done.finish ? 'yours' : '', quiet: !free && !sent.length }),
+    stage(5, 'Finish', link('finish'), S.done.finish ? "That's a wrap" : "Once they're in Lightroom", { done: over_, quiet: !over_ && !wrap }));
+  flow.style.setProperty('--beat', `-${Date.now() % 2400}ms`); // the panel is drawn again often, and the pulse carries on where it was
   flow.style.setProperty('--albums', list.length);
   return flow;
 }
