@@ -11,6 +11,7 @@ export function openDb(file = paths.db()): Db {
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');
+  const before = !!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'film_kept'").get() && !db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'film_aside'").get();
   db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
   if (!db.prepare("SELECT 1 FROM pragma_table_info('film_queue') WHERE name = 'looks'").get()) db.exec("ALTER TABLE film_queue ADD COLUMN looks TEXT NOT NULL DEFAULT '[]'"); // from before it held whole albums
   if (!db.prepare("SELECT 1 FROM pragma_table_info('film_queue') WHERE name = 'place'").get()) db.exec('ALTER TABLE film_queue ADD COLUMN place INTEGER NOT NULL DEFAULT 0; ALTER TABLE film_queue ADD COLUMN togo INTEGER NOT NULL DEFAULT 0; UPDATE film_queue SET place = id'); // from before its order could be changed
@@ -21,7 +22,21 @@ export function openDb(file = paths.db()): Db {
   if (!db.prepare("SELECT 1 FROM pragma_table_info('album') WHERE name = 'narrowed'").get()) carryOver(db);
   if (!db.prepare("SELECT 1 FROM pragma_table_info('album') WHERE name = 'final'").get()) db.exec('ALTER TABLE album ADD COLUMN final INTEGER NOT NULL DEFAULT 0; UPDATE album SET final = upload'); // from before you finalized albums. One with a film waits for that, unless you chose it to upload
   db.exec('DROP TABLE IF EXISTS album_removed'); // from before albums started empty; it would block putting an album back
+  if (before) recall(db);
   return db;
+}
+
+/**
+ * From before films you took off a shortlist were remembered. Their pictures are still there: a film that is on most of an album's photos,
+ * leaving out the photos every film was tried on, was made for the whole album, so you had shortlisted it.
+ */
+function recall(db: Db): void {
+  db.transaction(() => db.exec(`WITH few AS (SELECT s.id shot, s.lead_id photo FROM shot s WHERE s.id NOT IN (SELECT shot_id FROM film_photo)
+      AND (SELECT COUNT(*) FROM film_render r WHERE r.photo_id = s.lead_id) BETWEEN 1 AND (SELECT COUNT(*) FROM look) / 4),
+    mine AS (SELECT a.proposal_id, f.photo FROM album a JOIN album_shot x ON x.album_id = a.id JOIN few f ON f.shot = x.shot_id)
+    INSERT OR IGNORE INTO film_aside (proposal_id, look_id, at) SELECT m.proposal_id, l.id, 0 FROM mine m JOIN film_render r ON r.photo_id = m.photo AND r.problem = '' JOIN look l ON l.id = r.look_id
+      WHERE NOT EXISTS (SELECT 1 FROM film_kept k WHERE k.proposal_id = m.proposal_id AND k.look_id = l.id)
+      GROUP BY m.proposal_id, l.id HAVING COUNT(*) * 2 > (SELECT COUNT(*) FROM mine n WHERE n.proposal_id = m.proposal_id)`)).immediate();
 }
 
 /**

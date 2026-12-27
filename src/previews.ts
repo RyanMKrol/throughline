@@ -78,10 +78,19 @@ export const lacks = (p: { done: string[]; failed: string[] }, looks: LookRow[])
 /** The films to see the whole album in: the shortlist, and the album's own film when it is in the pack. */
 export function wholeLooks(db: Db, proposal: number, film: string, looks = looksFound(db)): string[] {
   const kept = new Set((db.prepare('SELECT look_id FROM film_kept WHERE proposal_id = ?').all(proposal) as { look_id: string }[]).map((r) => r.look_id));
-  return looks.filter((l) => kept.has(l.id) || l.name === film || `${l.name} (${l.grp})` === film).map((l) => l.id);
+  return looks.filter((l) => kept.has(l.id) || named(l, film)).map((l) => l.id);
 }
-/** The whole album in those films. Photos added later are simply not made yet. */
-export const wholeState = (db: Db, chosen: number[], shots: Map<number, Shot>, looks: string[]) => ({ looks, photos: made(db, looks.length ? chosen : [], shots, new Set(looks)) });
+const named = (l: LookRow, film: string) => l.name === film || `${l.name} (${l.grp})` === film;
+/** The films you took off an album's shortlist, or had as its film before, latest first. One that is back on it, or is its film again, is not among them. */
+export function setAside(db: Db, proposal: number, film: string, looks = looksFound(db)): string[] {
+  const now = wholeLooks(db, proposal, film, looks), known = new Set(looks.map((l) => l.id));
+  return (db.prepare('SELECT look_id id FROM film_aside WHERE proposal_id = ? ORDER BY at DESC, look_id').all(proposal) as { id: string }[]).map((r) => r.id).filter((l) => known.has(l) && !now.includes(l));
+}
+const putAside = (db: Db, proposal: number, look: string) => db.prepare('INSERT INTO film_aside (proposal_id, look_id, at) VALUES (?,?, (SELECT COALESCE(MAX(at), 0) + 1 FROM film_aside WHERE proposal_id = ?)) ON CONFLICT DO UPDATE SET at = excluded.at').run(proposal, look, proposal);
+/** The album gets another film. The one it had stays at hand, also when it was never on the shortlist. */
+export function filmLeft(db: Db, proposal: number, film: string): void { const l = film && looksFound(db).find((x) => named(x, film)); if (l) putAside(db, proposal, l.id); }
+/** The whole album in those films, and what there is of it in the ones set aside. Photos added later are simply not made yet. */
+export const wholeState = (db: Db, chosen: number[], shots: Map<number, Shot>, looks: string[], aside: string[] = []) => ({ looks, photos: made(db, looks.length || aside.length ? chosen : [], shots, new Set([...looks, ...aside])) });
 
 /** How many pictures there are of these photos in these films. */
 const pictures = (db: Db, shots: number[], looks: string[], only = '') => !shots.length || !looks.length ? 0 : (db.prepare(`SELECT COUNT(DISTINCT s.id || ' ' || r.look_id) n FROM shot s JOIN film_render r ON r.photo_id = s.lead_id WHERE s.id IN (${shots.map(() => '?').join()}) AND r.look_id IN (${looks.map(() => '?').join()}) ${only}`).get(...shots, ...looks) as { n: number }).n;
@@ -101,10 +110,13 @@ export function setFilmPhotos(db: Db, proposal: number, chosen: number[], want: 
   })();
 }
 
+/** Puts a film on the shortlist, or takes it off. Its pictures stay either way. */
 export function keepFilm(db: Db, proposal: number, look: string, keep: boolean): void {
   if (!db.prepare('SELECT 1 FROM look WHERE id = ?').get(look)) throw new Refused('That film is no longer in your pack.');
-  if (keep) db.prepare('INSERT OR IGNORE INTO film_kept (proposal_id, look_id) VALUES (?,?)').run(proposal, look);
-  else db.prepare('DELETE FROM film_kept WHERE proposal_id = ? AND look_id = ?').run(proposal, look);
+  db.transaction(() => {
+    if (keep) { db.prepare('INSERT OR IGNORE INTO film_kept (proposal_id, look_id) VALUES (?,?)').run(proposal, look); db.prepare('DELETE FROM film_aside WHERE proposal_id = ? AND look_id = ?').run(proposal, look); }
+    else if (db.prepare('DELETE FROM film_kept WHERE proposal_id = ? AND look_id = ?').run(proposal, look).changes) putAside(db, proposal, look);
+  })();
 }
 
 export const isSetUp = () => existsSync(catalogPath());

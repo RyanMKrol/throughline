@@ -41,6 +41,8 @@ test('finish: not before every chosen photo is copied out, as the album stands n
   act(db, { do: 'upload', album: t.album, on: false }, rev(db)); const p = await planFinish(db, t.run()); assert.equal(p.problem, undefined); assert.ok(p.lines.some((l) => /never copied to a folder: Album of waits/.test(l))); act(db, { do: 'undo' }, rev(db));
   await t.copy(); assert.equal((await planFinish(db, t.run())).problem, undefined);
   act(db, { do: 'add', album: t.album, shot: t.shots[2].id }, rev(db)); assert.match((await planFinish(db, t.run())).problem!, /changed since/);
+  // Another film leaves the copied photos as they are, but the recipe beside them names it. Copying again puts that right.
+  await t.copy(); act(db, { do: 'film', album: t.album, film: 'Another film' }, rev(db)); assert.match((await planFinish(db, t.run())).problem!, /changed since/); await t.copy(); assert.equal((await planFinish(db, t.run())).problem, undefined);
   assert.deepEqual(binned, []); assert.ok(existsSync(join(t.folder, 'F0.jpg')));
   // Moved, then stopped before it was written down: running it again just finishes.
   await t.copy(); await bin.move([t.folder]); await finishTrip(db, log, t.id, false); assert.ok(stagesDone(t.run()).finish); assert.equal(binned.length, 1);
