@@ -90,11 +90,11 @@ export function next(db: Db, r: Run): { command: string; words: string } {
   const done = stagesDone(r), marked = (db.prepare('SELECT COUNT(*) n FROM run_shot x JOIN taste t ON t.shot_id = x.shot_id WHERE x.run_id = ? AND t.mark IS NOT NULL').get(r.id) as { n: number }).n;
   const unsure = (db.prepare('SELECT COUNT(*) n FROM outing WHERE run_id = ? AND confirmed = 0').get(r.id) as { n: number }).n;
   if (!done.look) return { command: 'look --go', words: 'let Claude look at the photos' };
+  const g = gate(db, r.id), own = `write ${n(g.need - g.have, 'theme')} of your own`;
   if (!done.suggest) return marked < config.taste.minMarks
     ? { command: `serve, then mark photos (${marked} marked so far${unsure ? `, ${n(unsure, 'place')} to confirm` : ''})`, words: unsure ? 'check the places, then mark some photos' : 'mark some photos' }
-    : { command: 'suggest --go', words: 'get album ideas' };
-  const g = gate(db, r.id);
-  if (g.hidden) return g.have < g.need ? { command: `serve, then write your own themes (${g.have} of ${g.need})`, words: `write ${n(g.need - g.have, 'theme')} of your own` } : { command: "serve, then see Claude's themes", words: "see Claude's themes" };
+    : { command: 'suggest --go', words: unsure ? 'check the places' : g.have < g.need ? own : done.held ? 'let Claude carry on with its themes' : "wait for Claude's themes" };
+  if (g.hidden) return { command: `serve, then write your own themes (${g.have} of ${g.need})`, words: own };
   const [picked, chosen, filmed, upload] = (['', ' AND a.id IN (SELECT album_id FROM album_shot)', " AND a.film != '' AND a.id IN (SELECT album_id FROM album_shot)", ' AND a.upload = 1'] as const).map((and) => (db.prepare(`SELECT COUNT(*) n FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ?${and}`).get(r.id) as { n: number }).n);
   if (picked && !chosen && !shortlisted(db, r.id)) return { command: 'serve, then finish your shortlist of themes', words: 'finish your shortlist of themes' };
   if (picked && !chosen) return { command: 'serve, then choose photos for your albums', words: 'choose photos for your albums' };
