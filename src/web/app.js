@@ -999,13 +999,21 @@ const shortlisted = (p) => filmsMade(p).filter((l) => p.album.previews.kept.incl
 /** A kind of film in plain words: "RNI FILMS 5 BW - Pro" is "Black and white". */
 const kindName = (grp) => { const short = grp.replace(/^RNI\s+(All\s+)?Films\s*\d*/i, '').replace(/\bPro\b/i, '').replace(/^[\s–-]+|[\s–-]+$/g, ''); return /^BW$/i.test(short) ? 'Black and white' : short || grp; };
 let filmGroup = '';
-/** Every film on the album's three photos, in the pack's own order. None is marked as better than another. */
+let filmOrder = null; // the order the films are in for this visit: { album, ids }
+/** These films in an order made up for this visit, so that no film gains from always coming first. One that is made meanwhile goes after the others, so nothing you are looking at changes places. */
+function shuffled(p, made) {
+  if (filmOrder?.album !== p.id) filmOrder = { album: p.id, ids: [] };
+  const { ids } = filmOrder, from = ids.length; ids.push(...made.map((l) => l.id).filter((id) => !ids.includes(id)));
+  for (let i = ids.length - 1; i > from; i--) { const j = from + Math.floor(Math.random() * (i - from + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
+  return [...made].sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+}
+/** Every film on the album's three photos. The kinds are in the pack's own order, and the films of each are shuffled. None is marked as better than another. */
 function filmsPage() {
   const p = album_();
   if (!p) return location.replace(link('home'));
-  const v = p.album.previews, live = filmJob(p) && making_(), made = filmsMade(p), groups = [...new Set(made.map((l) => l.grp))];
+  const v = p.album.previews, live = filmJob(p) && making_(), made = filmsMade(p), mixed = shuffled(p, made), groups = [...new Set(made.map((l) => l.grp))];
   if (!groups.includes(filmGroup)) filmGroup = '';
-  const list = groups.flatMap((g) => (!filmGroup || g === filmGroup ? made.filter((l) => l.grp === g) : []));
+  const list = groups.flatMap((g) => (!filmGroup || g === filmGroup ? mixed.filter((l) => l.grp === g) : []));
   const bad = v.photos.reduce((n, x) => n + x.failed.length, 0), pick = picking(p);
   show(filmPanel(p, p.album), bad > 0 && !live && h('p', { className: 'warn' }, `Lightroom could not do ${count(bad, 'preview')}.`), filmNamed(p, p.album),
     made.length > 0 && !pick && [h('p', { className: 'quiet' }, 'Shortlist the ones you like, and they go on the whole album by themselves. Press one to see it large.'), h('div', { className: 'row tools' }, sizeTool(),
@@ -1030,8 +1038,12 @@ function filmWall(p, list) {
       h('div', { className: 'kindbar' }, h('div', {}, h('h2', {}, kindName(g)), h('span', { className: 'quiet nth' }, `1 of ${films.length}`), next && h('button', { className: 'small', onclick: () => goToKind(next) }, `Next: ${kindName(next)}`))),
       films.map((l) => filmCard(p, l, list))); }));
 }
-/** Puts the start of a kind of film right under the controls. Its name is pinned there, so it can't be scrolled to itself. */
-function goToKind(g) { scrollBy({ top: document.querySelector(`.kind[data-kind="${CSS.escape(g)}"]`).getBoundingClientRect().top - document.querySelector('.tools').getBoundingClientRect().bottom + 1, behavior: 'instant' }); markKind(); }
+/** Puts the start of a kind of film right under the controls. Its name is pinned there, so it can't be scrolled to itself. From the top of the page it takes two goes, because the controls only move up to their place on the way. */
+function goToKind(g) {
+  const kind = document.querySelector(`.kind[data-kind="${CSS.escape(g)}"]`), tools = document.querySelector('.tools');
+  for (let i = 0; i < 2; i++) scrollBy({ top: kind.getBoundingClientRect().top - tools.getBoundingClientRect().bottom + 1, behavior: 'instant' });
+  markKind();
+}
 /** The kinds of film, down the right of the page, to jump to. Where the photos leave no room for it, it folds into a button. */
 function outline(groups, made) {
   const go = (g) => { const box = document.querySelector('.outline'); if (box.classList.contains('over')) box.open = false; goToKind(g); };
@@ -1091,8 +1103,13 @@ function filmAt() {
   return { film: x.dataset.at, part: (mid - r.top) / r.height };
 }
 function goToFilm(at) { const x = at && document.querySelector(`.filmwall [data-at="${at.film}"]`); if (x) { const r = x.getBoundingClientRect(); scrollBy({ top: r.top + at.part * r.height - middle(), behavior: 'instant' }); } }
-addEventListener('pagehide', () => { try { sessionStorage.setItem('film-at', JSON.stringify({ hash: location.hash, at: filmAt() })); } catch { /* private window */ } });
-function backToFilm() { try { const was = JSON.parse(sessionStorage.getItem('film-at')); if (was?.hash === location.hash && performance.getEntriesByType('navigation')[0]?.type === 'reload') goToFilm(was.at); } catch { /* nothing kept */ } }
+/** Shuffled again, the films above the one you were at may be new to you, so you come back to the start of its kind. */
+function goToKindOf(at) { const l = at && S.looks.find((x) => x.id === at.film); if (l && document.querySelector(`.kind[data-kind="${CSS.escape(l.grp)}"]`)) goToKind(l.grp); }
+// When the page loads itself again for an update, that is no new visit, and the films stay in their order. When you load it again, they are shuffled.
+let updating = false;
+const loadAgain = () => { updating = true; location.reload(); };
+addEventListener('pagehide', () => { try { sessionStorage.setItem('film-at', JSON.stringify({ hash: location.hash, at: filmAt(), order: updating ? filmOrder : null })); } catch { /* private window */ } });
+function lastSpot() { try { const was = JSON.parse(sessionStorage.getItem('film-at')); return was?.hash === location.hash && performance.getEntriesByType('navigation')[0]?.type === 'reload' ? was : null; } catch { return null; } }
 /** A photo with a film on it, and under the same frame the photo without, so that swapping them moves nothing and loads nothing. */
 function filmImg(x, look, name, size = 900) {
   const one = (l, alt, className) => h('img', { src: filmSrc(x.photo, l, size), loading: 'lazy', decoding: 'sync', alt: `${alt}, ${info(x.shot).name}`, className });
@@ -1579,6 +1596,7 @@ function draw() {
   if (!PAGES[at][1]) return location.replace(landing(at));
   // Redrawing must not lose your place: keep the scroll of the page and of each photo strip, and the focus.
   const y = scrollY, kept = new Map([...document.querySelectorAll('[data-keep]')].map((x) => [x.dataset.keep, x.scrollLeft])), buttons = 'button, input, select, textarea, a', on = document.activeElement, part = on?.closest('#side, #top, main, #bar'), focus = part ? [...part.querySelectorAll(buttons)].indexOf(on) : -1, caret = (on?.id === 'idea' || on?.dataset?.name) && [on.selectionStart, on.selectionEnd], box = () => (on.id === 'idea' ? $('idea') : document.querySelector(`[data-name="${on.dataset.name}"]`));
+  const spot = draw.at === location.hash && document.querySelector('.filmwall') && pinned() ? filmAt() : null; // films made since may come in above the one you are at
   if (draw.at !== location.hash) main.style.minHeight = '';
   frameUp();
   main.className = ALBUM[at] || at === 'upload' ? 'full' : '';
@@ -1588,22 +1606,25 @@ function draw() {
   if (film && !asks) wayOn(film);
   if (draw.at === location.hash) {
     document.querySelectorAll('[data-keep]').forEach((x) => { x.scrollTo({ left: kept.get(x.dataset.keep) ?? 0, behavior: 'instant' }); });
-    scrollTo(0, y); (caret ? box() : part?.querySelectorAll(buttons)[focus])?.focus({ preventScroll: true });
+    scrollTo(0, y); goToFilm(spot); (caret ? box() : part?.querySelectorAll(buttons)[focus])?.focus({ preventScroll: true });
     if (caret) box()?.setSelectionRange(...caret);
   } else scrollTo(0, 0);
   draw.at = location.hash;
 }
-let filmSpot = null; // where you were among all the films, for when you come back from the shortlist
+let filmSpot = null; // where you were among all the films, for when you come back
 addEventListener('hashchange', async () => {
   const came = draw.at?.match(/^#(?:films|whole)\/\d+\/(\d+)\/upload$/)?.[1];
   if (draw.at?.startsWith('#films/')) filmSpot = { hash: draw.at, at: filmAt() };
+  // Going to your shortlist and back is one visit. Anywhere else ends it, and next time the films are shuffled again.
+  const { page, id } = where(), same = onFilms(page) && filmOrder?.album === id; if (!same) filmOrder = null;
   takeFilms(false); trying = null; drawer = false; $('jobs').close(); $('sure').close(); $('naming').close();
   if (where().from === 'upload' && where().page === 'whole') wholeSide = true; // to see them all at once
   await load(); await openFilms(); draw();
-  if (filmSpot?.hash === location.hash) goToFilm(filmSpot.at);
+  if (filmSpot?.hash === location.hash) (same ? goToFilm : goToKindOf)(filmSpot.at);
   if (came && where().page === 'upload') $(`pick-${came}`)?.closest('section').scrollIntoView({ block: 'center', behavior: 'instant' }); // back at the album whose film you changed
 });
-load().then(openFilms).then(() => { draw(); backToFilm(); }, () => { main.textContent = 'The tool is not running. Start it with: npm run albums -- serve'; });
+const last = lastSpot(); filmOrder = last?.order ?? null;
+load().then(openFilms).then(() => { draw(); (last?.order ? goToFilm : goToKindOf)(last?.at); }, () => { main.textContent = 'The tool is not running. Start it with: npm run albums -- serve'; });
 
 // ---- updates ----
 // The tool updates itself. An open page loads again by itself when you come back to it, and offers to before that.
@@ -1616,6 +1637,6 @@ async function checkVersion() {
   } catch { /* restarting, or stopped */ }
 }
 const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '') || $('big').open || $('jobs').open || $('sure').open || $('naming').open;
-$('fresh').addEventListener('click', () => location.reload());
-document.addEventListener('visibilitychange', async () => { if (document.hidden) return; await checkVersion(); if (!$('fresh').hidden && !typing()) location.reload(); });
+$('fresh').addEventListener('click', loadAgain);
+document.addEventListener('visibilitychange', async () => { if (document.hidden) return; await checkVersion(); if (!$('fresh').hidden && !typing()) loadAgain(); });
 checkVersion(); setInterval(checkVersion, 30_000);
