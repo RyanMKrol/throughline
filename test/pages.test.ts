@@ -65,7 +65,19 @@ test('films pages: nothing covers anything else, at any width, size or place on 
     assert.equal(await page.locator("#side").isVisible(), panel === "on", `${name} at ${width}`);
     for (const place of [0, 1]) wrong.push(...(await page.evaluate(`(${CHECK})([0, ${place}, ${width < 900 && panel === 'on'}])`) as string[]).map((f) => `${name}, ${width} wide, panel ${panel}, scrolled ${place}: ${f}`));
   }
-  await page.evaluate("localStorage.setItem('panel', 'on')"); await page.reload();
+  // The chat, beside the page or below it. The page and the chat leave each other alone, and what is typed stays there on another page.
+  await page.evaluate("localStorage.setItem('panel', 'on'); localStorage.setItem('chat', 'on')");
+  for (const said of [false, true]) {
+    if (said) db.prepare("INSERT INTO chat (run_id, who, text, show) VALUES (?, 'you', 'Which one?', '{}'), (?, 'claude', ?, ?)").run(run, run, 'Try this one. '.repeat(60), JSON.stringify({ films: [{ album: proposal, look: 'Slide3' }], photos: shots.map((s) => s.id), albums: [] }));
+    for (const name of said ? ['themes', 'album', 'films', 'whole', 'upload'] : ['films']) for (const width of said ? [390, 820, 1000, 1530] : [390, 1300, 2200]) {
+      await page.setViewportSize({ width, height: 900 }); await page.goto(`${at}#${name}/${run}/${proposal}`); await page.reload(); await page.waitForSelector(said ? '.claude-said' : '.openers button'); assert.equal(await page.locator('#side').isVisible(), width > 1240, `the panel at ${width}`);
+      for (const place of [0, 1]) wrong.push(...(await page.evaluate(`(${CHECK})([0, ${place}])`) as string[]).map((f) => `${name} with the chat, ${width} wide, scrolled ${place}: ${f}`));
+    }
+  }
+  await page.setViewportSize({ width: 1530, height: 900 }); await page.goto(`${at}#upload/${run}`); await page.locator('#say').fill('half a thou'); await page.locator('.hint').click(); await page.locator('[data-look="Slide3"].found-it').waitFor(); assert.equal(await page.locator('#say').inputValue(), 'half a thou');
+  await page.getByRole('button', { name: 'Close the chat' }).click(); assert.equal(await page.locator('#chat').isVisible(), false); await page.locator('.asks').click(); assert.equal(await page.locator('#say').inputValue(), 'half a thou');
+  await page.getByRole('button', { name: 'Start over' }).click(); await page.locator('.openers').waitFor(); await page.getByRole('button', { name: 'Undo' }).last().click(); await page.locator('.claude-said').waitFor();
+  await page.evaluate("localStorage.setItem('chat', 'off')"); await page.reload();
   assert.equal(wrong.join('\n'), '');
 
   // Once an album has its film, the way on is in sight, and only albums you choose are to be copied.
@@ -508,15 +520,16 @@ const CHECK = `async ([size, place, over, sheet]) => {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const out = [], box = (x) => x.getBoundingClientRect(), name = (x) => x.id || x.innerText?.split('\\n')[0] || x.className, meet = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
   const seen = (x) => x.checkVisibility() && (!x.closest('details:not([open])') || x.matches('summary'));
-  for (const x of document.querySelectorAll(sheet ? '#jobs :is(a, button, summary)' : over ? '#side :is(a, button)' : '#side :is(a, button), #top :is(a, button), .tools :is(button, a, select, input, #kept), .outline.over summary, .outline button, .kindbar button, .rows .head button, #bar :is(a, button)')) {
+  for (const x of document.querySelectorAll(sheet ? '#jobs :is(a, button, summary)' : over ? '#side :is(a, button)' : '#side :is(a, button), #chat :is(a, button, textarea), #top :is(a, button), .tools :is(button, a, select, input, #kept), .outline.over summary, .outline button, .kindbar button, .rows .head button, #bar :is(a, button)')) {
     if (!seen(x)) continue;
     if (sheet) x.scrollIntoView({ block: 'nearest', behavior: 'instant' }); // all jobs scrolls by itself
     const r = box(x);
     if (x.closest('#side') && r.bottom > innerHeight) continue; // the panel scrolls
     if (x.closest('.tools') && getComputedStyle(x.closest('.tools')).position === 'static' && r.top < box(document.getElementById('top')).bottom) continue; // in a narrow window the controls scroll away
+    const chat = document.getElementById('chat'); if (innerWidth <= 900 && !chat.hidden && x.closest('main') && r.bottom > Math.min(box(chat).top, box(document.getElementById('bar')).top || innerHeight)) continue; // below the chat, or the bar above it, until you scroll
     const foot = document.getElementById('bar'); if (x.closest('.kindbar') && (r.top < box(document.querySelector('.tools')).bottom || r.bottom > (foot.hidden ? innerHeight : box(foot).top))) continue; // scrolled past, pushed out by the next kind, or still to come
     if (x.closest('.rows') && (r.bottom > (foot.hidden ? innerHeight : box(foot).top) || r.top < Math.max(box(document.querySelector('.tools')).bottom, box(document.getElementById('top')).bottom))) continue; // and the rows do, under the controls
-    if (['#side .items', '#side .flow', '#side #status'].some((q) => { const part = x.closest(q); if (!part) return false; const b = box(part); return r.top < b.top - 1 || r.bottom > b.bottom + 1; })) continue; // and so do its parts
+    if (['#said', '#side .items', '#side .flow', '#side #status'].some((q) => { const part = x.closest(q); if (!part) return false; const b = box(part); return r.top < b.top - 1 || r.bottom > b.bottom + 1; })) continue; // and so do its parts
     if (x.scrollWidth > x.clientWidth + 1 && !x.matches('select')) out.push(name(x) + ' has text cut off');
     if (r.left < 0 || r.right > innerWidth) out.push(name(x) + ' is cut off');
     if (r.top < innerHeight) for (const [px, py] of [[.5, .5], [.1, .2], [.9, .2], [.1, .8], [.9, .8]]) {

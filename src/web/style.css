@@ -15,7 +15,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); }
 @keyframes breathe { to { opacity: .3; } } @media (prefers-reduced-motion: reduce) { .onit::before { animation: none; } }
 /* The side panel: the trip's steps, every album with its own step, and what is being made. The page moves over for it. */
 #side { position: fixed; inset: 0 auto 0 0; width: 320px; overflow-y: auto; overscroll-behavior: contain; z-index: 6; background: var(--side); border-right: 1px solid var(--line); padding: 18px 16px 24px; display: flex; flex-direction: column; gap: 16px; }
-.panelled { --panel: 320px; } #page { margin-left: var(--panel, 0px); container: page / inline-size; }
+.panelled { --panel: 320px; } .chatting { --chat: 360px; } #page { margin-left: var(--panel, 0px); margin-right: var(--chat, 0px); container: page / inline-size; }
 #side > * { flex: none; }
 /* The trip's steps stay where they are: a long list of albums scrolls inside its step, and the status in its own part. A low window scrolls as one. */
 @media (min-height: 640px) { #side { overflow: hidden; } #side > .flow { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; } .stage { flex: none; } .stage:has(.items) { flex: 0 1 auto; min-height: calc(56px + min(2, var(--albums)) * 72px); display: flex; flex-direction: column; } .stage .items { min-height: 0; overflow-y: auto; overscroll-behavior: contain; align-content: start; } #side > #status { flex: 0 1 auto; max-height: 42%; overflow-y: auto; overscroll-behavior: contain; } }
@@ -53,6 +53,17 @@ body { margin: 0; background: var(--bg); color: var(--ink); }
 /* The step you can go on to. Its number has a blue ring that pulses, or stays still if you asked for less motion. */
 .stage.next .num { position: relative; border-color: var(--blue); background: var(--side); color: var(--blue); font-weight: 700; } .stage.next .num::after { content: ''; position: absolute; inset: -2px; border-radius: 50%; box-shadow: 0 0 0 3px var(--blue); opacity: .35; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) { .stage.next .num::after { animation: ripple 2.4s ease-out var(--beat, 0s) infinite; } @keyframes ripple { from { box-shadow: 0 0 0 0 var(--blue); opacity: .75; } 70%, to { box-shadow: 0 0 0 9px var(--blue); opacity: 0; } } }
+/* The chat, beside the page. The page moves over for it, and in a narrow window up. */
+.asks { gap: 10px; font-weight: 600; } .asks i { width: 17px; height: 13px; border: 2px solid currentColor; border-radius: 5px; position: relative; } .asks i::after { content: ''; position: absolute; left: 2px; top: 9px; border: 3px solid transparent; border-top-color: currentColor; border-left-color: currentColor; } .asks[aria-expanded=true] { background: var(--sink); } .asks.unread { border-color: var(--blue); color: var(--blue); } .asks .say { margin-left: auto; color: inherit; } #nav .asks { min-height: 32px; padding: 3px 12px; font-size: .875rem; }
+#chat { position: fixed; inset: 0 0 0 auto; width: 360px; z-index: 6; background: var(--side); border-left: 1px solid var(--line); display: flex; flex-direction: column; } #chat p { margin: 0; }
+#chat > .head { display: flex; align-items: center; gap: 8px; padding: 16px 16px 12px; border-bottom: 1px solid var(--line); } #chat > .head h2 { font-size: 1.4rem; margin-right: auto; } #chat > .head button { min-height: 32px; padding-block: 3px; }
+#said { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 16px; display: flex; flex-direction: column; gap: 18px; } #said:focus-visible { outline-offset: -3px; } #said > * { flex: none; }
+.mine-said { align-self: flex-end; max-width: 88%; display: grid; gap: 6px; justify-items: end; } .mine-said > p { padding: 9px 13px; border-radius: 14px 14px 4px 14px; background: var(--ink); color: var(--bg); white-space: pre-line; overflow-wrap: anywhere; } .mine-said .row { justify-content: flex-end; }
+.claude-said { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; overflow-wrap: anywhere; } .claude-said .btn { min-height: 34px; padding: 4px 12px; color: var(--ink); } .claude-said .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 5px; } .claude-said .thumbs img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; } #said button.small { min-height: 32px; padding: 3px 12px; }
+#chat .hint { margin: 0; display: grid; gap: 7px; padding: 8px 8px 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: inherit; text-decoration: none; } #chat .hint:hover { border-color: var(--soft); } .hint .shots { display: flex; gap: 3px; } .hint .pic { aspect-ratio: var(--r); } .hint .pic img { object-fit: cover; object-position: var(--at); border-radius: 3px; } .hint strong { display: block; line-height: 1.3; }
+.hello { display: grid; gap: 10px; } .hello .big { font: 750 1.9rem/1.05 Headline, system-ui, sans-serif; letter-spacing: -.02em; } .openers { display: grid; gap: 8px; margin-top: 8px; } .openers button { text-align: left; border-radius: 12px; padding: 10px 14px; }
+#chat form { padding: 12px 16px 16px; border-top: 1px solid var(--line); display: grid; gap: 8px; } #chat form .row { justify-content: space-between; } #chat textarea { min-height: 62px; max-height: 30vh; resize: none; field-sizing: content; }
+.filmwall .found-it .shots { outline: 4px solid var(--blue); outline-offset: 3px; }
 /* The top of the page: an album's name and its steps. */
 #top { position: sticky; top: 0; z-index: 5; display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 8px 24px; background: var(--bg); border-bottom: 1px solid var(--line); }
 #nav { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: center; min-width: 0; flex: 1; } #nav h1 { font-size: 1.3rem; margin: 0; flex: 0 1 auto; min-width: 0; max-width: 100%; }
@@ -60,9 +71,11 @@ body { margin: 0; background: var(--bg); color: var(--ink); }
 .five span { width: 26px; height: 26px; flex: none; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; font-size: .8125rem; } .five .done span { background: var(--sink); color: var(--ink); } .five div { cursor: default; } .five div span { border-style: dashed; } .five .work { color: var(--gold); } .five .work span { border-color: var(--gold); } .five a[aria-current] { background: var(--sink); color: var(--ink); font-weight: 600; } .five a[aria-current] span { background: var(--red); border-color: var(--red); color: var(--on-red); font-weight: 700; } .five a:focus-visible { outline-offset: -3px; }
 /* Where they don't fit in a line, each has its name under its number, so none is cut off. */
 @container page (max-width: 920px) {
-  #nav h1 { flex-basis: 100%; } #nav h1:has(+ .rename) { flex-basis: calc(100% - 90px); } #nav:has(h1) #unfold { order: -2; } #nav:has(h1) #jobsay { order: -1; }
+  #nav h1 { flex-basis: 100%; } #nav h1:has(+ .rename) { flex-basis: calc(100% - 90px); } #nav:has(h1) #unfold { order: -2; } #nav:has(h1) :is(#jobsay, .asks) { order: -1; }
   .five { flex: 1 0 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); overflow: visible; } .five :is(a, div) { flex-direction: column; justify-content: flex-start; gap: 3px; height: 100%; padding: 6px 4px; border-radius: 8px; font-size: .8125rem; line-height: 1.2; white-space: normal; text-align: center; }
 }
+/* With the panel hidden, the chat's button is up there too, and the steps need a row of their own sooner. */
+@container page (max-width: 1180px) { #nav:has(.asks):has(h1) { h1 { flex-basis: 100%; } h1:has(+ .rename) { flex-basis: calc(100% - 90px); } #unfold { order: -2; } :is(#jobsay, .asks) { order: -1; } } }
 #fresh { flex: none; } #jobsay { margin-left: auto; color: var(--soft); font-variant-numeric: tabular-nums; }
 main p a { color: var(--red-ink); }
 main { max-width: 1120px; margin: 0 auto; padding: 28px 24px 120px; outline: none; }
@@ -133,7 +146,7 @@ img { display: block; background: var(--sink); }
 /* marking */
 .enough { margin: 18px 0; }
 /* Marking fits the window. The photo gets the room that is left, the same for every photo, so the buttons stay where they are. */
-main:has(> .mark) { height: calc(100dvh - var(--top, 0px)); min-height: 520px; padding-bottom: 20px; display: flex; flex-direction: column; } main:has(> .mark) > * { flex: none; }
+main:has(> .mark) { height: calc(100dvh - var(--top, 0px) - var(--under, 0px)); min-height: 520px; padding-bottom: 20px; display: flex; flex-direction: column; } main:has(> .mark) > * { flex: none; }
 main > .mark { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 14px; } .mark > * { flex: none; }
 .canvas { flex: 1 1 0; min-height: 0; width: 100%; } .canvas img { display: block; width: 100%; height: 100%; object-fit: contain; background: none; }
 .mark .turns { width: min(470px, 100%); display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; text-align: center; font-variant-numeric: tabular-nums; }
@@ -285,8 +298,8 @@ details > summary { cursor: pointer; padding: 8px 0; color: var(--red-ink); widt
 .section > summary { font-weight: 600; }
 input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--red); }
 
-#bar { position: fixed; inset: auto 0 0 var(--panel, 0px); padding: 10px 24px; background: var(--card); border-top: 1px solid var(--line); display: flex; gap: 12px; justify-content: space-between; align-items: center; z-index: 4; }
-#toast { position: fixed; left: calc(50% + var(--panel, 0px) / 2); bottom: 76px; transform: translateX(-50%); width: max-content; max-width: min(560px, 92vw - var(--panel, 0px)); z-index: 9; } body:has(#bar:not([hidden])) #toast { left: calc(var(--panel, 0px) + 24px); transform: none; } /* clear of a theme's buttons, which come right under it as you go through them */
+#bar { position: fixed; inset: auto var(--chat, 0px) var(--under, 0px) var(--panel, 0px); padding: 10px 24px; background: var(--card); border-top: 1px solid var(--line); display: flex; gap: 12px; justify-content: space-between; align-items: center; z-index: 4; }
+#toast { position: fixed; left: calc(50% + var(--panel, 0px) / 2 - var(--chat, 0px) / 2); bottom: calc(76px + var(--under, 0px)); transform: translateX(-50%); width: max-content; max-width: min(560px, 92vw - var(--panel, 0px) - var(--chat, 0px)); z-index: 9; } body:has(#bar:not([hidden])) #toast { left: calc(var(--panel, 0px) + 24px); transform: none; } /* clear of a theme's buttons, which come right under it as you go through them */
 #toast button { background: none; border-color: currentColor; color: inherit; min-height: 32px; padding: 3px 12px; }
 #toast p { background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 8px; margin: 0; }
 dialog { border: 0; padding: 0; background: #0d0c0b; color: #f1ede7; max-width: 100vw; max-height: 100vh; width: 100vw; height: 100vh; color-scheme: dark; }
@@ -333,13 +346,14 @@ aside .job { gap: 7px; } aside .job + .job, .filmsready + .job { border-top: 1px
 @container page (max-width: 560px) { .removed li { grid-template-columns: minmax(0, 1fr) auto; } .removed .thumbs { grid-column: 1 / -1; max-width: 240px; } }
 @container page (max-width: 860px) { .one { grid-template-columns: minmax(0, 1fr); } .spread { grid-template-columns: minmax(0, 1fr); gap: 12px; } .post { max-width: 540px; } }
 /* In a narrow window the panel lies over the page. */
-@media (max-width: 900px) { #side { width: min(360px, 100vw); box-shadow: 0 0 40px #0008; } .panelled { --panel: 0px; } }
+@media (max-width: 900px) { #side { width: min(360px, 100vw); box-shadow: 0 0 40px #0008; } .panelled { --panel: 0px; }
+  .chatting { --chat: 0px; --under: 52dvh; } .chatting #page { padding-bottom: var(--under); } .chatting .outline { display: none; } #chat { inset: auto 0 0; width: auto; height: 52dvh; border-left: 0; border-top: 1px solid var(--line); box-shadow: 0 -8px 40px #0004; } #chat > .head { padding-block: 10px 8px; } #chat form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; padding-block: 10px; } #chat form .quiet { display: none; } #chat textarea { min-height: 44px; } }
 @media (max-width: 640px) {
   #top { padding: 8px 16px; } main { padding: 20px 16px 120px; } #bar { padding: 10px 16px; }
   .strip img { height: 112px; }
   .post { margin-inline: -16px; } .reel { border-radius: 0; } .overview { grid-template-columns: repeat(4, 1fr); }
   .one .post { margin-inline: 0; } .filmtabs kbd { display: none; } main:has(.whole) .tools { position: static; margin-inline: -16px; padding-inline: 16px; }
-  .cell { flex-basis: 100%; max-width: none; } .tools label[for=size], #size { display: none; } .filmwall figure, .kindbar > div { width: 100%; } .kind { margin-inline: -16px; padding-inline: 16px; } .kindbar { margin-inline: -16px; padding-inline: 16px; } .outline { display: none; } main:has(.filmwall) .tools { margin-inline: -16px; padding-inline: 16px; } .tools #short { margin-left: 0; } #bar { flex-direction: column; align-items: stretch; gap: 8px; } dialog .shots { flex-direction: column; justify-content: flex-start; overflow-y: auto; } dialog .shots .pic { width: 100%; height: auto; flex: none; } .offswitch kbd { display: none; }
+  .chatting #bar { display: none; } .cell { flex-basis: 100%; max-width: none; } .tools label[for=size], #size { display: none; } .filmwall figure, .kindbar > div { width: 100%; } .kind { margin-inline: -16px; padding-inline: 16px; } .kindbar { margin-inline: -16px; padding-inline: 16px; } .outline { display: none; } main:has(.filmwall) .tools { margin-inline: -16px; padding-inline: 16px; } .tools #short { margin-left: 0; } #bar { flex-direction: column; align-items: stretch; gap: 8px; } dialog .shots { flex-direction: column; justify-content: flex-start; overflow-y: auto; } dialog .shots .pic { width: 100%; height: auto; flex: none; } .offswitch kbd { display: none; }
   .edit { grid-template-columns: 1fr 1fr; gap: 14px 10px; }
 }
 @media (prefers-reduced-motion: no-preference) {

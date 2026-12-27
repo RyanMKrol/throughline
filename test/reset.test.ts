@@ -39,6 +39,7 @@ async function trip(name: string, seed: number, folder = join(home, name)) {
   act(db, { do: 'shape', album, shape: 'portrait' }, rev(db)); act(db, { do: 'crop', album, shot: shots[0].id, at: 0.2 }, rev(db)); setVerdict(db, proposal, 'post', 'lovely');
   for (const t of ['gathered (proposal_id)', 'film_queue (proposal_id)', 'film_early (proposal_id)']) db.prepare(`INSERT INTO ${t} VALUES (?)`).run(proposal);
   db.prepare('INSERT INTO film_photo VALUES (?,?,0)').run(proposal, shots[0].id); db.prepare("INSERT INTO film_kept VALUES (?, 'A')").run(proposal); db.prepare("INSERT INTO film_aside VALUES (?, 'B', 1)").run(proposal); db.prepare("INSERT INTO direction (run_id, text) VALUES (?, 'more')").run(id); db.prepare('INSERT INTO film_ready (run_id) VALUES (?)').run(id); db.prepare("INSERT INTO asked (step, run_id, name) VALUES ('look', ?, ?)").run(id, name);
+  db.prepare("INSERT INTO chat (run_id, who, text) VALUES (?, 'you', 'hello')").run(id); mkdirSync(join(paths.chats(), String(id)), { recursive: true }); writeFileSync(join(paths.chats(), String(id), 'x.json'), '{}');
   for (const { lead } of shots) { for (const f of [rawPath(lead), filmPath(lead, 'base'), filmPath(lead, 'A'), join(paths.copies(), `${lead}-page-360.jpg`), join(paths.copies(), `film-${lead}-A-360.jpg`)]) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, 'x'); } db.prepare("INSERT OR IGNORE INTO film_base VALUES (?, '{}')").run(lead); db.prepare("INSERT OR IGNORE INTO film_render VALUES (?, 'A', '')").run(lead); }
   return { id, name, folder, shots, proposal, album };
 }
@@ -56,7 +57,7 @@ test('reset: the trip goes, with a copy in the Bin, and its photos are untouched
   assert.match(p.lines[0], /alone, with 4 marks, 1 theme and 1 album/); assert.equal(p.again, true); assert.equal(p.problem, undefined);
   await resetTrip(db, log, t.id, false);
   assert.deepEqual(TABLES.filter((x) => n(x)), []); assert.deepEqual(db.pragma('foreign_key_check'), []); assert.deepEqual(seal(t.folder), was);
-  for (const d of [paths.previews(), paths.raw(), paths.films(), paths.copies()]) assert.deepEqual(readdirSync(d), []);
+  for (const d of [paths.previews(), paths.raw(), paths.films(), paths.copies(), paths.chats()]) assert.deepEqual(readdirSync(d), []);
   assert.equal(binned.length, 1); const kept = join(trash, '1'); assert.ok(!existsSync(join(config.home, 'resets')));
   const copy = new Database(join(kept, 'albums.sqlite'), { readonly: true }); assert.equal((copy.prepare("SELECT COUNT(*) n FROM taste WHERE mark = 'yes'").get() as { n: number }).n, 4); copy.close();
   assert.equal(readdirSync(join(kept, 'previews')).length, 4); assert.equal(readdirSync(join(kept, 'raw')).length, 4); assert.equal(readdirSync(join(kept, 'films')).length, 4);
