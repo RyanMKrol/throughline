@@ -38,17 +38,17 @@ export class Early {
   /** Everything this looks after: the three photos of each album, and its shortlist on all of them. The latest album first: that is the one you are likeliest to open next. */
   private list(): Want[] {
     if (!isSetUp()) return [];
-    const looks = looksFound(this.db), out: Want[] = [], whole: Want[] = [], trips = new Map<number, ReturnType<typeof runShots>>(), most = config.lightroom.photos;
+    const looks = looksFound(this.db), out: Want[] = [], whole: (Want & { since: number })[] = [], trips = new Map<number, ReturnType<typeof runShots>>(), most = config.lightroom.photos;
     // The films are only known once the pack has been read. Without a pack there is nothing to make.
     if (!looks.length) { this.scan ??= findLooks().then((l) => { if (l.length) { saveLooks(this.db, l); this.next(); } }, () => {}); return []; }
-    const rows = this.db.prepare(`SELECT a.id, p.id album, p.title, p.run_id trip, a.film, a.narrowed, a.film = '' AND COALESCE(e.off, 0) & 1 = 0 AND COALESCE(e.problem, '') = '' AND NOT EXISTS (SELECT 1 FROM film_queue q WHERE q.proposal_id = p.id AND q.kind = 'three') three,
-      COALESCE(e.off, 0) & 2 = 0 AND NOT EXISTS (SELECT 1 FROM film_queue q WHERE q.proposal_id = p.id AND q.kind = 'whole' AND q.problem <> '') whole FROM album a JOIN proposal p ON p.id = a.proposal_id LEFT JOIN film_early e ON e.proposal_id = p.id ORDER BY a.id DESC`).all() as { id: number; album: number; title: string; trip: number; film: string; narrowed: number; three: number; whole: number }[];
+    const rows = this.db.prepare(`SELECT a.id, p.id album, p.title, p.run_id trip, a.film, a.narrowed, (SELECT MIN(k.rowid) FROM film_kept k WHERE k.proposal_id = p.id) since, a.film = '' AND COALESCE(e.off, 0) & 1 = 0 AND COALESCE(e.problem, '') = '' AND NOT EXISTS (SELECT 1 FROM film_queue q WHERE q.proposal_id = p.id AND q.kind = 'three') three,
+      COALESCE(e.off, 0) & 2 = 0 AND NOT EXISTS (SELECT 1 FROM film_queue q WHERE q.proposal_id = p.id AND q.kind = 'whole' AND q.problem <> '') whole FROM album a JOIN proposal p ON p.id = a.proposal_id LEFT JOIN film_early e ON e.proposal_id = p.id ORDER BY a.id DESC`).all() as { id: number; album: number; title: string; trip: number; film: string; narrowed: number; since: number | null; three: number; whole: number }[];
     for (const r of rows) {
       if (r.trip === this.preparer.hold || stagesDone(getRun(this.db, String(r.trip))).finish) continue;
       if (!trips.has(r.trip)) trips.set(r.trip, runShots(this.db, r.trip));
       const byId = new Map(trips.get(r.trip)!.map((s) => [s.id, s])), chosen = (this.db.prepare('SELECT shot_id FROM album_shot WHERE album_id = ? ORDER BY position').all(r.id) as { shot_id: number }[]).map((x) => x.shot_id);
       const due = chosen.length ? (this.changed.get(r.album) ?? -Infinity) + config.lightroom.settleMs : -Infinity, of = { album: r.album, title: r.title, trip: r.trip, chosen, due };
-      if (r.whole) { const kept = r.narrowed ? wholeLooks(this.db, r.album, r.film, looks) : []; whole.push({ ...of, kind: 'whole', looks: kept, shots: chosen, missing: untried(this.db, chosen, kept), own: true, due: Math.max(due, (this.kept.get(r.album) ?? -Infinity) + config.lightroom.keepMs) }); }
+      if (r.whole) { const kept = r.narrowed ? wholeLooks(this.db, r.album, r.film, looks) : []; whole.push({ ...of, since: r.since ?? Infinity, kind: 'whole', looks: kept, shots: chosen, missing: untried(this.db, chosen, kept), own: true, due: Math.max(due, (this.kept.get(r.album) ?? -Infinity) + config.lightroom.keepMs) }); }
       if (!r.three) continue;
       const stand = standIns(this.db, r.album, byId), short = most - chosen.length - stand.filter((s) => !chosen.includes(s)).length;
       if (short > 0) {
@@ -61,7 +61,7 @@ export class Early {
       const v = filmState(this.db, r.album, chosen, byId, looks), shots = v.photos.map((p) => p.shot);
       if (shots.length) out.push({ ...of, kind: 'three', looks: [], shots, missing: v.status !== 'ready', own: v.photos.some((p) => !p.stand && lacks(p, looks)) });
     }
-    return [...whole, ...out];
+    return [...whole.sort((a, b) => (a.since < b.since ? -1 : a.since > b.since ? 1 : 0)), ...out]; // shortlists in the order you began them, also when several join the queue at once
   }
 
   /** Brings the queue in line with your shortlists: what a whole album lacks joins it, and what nobody wants any more leaves. Called before the queue starts anything. */
@@ -71,7 +71,9 @@ export class Early {
       if (!q) { if (w.missing && settled(w) && !this.problem) this.queue.whole(w.album, w.looks); continue; }
       if (this.queue.making(w.album, 'whole')) {
         // A film taken off costs a few seconds, less than starting again. Only when nothing else is left to make does it stop.
-        if (untried(this.db, w.chosen, q.looks.filter((l) => !w.looks.includes(l))) && !untried(this.db, w.chosen, left)) this.queue.again();
+        const on = this.lightroom.current?.looks ?? [];
+        if (untried(this.db, w.chosen, on.filter((l) => !w.looks.includes(l))) && !untried(this.db, w.chosen, on.filter((l) => w.looks.includes(l)))) this.queue.again();
+        else if (w.missing && !same(q.looks, w.looks)) this.queue.whole(w.album, w.looks); // films you added meanwhile
         continue;
       }
       const want = w.missing ? w.looks : left; // nothing new to try: what you asked to try again

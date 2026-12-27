@@ -336,6 +336,29 @@ test('early: a film you shortlist goes on the whole album by itself, ahead of ot
   for (const id of [T, C]) act(db, { do: 'unpick', album: album(id).id }, rev(db)); act(db, { do: 'remove', album: album(A).id, shot: shots[9] }, rev(db)); db.exec("DELETE FROM film_queue; DELETE FROM film_kept; DELETE FROM look WHERE id LIKE 'W%'"); start(); if (jobs.busy) jobs.end('interrupted');
 });
 
+test('queue: whole albums are made in the order you started them, and a later one never goes ahead by itself', async () => {
+  start(); const film = (id: number, name: string) => db.prepare('UPDATE album SET film = ? WHERE proposal_id = ?').run(name, id), C = theme(shots.slice(4, 8)); act(db, { do: 'pick', proposal: C }, rev(db)); for (const shot of shots.slice(4, 8)) act(db, { do: 'add', album: album(C).id, shot }, rev(db));
+  for (const id of [A, B, C]) act(db, { do: 'narrowed', album: album(id).id }, rev(db)); const more = ['W2', 'W3', 'W4', 'W5', 'W6']; more.forEach((id, i) => db.prepare('INSERT INTO look (id, name, grp, position) VALUES (?,?,?,?)').run(id, `Film ${id}`, 'RNI Test', 50 + i));
+  const was = { ...config.lightroom }; Object.assign(config.lightroom, { settleMs: 0, keepMs: 0 });
+  let on = await open(); const now = () => on.jobs.current!, at = () => [now().album, now().kind], keep = (id: number, look: string, yes = true) => on.post('film-keep', { proposal: id, look, keep: yes }), show = (id: number) => on.post('film-open', { proposal: id, whole: true }), items = async () => (await on.post('film-queue', {})).queue.items.map((q: any) => [q.album, q.kind]);
+  const done = (looks: string[], id: number) => { for (const s of album(id).shots) for (const l of looks) db.prepare('INSERT OR IGNORE INTO film_render (photo_id, look_id) SELECT lead_id, ? FROM shot WHERE id = ?').run(l, s); };
+  try {
+    // B starts, and gets more films while it is made. A joins meanwhile, and opening its page doesn't put it ahead: B's other films come first.
+    for (const id of [A, B, C]) film(id, 'Some film'); if (on.jobs.busy) on.jobs.end('interrupted'); db.exec('DELETE FROM film_queue'); for (const id of [A, B, C]) film(id, '');
+    await keep(B, 'W2'); if (now().kind !== 'whole') on.jobs.end('interrupted'); assert.deepEqual([...at(), now().looks], [B, 'whole', ['W2']]); await keep(B, 'W3'); await keep(A, 'W2'); await show(A); await keep(B, 'W4');
+    done(['W2'], B); on.jobs.end('done'); assert.deepEqual([...at(), now().looks], [B, 'whole', ['W2', 'W3', 'W4']]);
+    // The same with a third one that you open, and with films added to one that waits.
+    await keep(C, 'W5'); await show(C); await keep(A, 'W3'); assert.deepEqual((await items()).filter((x: any) => x[1] === 'whole'), [[B, 'whole'], [A, 'whole'], [C, 'whole']]);
+    // A restart in the middle keeps the order, also when more films came in just before it.
+    await keep(C, 'W6'); on.jobs.on = false; on = await open(); assert.deepEqual(at(), [B, 'whole']); assert.deepEqual((await items()).filter((x: any) => x[1] === 'whole'), [[B, 'whole'], [A, 'whole'], [C, 'whole']]);
+    // Quitting Lightroom takes them out. They come back in the same order.
+    on.jobs.end('stopped', { error: 'Lightroom was closed.' }); assert.deepEqual(kinds().filter((q) => q.kind === 'whole'), []); await on.post('early', {}); assert.deepEqual((await items()).filter((x: any) => x[1] === 'whole'), [[B, 'whole'], [A, 'whole'], [C, 'whole']]); assert.deepEqual(at(), [B, 'whole']);
+    // Only you change it.
+    await on.post('film-queue', { move: row(C, 'whole'), to: 'now' }); assert.deepEqual(at(), [C, 'whole']); done(['W5', 'W6'], C); on.jobs.end('done'); assert.deepEqual(at(), [B, 'whole']);
+    done(more, B); on.jobs.end('done'); assert.deepEqual(at(), [A, 'whole']);
+  } finally { Object.assign(config.lightroom, was); }
+  act(db, { do: 'unpick', album: album(C).id }, rev(db)); db.exec("DELETE FROM film_queue; DELETE FROM film_kept; DELETE FROM film_early; DELETE FROM film_render WHERE look_id LIKE 'W%'; DELETE FROM look WHERE id LIKE 'W%'"); start(); if (on.jobs.busy) on.jobs.end('interrupted');
+});
 test('early: narrowing an album down never starts its previews over, and only a photo that was cut is replaced once you are done', async () => {
   start(); for (const l of [ID, 'N1']) db.prepare("INSERT OR IGNORE INTO look (id, name, grp, position) VALUES (?, ?, 'RNI Test', 60)").run(l, `Film ${l}`); const T = theme(shots.slice(4, 12)), { jobs, post } = await open(), was = config.lightroom.settleMs, now = () => jobs.current!, on = () => album(T).previews.photos.map((x) => x.shot);
   const go = (action: any) => post('album', { action: { album: album(T).id, ...action }, rev: rev(db) }), same = (a: number[], b: number[]) => assert.deepEqual(new Set(a), new Set(b)); (config.lightroom as any).settleMs = 0;
