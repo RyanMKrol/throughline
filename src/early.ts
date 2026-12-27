@@ -47,8 +47,8 @@ export class Early {
       if (r.trip === this.preparer.hold || stagesDone(getRun(this.db, String(r.trip))).finish) continue;
       if (!trips.has(r.trip)) trips.set(r.trip, runShots(this.db, r.trip));
       const byId = new Map(trips.get(r.trip)!.map((s) => [s.id, s])), chosen = (this.db.prepare('SELECT shot_id FROM album_shot WHERE album_id = ? ORDER BY position').all(r.id) as { shot_id: number }[]).map((x) => x.shot_id);
-      const due = chosen.length ? (this.changed.get(r.album) ?? -Infinity) + config.lightroom.settleMs : -Infinity, of = { album: r.album, title: r.title, trip: r.trip, chosen, due };
-      if (r.whole) { const kept = r.narrowed ? wholeLooks(this.db, r.album, r.film, looks) : []; whole.push({ ...of, since: r.since ?? Infinity, kind: 'whole', looks: kept, shots: chosen, missing: untried(this.db, chosen, kept), own: true, due: Math.max(due, (this.kept.get(r.album) ?? -Infinity) + config.lightroom.keepMs) }); }
+      const since = this.changed.get(r.album) ?? -Infinity, due = chosen.length ? since + config.lightroom.settleMs : -Infinity, of = { album: r.album, title: r.title, trip: r.trip, chosen, due };
+      if (r.whole) { const kept = r.narrowed ? wholeLooks(this.db, r.album, r.film, looks) : []; whole.push({ ...of, since: r.since ?? Infinity, kind: 'whole', looks: kept, shots: chosen, missing: untried(this.db, chosen, kept), own: true, due: Math.max(since, this.kept.get(r.album) ?? -Infinity) + config.lightroom.keepMs }); } // once narrowed down, only a photo or two gets added
       if (!r.three) continue;
       const stand = standIns(this.db, r.album, byId), short = most - chosen.length - stand.filter((s) => !chosen.includes(s)).length;
       if (short > 0) {
