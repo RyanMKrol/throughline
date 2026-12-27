@@ -236,7 +236,10 @@ dialog .fitted { container-type: size; min-height: 0; display: grid; place-items
 .chosen .badge { background: var(--red); color: var(--on-red); border-color: var(--red); }
 .larger { position: absolute; top: 10px; right: 10px; width: 40px; padding: 0; justify-content: center; border: 0; border-radius: 50%; background: rgb(13 12 11 / .6); color: #fff; font-size: 1.1rem; }
 .under { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-top: 14px; } .under .plain { min-height: 28px; padding-block: 0; }
-.nolabels .example { display: none; }
+/* A photo Claude would start with. White, because red, gold and blue already mean something. */
+.star { flex: none; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: #fff; color: #1d1b19; box-shadow: 0 1px 5px rgb(13 12 11 / .45); } .star i { width: 20px; height: 20px; background: currentColor; clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%); }
+.pick .star { position: absolute; top: 12px; left: 56px; } .tools .star { width: 24px; height: 24px; } .tools .star i { width: 14px; height: 14px; }
+.nolabels .pick .star { display: none; }
 .frames { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .frames img { height: 64px; width: auto; border-radius: 3px; }
 .frames .ph[aria-pressed=true] { box-shadow: 0 0 0 3px var(--red); }
 .tray { display: flex; gap: 6px; overflow-x: auto; align-items: center; min-height: 56px; min-width: 0; } .tray .ph { flex: none; } .tray img { height: 56px; width: auto; aspect-ratio: var(--r); object-fit: cover; object-position: var(--at); border-radius: 3px; }

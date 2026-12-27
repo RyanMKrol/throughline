@@ -45,6 +45,17 @@ test('5. the photos that fit: best first, loose ones apart, and one marked no is
   fits(t.db, t.id.A, { 10: 10, 11: 6, 12: 9, 13: 3, 14: 9 }); t.db.prepare("INSERT INTO taste (shot_id, mark) VALUES (12, 'no'), (14, 'yes')").run();
   const a = t.see('A').album!; assert.deepEqual(a.strong, [10, 14, 1, 2, 3]); assert.deepEqual(a.loose, [12, 11]); assert.equal(a.gathered, true);
 });
+test('5b. standouts: Claude\'s examples, then very close fits you like or should like, one a scene, and never chosen for you', () => {
+  const t = trip({ A: [1, 2], Own: [] }); t.pick('A'); assert.deepEqual(t.see('A').album!.standouts, [1, 2]);
+  fits(t.db, t.id.A, { 10: 10, 11: 9, 12: 9, 13: 9, 14: 8, 15: 9, 16: 9 });
+  t.db.prepare("INSERT INTO taste (shot_id, mark, predicted) VALUES (2, 'no', NULL), (10, NULL, 90), (11, 'yes', NULL), (12, 'no', NULL), (13, NULL, 40), (14, 'yes', NULL), (15, NULL, 85), (16, 'maybe', NULL)").run();
+  t.db.prepare("UPDATE shot SET scene = 'gate' WHERE id IN (10, 15)").run();
+  assert.deepEqual(t.see('A').album!.standouts, [1, 10, 11]); assert.deepEqual(t.see('A').album!.shots, []);
+  // A theme you wrote has no examples, so it is only the close fits. A landscape album marks wide photos only, and there is a limit.
+  t.db.prepare("UPDATE proposal SET axis = 'own' WHERE id = ?").run(t.id.Own); const own = t.pick('Own'); fits(t.db, t.id.Own, Object.fromEntries(range(17, 40).map((s) => [s, 9])));
+  assert.deepEqual(t.see('Own').album!.standouts, []); for (const s of range(17, 40)) t.db.prepare('INSERT INTO taste (shot_id, predicted) VALUES (?, 80)').run(s);
+  assert.deepEqual(t.see('Own').album!.standouts, range(17, 28)); t.db.prepare("UPDATE photo SET width = 2, height = 3 WHERE id = 'p17'").run(); t.go({ do: 'shape', album: own, shape: 'landscape' }); assert.deepEqual(t.see('Own').album!.standouts, range(18, 29));
+});
 test('6. the last photo can be taken out too', () => { const t = trip({ A: range(1, 6) }), a = t.pick('A', [6]); t.go({ do: 'remove', album: a, shot: 6 }); assert.deepEqual(t.see('A').album!.shots, []); assert.throws(() => t.go({ do: 'remove', album: a, shot: 6 }), /not in this album/); });
 test('7. an album holds a shot once, whichever of its frames is used', () => { const t = trip({ A: range(1, 6) }), a = t.pick('A', [1]); assert.throws(() => t.db.prepare('INSERT INTO shot_photo VALUES (?,?)').run('p1', 30), /UNIQUE/); assert.throws(() => t.go({ do: 'add', album: a, shot: 1 }), /already in this album/); assert.throws(() => t.db.prepare('INSERT INTO album_shot VALUES (1, ?, 99)').run(a), /UNIQUE/); });
 test('8. you choose which albums to upload, and only one with photos and a film can be chosen', () => {

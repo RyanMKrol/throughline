@@ -87,6 +87,11 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   if (await page.locator('#along').isVisible()) { const left = () => page.locator('.rows > section .ph:first-child').evaluateAll((x: any[]) => x.map((e) => Math.round(e.getBoundingClientRect().left))), was = await left(); await page.getByRole('button', { name: 'Later photos' }).click(); await page.waitForTimeout(700); const at = await left(); assert.ok(at[0] < was[0]); assert.equal(new Set(at).size, 1); }
   await page.locator('#size').fill('0'); await page.getByRole('button', { name: 'One film' }).click(); await page.setViewportSize({ width: 1530, height: 900 });
 
+  // A standout has a star beside the circle, clear of both buttons at the smallest size, chosen or not. It can be turned off.
+  db.prepare("INSERT INTO proposal_shot VALUES (?,?,'member',0)").run(proposal, shots[0].id); await page.goto(`${at}#album/${run}/${proposal}`); await page.reload(); await page.locator('#size').fill('260'); const stars = page.locator('.cell .star');
+  assert.equal(await stars.count(), 1); assert.deepEqual(await page.evaluate(`(() => { const c = document.querySelector('.cell .star').closest('.cell'), b = (q) => c.querySelector(q).getBoundingClientRect(); return [b('.badge').right <= b('.star').left, b('.star').right <= b('.larger').left]; })()`), [true, true]);
+  await page.locator('#labels').uncheck(); assert.equal(await stars.isVisible(), false); await page.locator('#labels').check(); assert.equal(await stars.isVisible(), true); db.prepare('DELETE FROM proposal_shot WHERE proposal_id = ?').run(proposal);
+
   // An album has no shape until you say so. Then its crops show, a drag moves one without choosing the photo, and a press chooses it without moving anything.
   const albumNow = () => pickerState(db, run).proposals.find((p) => p.id === proposal)!.album!, settle = async (ok: () => boolean, what: string) => { for (let i = 0; i < 60; i++) { if (ok()) return; await page.waitForTimeout(50); } assert.fail(what); };
   await page.goto(`${at}#album/${run}/${proposal}`); await page.reload(); await page.getByText('Which way round is this album?').waitFor(); assert.equal(await page.locator('#cuts').count(), 0); assert.equal(await page.locator('.cropped').count(), 0);
