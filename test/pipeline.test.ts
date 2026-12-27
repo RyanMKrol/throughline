@@ -7,10 +7,10 @@ import { after, test } from 'node:test';
 const { Claude, PlanLimit } = await import('../src/claude.ts');
 const { getRun, openDb, runShots } = await import('../src/db.ts');
 const { copies, exportAlbum, planExport } = await import('../src/export.ts');
-const { addDirection, addTheme, compare, directions, gate, titleOf } = await import('../src/ideas.ts');
+const { addDirection, addTheme, compare, directions, gate, renameTheme, titleOf } = await import('../src/ideas.ts');
 const { importAnswers } = await import('../src/import.ts');
 const { Log } = await import('../src/log.ts');
-const { act, pickerState, rev, setVerdict } = await import('../src/picker.ts');
+const { act, pickerState, rev, setVerdict, ungathered } = await import('../src/picker.ts');
 const { editPlace, readOutings } = await import('../src/places.ts');
 const { serve } = await import('../src/server.ts');
 const { gather } = await import('../src/stages/gather.ts');
@@ -129,7 +129,8 @@ test('your ideas come first: Claude\'s themes are not even sent until you have w
     assert.equal(verdictText(readVerdicts(db, run), []).includes('love it'), false); assert.ok(!/Dull|Asked/.test(await state()));
     addTheme(db, run, 'one more'); // the third shows them all, with nothing to press
     await gather(db, log, new Claude(log, fakeClaude().send), run); assert.match(await state(), /Dull/); assert.match(await state(), /Asked/);
-    assert.ok(verdictText(readVerdicts(db, run), []).includes('love it'));
+    const said = verdictText(readVerdicts(db, run), []); assert.ok(said.includes('love it'));
+    renameTheme(db, run, id, 'Scarlet'); assert.equal(verdictText(readVerdicts(db, run), []), said); assert.equal(ungathered(db, run).length, 0); // another title asks Claude nothing again
     const theirs = db.prepare("SELECT p.id FROM proposal p WHERE run_id = ? AND axis NOT IN ('own', 'asked') AND EXISTS (SELECT 1 FROM proposal_shot WHERE proposal_id = p.id AND role = 'member')").get(run) as { id: number };
     db.prepare('UPDATE fit SET score = 0 WHERE proposal_id = ?').run(id); assert.deepEqual(compare(db, run).find((x) => x.own === id)!.close, []);
     db.prepare("INSERT INTO fit (proposal_id, shot_id, score) SELECT ?, shot_id, 9 FROM proposal_shot WHERE proposal_id = ? AND role = 'member' ON CONFLICT DO UPDATE SET score = 9").run(id, theirs.id);
@@ -158,6 +159,11 @@ test('export: copies originals, never overwrites a stranger, and names a missing
   // A new order renames our copies and leaves nothing behind.
   const a = pickerState(db, run).proposals.find((x) => x.album)!.album!; act(db, { do: 'order', album: a.id, shots: [...a.shots].reverse() }, rev(db)); assert.equal(await how(), 'old');
   p = await one(); await exportAlbum(log, trip, p); assert.equal(readdirSync(p.dir).length, p.items.length + 3);
+  // Another title keeps the folder it has, and the next copy moves it. Nothing is left under the old name.
+  const row = () => db.prepare('SELECT proposal_id id FROM album WHERE id = ?').get(p.id) as { id: number }, axis = (db.prepare('SELECT axis FROM proposal WHERE id = ?').get(row().id) as { axis: string }).axis, was = p, put = (x: string) => db.prepare('UPDATE proposal SET axis = ? WHERE id = ?').run(x, row().id);
+  assert.throws(() => renameTheme(db, run, row().id, 'Mine now'), /yourself/); put('own'); assert.throws(() => renameTheme(db, run, row().id, '  '), /title/); renameTheme(db, run, row().id, 'A new  title'); assert.equal(await how(), 'old');
+  p = await one(); assert.equal(p.dir, was.dir); await exportAlbum(log, trip, p); assert.equal(await how(), 'done'); p = await one(); assert.equal(p.dir, join(out, 'A new title')); assert.ok(!existsSync(was.dir)); assert.equal(readdirSync(p.dir).length, p.items.length + 3);
+  renameTheme(db, run, row().id, was.title); put(axis); await exportAlbum(log, trip, await one()); p = await one(); assert.equal(p.dir, was.dir); assert.equal(await how(), 'done');
   // Our own copy, edited since: refuse rather than lose the work.
   writeFileSync(join(p.dir, p.items[0].files[0].to), 'edited'); act(db, { do: 'order', album: a.id, shots: a.shots }, rev(db));
   await assert.rejects(exportAlbum(log, trip, await one()), /was changed after it was exported/); assert.equal(readFileSync(join(p.dir, p.items[0].files[0].to), 'utf8'), 'edited');

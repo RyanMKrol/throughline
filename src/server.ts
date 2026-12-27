@@ -14,7 +14,7 @@ import { copies, exportHome } from './export.ts';
 import { AskedQueue, WAITS, type Waits } from './asked.ts';
 import { Early } from './early.ts';
 import { planFinish } from './finish.ts';
-import { addDirection, addTheme, compare, directions, gate, reopen, settle, shortlisted, unasked } from './ideas.ts';
+import { addDirection, addTheme, compare, directions, gate, renameTheme, reopen, settle, shortlisted, unasked } from './ideas.ts';
 import { markingOrder } from './marking.ts';
 import { act, pickerState, Refused, rev, setFrame, setVerdict, Stale, ungathered } from './picker.ts';
 import { editPlace, readOutings } from './places.ts';
@@ -60,6 +60,11 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       preparer.hold = run.id; // a step that was just about to start may have let go of it
       return jobs.start({ step: 'reset', trip: run.id, name: run.name, albumsToo });
     } catch (e) { leaving = preparer.hold = null; background(); throw e; } finally { asked.hold = false; if (!jobs.busy) wake(); }
+  }
+  /** What is being done for a theme goes by its new title from now on. */
+  function retitled(trip: number, theme: number, { was, now }: { was: string; now: string }) {
+    for (const j of [lightroom.current, lightroom.last, copying.current, copying.last]) if (j?.album === theme && j.title) j.title = now;
+    const j = jobs.current; if (j?.step === 'gather' && j.trip === trip && j.stage === `find photos for ${was}`) j.stage = `find photos for ${now}`;
   }
   /** A page may still ask about a trip that has just been reset. */
   const known = (trip: string | null) => (trip && db.prepare('SELECT 1 FROM run WHERE id = ?').get(Number(trip)) ? Number(trip) : undefined);
@@ -176,7 +181,8 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       } else if (what === 'place') editPlace(db, run.id, b.edit);
       else if (what === 'place-list') await names.get(db, run.id);
       else if (what === 'album') { act(db, b.action, Number(b.rev)); if (b.action.do === 'pick') { early.clear(Number(b.action.proposal)); early.clear(Number(b.action.proposal), 'whole'); if (ungathered(db, run.id).length) await also('gather', run); } if (['add', 'remove'].includes(b.action.do)) early.touch(Number(b.action.album)); if (b.action.do === 'narrowed') early.settle(Number(b.action.album)); }
-      else if (what === 'theme') { addTheme(db, run.id, b.text); reopen(db, run.id); await also('gather', run); }
+      else if (what === 'theme') { addTheme(db, run.id, b.text, b.title); reopen(db, run.id); await also('gather', run); }
+      else if (what === 'theme-title') retitled(run.id, Number(b.proposal), renameTheme(db, run.id, Number(b.proposal), b.title));
       else if (what === 'shortlisted') settle(db, run.id);
       else if (what === 'direction') { if (gate(db, run.id).hidden) throw new Refused('Write your own themes first. Then you can ask Claude for more.'); addDirection(db, run.id, b.text); reopen(db, run.id); await also('steer', run); }
       else if (what === 'frame') setFrame(db, Number(b.shot), String(b.photo));

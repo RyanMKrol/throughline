@@ -65,6 +65,7 @@ function undo(db: Db): void {
   before.album = before.album.map((r) => ('final' in r ? r : { ...r, final: now.get(Number(r.id))?.final ?? 0 })); // nor does one from before you finalized them
   for (const t of [...TABLES].reverse()) db.prepare(`DELETE FROM ${t}`).run();
   for (const t of TABLES) for (const r of before[t] ?? []) { const k = Object.keys(r); db.prepare(`INSERT INTO ${t} (${k.join()}) VALUES (${k.map(() => '?').join()})`).run(...Object.values(r)); }
+  db.prepare('UPDATE album SET title = (SELECT title FROM proposal WHERE id = proposal_id)').run(); // a new title is no step, so undoing one never brings the old title back
   db.prepare('UPDATE event SET undone = 1 WHERE id = ?').run(e.id);
 }
 

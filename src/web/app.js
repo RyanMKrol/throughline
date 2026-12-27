@@ -58,7 +58,7 @@ const sumOf = (p, shots) => shots.reduce((n, s) => n + sits(p, s).r, 0);
 
 let toastTimer;
 function toast(text, undo) {
-  ($('jobs').open ? $('jobs') : document.body).append($('toast')); // over all jobs, when those are open
+  ([$('jobs'), $('naming')].find((d) => d.open) ?? document.body).append($('toast')); // over all jobs or a title being typed, when those are open
   $('toast').replaceChildren(h('p', { className: 'row' }, text, undo && h('button', { onclick: () => { $('toast').replaceChildren(); undo(); } }, 'Undo')));
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').replaceChildren(), undo ? 10000 : 6000);
 }
@@ -484,7 +484,7 @@ function themes() {
   foot(n ? `${count(n, 'theme')} shortlisted${open ? `, ${open} to go` : ''}` : 'Nothing shortlisted yet', h('button', { className: 'main', id: 'toalbums', disabled: !n, onclick: toAlbums }, S.shortlisted ? 'Go to the albums' : 'Done, go to the albums'));
 }
 /** The themes you want as albums, out of the list below but always in sight above it. */
-const yourList = () => { const list = albumsNow(); return list.length > 0 && h('section', { className: 'later', 'aria-labelledby': 'listed' }, h('h2', { id: 'listed' }, `Your shortlist (${list.length})`), h('ul', { className: 'listed' }, list.map((p) => { const cover = p.album.shots[0] ?? p.examples[0] ?? p.members[0]; return h('li', { id: `a${p.id}` }, cover ? img(cover, 360, '') : h('span', { className: 'nocover' }), h('div', {}, h('strong', {}, p.title), p.album.shots.length > 0 && h('span', { className: 'small quiet' }, `${count(p.album.shots.length, 'photo')} chosen`)), !S.done.finish && h('button', { className: 'small', 'aria-label': `Take ${p.title} off the shortlist`, onclick: () => unpick(p) }, 'Take off')); }))); };
+const yourList = () => { const list = albumsNow(); return list.length > 0 && h('section', { className: 'later', 'aria-labelledby': 'listed' }, h('h2', { id: 'listed' }, `Your shortlist (${list.length})`), h('ul', { className: 'listed' }, list.map((p) => { const cover = p.album.shots[0] ?? p.examples[0] ?? p.members[0]; return h('li', { id: `a${p.id}` }, cover ? img(cover, 360, '') : h('span', { className: 'nocover' }), h('div', {}, h('strong', {}, p.title), p.album.shots.length > 0 && h('span', { className: 'small quiet' }, `${count(p.album.shots.length, 'photo')} chosen`), renameButton(p)), !S.done.finish && h('button', { className: 'small', 'aria-label': `Take ${p.title} off the shortlist`, onclick: () => unpick(p) }, 'Take off')); }))); };
 const searching = () => running() && job.trip === S.trip.id && job.step === 'suggest';
 /** What Claude's own search still waits for you to do: it builds on the places and learns from the marks. */
 const searchNeeds = () => setupSteps().find((s) => !s.done && s.page !== 'ideas');
@@ -504,7 +504,7 @@ function theirs(short) {
 function ownFirst() {
   const { have, need } = S.gate, shown = !S.gate.hidden;
   // Claude's themes can arrive while you are in the middle of something here. Then they wait behind a button.
-  if (shown && !(draw.at === location.hash && (idea.trim() || $('big').open))) return location.replace(link('themes'));
+  if (shown && !(draw.at === location.hash && (idea.trim() || $('big').open || $('naming').open))) return location.replace(link('themes'));
   const own = S.picker.proposals.filter((p) => p.own && !p.cleared), away = S.picker.proposals.filter((p) => p.own && p.cleared), left = own.filter((p) => !p.album), short = need - have;
   show(h('h1', {}, short > 0 ? 'You go first' : `That's your ${need}`),
     h('p', {}, short > 0 ? `Scroll through your photos and write ${need} themes you spot. Rough is good. Once you have ${need}, you see Claude's too.` : 'Ready when you are. Themes is open, and you can still add more here.'),
@@ -529,13 +529,37 @@ function compared() {
 /** Where you say what you are after. What is typed is kept while the page redraws. */
 function ideaBox(under) {
   const box = h('textarea', { id: 'idea', value: idea, rows: 2, maxLength: 500, placeholder: S.gate.hidden ? 'Something you keep noticing in these photos' : 'For example: quiet corners with nobody in them', 'aria-labelledby': 'idea-label', oninput: () => { idea = box.value; },
-    onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send('theme'); } } });
-  const send = async (what) => { const was = S.gate.hidden, s = await post(what, { text: box.value }); if (!s) return; idea = ''; S = s; job = s.job; queue = s.queue; follow(); draw(); if (was && !S.gate.hidden) return toast(`That's ${S.gate.need}. Here are Claude's themes too.`); const q = waitsHere(what === 'theme' ? 'gather' : 'steer'); toast(q ? `Added. ${waitingWords(q)}` : 'Added. Claude is looking now.'); };
+    onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); add(); } } });
+  const added = (what, was, s) => { if (!s) return; idea = ''; S = s; job = s.job; queue = s.queue; follow(); draw(); if (was && !S.gate.hidden) return toast(`That's ${S.gate.need}. Here are Claude's themes too.`); const q = waitsHere(what === 'theme' ? 'gather' : 'steer'); toast(q ? `Added. ${waitingWords(q)}` : 'Added. Claude is looking now.'); };
+  const ask = async () => { const was = S.gate.hidden; added('direction', was, await post('direction', { text: box.value })); };
+  /** A theme gets a title of its own, because what you say about it is often long. Something short can be the title as it is. */
+  const add = () => {
+    const text = box.value.trim(), short = text.length <= 30 && !/[\n.!?]./.test(text) ? text.replace(/[.:;,!?\s]+$/, '') : '', was = S.gate.hidden;
+    if (!text) { toast('Write a few words first.'); return box.focus(); }
+    askTitle({ head: 'What do you call it?', words: text, value: short && short[0].toUpperCase() + short.slice(1), say: 'Two or three words will do. Claude still goes by everything you wrote.', label: 'Find photos', back: '#idea', save: (title) => post('theme', { text, title }), then: (s) => added('theme', was, s) });
+  };
   return h('section', { className: `idea ${under ? 'later' : ''}` }, h('h1', { id: 'idea-label' }, 'Got an idea?'),
     h('p', { className: 'quiet' }, 'A subject, a colour, a mood, a place.'), box,
-    h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => send('theme') }, 'Find photos for this'), !S.gate.hidden && h('button', { onclick: () => send('direction') }, 'Ask Claude for themes like this')),
+    h('div', { className: 'row' }, h('button', { className: 'main', onclick: add }, 'Find photos for this'), !S.gate.hidden && h('button', { onclick: ask }, 'Ask Claude for themes like this')),
     h('p', { className: 'small quiet' }, !S.gate.hidden ? '"Find photos" keeps your words. "Ask Claude" suggests up to three new themes.' : 'Claude keeps your words and finds photos to match. You choose from them.'));
 }
+/** Asks for a title, over the page, so nothing being drawn again below can take it away while you type. */
+function askTitle({ head, words, value, say, label, back, save, then }) {
+  const box = $('naming'), title = h('input', { type: 'text', id: 'title', value, maxLength: 60, required: true, autocomplete: 'off', placeholder: 'For example: Quiet corners', 'aria-labelledby': 'naminghead', 'aria-describedby': 'namingsay' }), go = h('button', { className: 'main' }, label);
+  const done = async (e) => {
+    e.preventDefault(); title.value = title.value.trim(); if (!title.reportValidity() || go.disabled) return;
+    go.disabled = true; const s = await save(title.value); go.disabled = false;
+    if (s) { box.close(); then(s); }
+  };
+  box.replaceChildren(h('form', { onsubmit: done }, h('h1', { id: 'naminghead' }, head), h('blockquote', { className: 'quiet' }, words), title, h('p', { className: 'small quiet', id: 'namingsay' }, say), h('div', { className: 'acts' }, h('button', { type: 'button', onclick: () => box.close() }, 'Cancel'), go)));
+  box.onclose = () => { document.body.append($('toast')); document.querySelector(back)?.focus({ preventScroll: true }); };
+  box.showModal(); title.focus(); title.select();
+}
+$('naming').addEventListener('keydown', (e) => e.stopPropagation()); // a digit or a space in a title is not a shortcut of the page below
+/** Another title for a theme you wrote. Nothing else about it changes. */
+const renameButton = (p) => p.own && !S.done.finish && h('button', { className: 'plain small rename', 'data-rename': p.id, 'aria-label': `Rename ${p.title}`, onclick: () => askTitle({ head: 'Rename your theme', words: p.detail.same, value: p.title, say: 'Only the title changes. Your photos and films stay as they are.', label: 'Save', back: `[data-rename="${p.id}"]`, save: (title) => retitle(p, title), then: (s) => { const was = p.title, now = titled(s, p); redraw(s); if (now !== was) toast(`Now called ${now}.`, () => retitle(p, was).then((x) => x && redraw(x))); } }) }, 'Rename');
+const retitle = (p, title) => post('theme-title', { proposal: p.id, title }), titled = (s, p) => s.picker.proposals.find((x) => x.id === p.id).title;
+const redraw = (s) => { S = s; job = s.job; filming = s.filming; queue = s.queue; copy = s.copy; follow(); draw(); };
 /** A short theme is its own title, so it isn't shown twice. */
 const sameWords = (p) => p.detail.same.toLowerCase().replace(/[.\s]+$/, '') === p.title.toLowerCase();
 /** The theme that photos are being found for right now. */
@@ -545,7 +569,7 @@ const looking_ = (step, words, now, also) => { const here = job?.trip === S.trip
 const directionLine = (d) => h('div', { className: 'found' }, h('p', {}, h('strong', {}, d.text)), d.found === 0 ? h('p', { className: 'quiet' }, 'Nothing new for this one. Try other words, or press "Find photos for this" with these.') : looking_('steer', 'Look now', d === S.directions.find((x) => x.found === null)));
 /** A theme in your words. Its photos are the closest fits, and nothing scores the idea. */
 function ownCard(p) {
-  return h('article', { className: 'album own', id: `a${p.id}` }, h('h2', {}, p.title), !sameWords(p) && h('p', { className: 'facts' }, p.detail.same),
+  return h('article', { className: 'album own', id: `a${p.id}` }, h('div', { className: 'titled' }, h('h2', {}, p.title), renameButton(p)), !sameWords(p) && h('p', { className: 'facts' }, p.detail.same),
     p.gathered ? [h('p', { className: 'small quiet' }, p.examples.length ? `${count(p.fitting, 'photo')} ${p.fitting === 1 ? 'fits' : 'fit'}. ${p.fitting > p.examples.length ? 'The closest ones:' : ''}` : 'No close fits. You can still look through all of them.'), p.examples.length > 0 && h('div', { className: 'overview' }, p.examples.map((s) => photo(s, p.examples)))] : looking_('gather', 'Find the photos', themeOf(job) === p.title, !waitsHere('gather') && !(running() && job.step === 'gather' && job.trip === S.trip.id) && removeButton(p)),
     (p.gathered || waitsHere('gather') || running() && job.step === 'gather' && job.trip === S.trip.id) && h('div', { className: 'row' }, p.gathered && listButton(p), removeButton(p)));
 }
@@ -1516,7 +1540,7 @@ function jobWords() {
 /** The top of the page: the album's steps, and a way back to the panel when it is hidden. */
 function header(page) {
   const p = ALBUM[page] && album_(), on = p && standing(p), hidden = page !== 'trips' && folded(), now = hidden && jobWords();
-  $('nav').replaceChildren(...[hidden && h('button', { id: 'unfold', className: 'small', onclick: () => fold(false) }, 'Show trip'), p && h('h1', {}, p.title),
+  $('nav').replaceChildren(...[hidden && h('button', { id: 'unfold', className: 'small', onclick: () => fold(false) }, 'Show trip'), p && h('h1', {}, p.title), p && renameButton(p),
     p && h('ol', { className: 'five', 'aria-label': 'Steps of this album' }, STEPS.map((x, i) => { const done = x.done(p.album), words = [h('span', { 'aria-hidden': 'true' }, done ? '✓' : i + 1), x.t], cls = done ? 'done' : on.at === x.id && ['work', 'queued'].includes(on.kind) ? 'work' : '';
       return h('li', {}, x.auto ? h('div', { className: cls, title: 'This happens by itself.' }, words) : h('a', { href: x.to(p), className: cls, 'aria-current': ALBUM[page] === x.id ? 'step' : null }, words)); })),
     now && h('button', { id: 'jobsay', className: `plain small ${now.busy ? 'machine' : ''} ${now.back ? 'back' : ''}`, 'aria-haspopup': 'dialog', title: 'All jobs', onclick: openJobs }, now.say)].filter(Boolean));
@@ -1549,7 +1573,7 @@ function draw() {
 let filmSpot = null; // where you were among all the films, for when you come back from the shortlist
 addEventListener('hashchange', async () => {
   if (draw.at?.startsWith('#films/')) filmSpot = { hash: draw.at, at: filmAt() };
-  takeFilms(false); trying = null; drawer = false; $('jobs').close(); $('sure').close();
+  takeFilms(false); trying = null; drawer = false; $('jobs').close(); $('sure').close(); $('naming').close();
   await load(); await openFilms(); draw();
   if (filmSpot?.hash === location.hash) goToFilm(filmSpot.at);
 });
@@ -1565,7 +1589,7 @@ async function checkVersion() {
     $('fresh').hidden = now === version; if (S || T.trips.length) header(where().page);
   } catch { /* restarting, or stopped */ }
 }
-const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '') || $('big').open || $('jobs').open || $('sure').open;
+const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '') || $('big').open || $('jobs').open || $('sure').open || $('naming').open;
 $('fresh').addEventListener('click', () => location.reload());
 document.addEventListener('visibilitychange', async () => { if (document.hidden) return; await checkVersion(); if (!$('fresh').hidden && !typing()) location.reload(); });
 checkVersion(); setInterval(checkVersion, 30_000);

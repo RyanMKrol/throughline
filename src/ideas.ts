@@ -14,21 +14,38 @@ function read(text: unknown): string {
   return t;
 }
 
-/** A short name for it: your first line or sentence, cut at a word if it is long. */
+const LONG = 60;
+/** The title you gave a theme. It is only a label: Claude goes by your words, never by this. */
+function readTitle(typed: unknown): string {
+  const t = String(typed ?? '').replace(/\s+/g, ' ').trim();
+  if (!same(t)) throw new Refused('Give it a title first.');
+  if (t.length > LONG) throw new Refused(`That is long for a title. Keep it under ${LONG} characters.`);
+  return t;
+}
+
+/** What a theme is called when you didn't say: your first line or sentence, cut at a word if it is long. */
 export function titleOf(text: string): string {
   const first = text.split(/\n|(?<=[.!?:;])\s/)[0].replace(/[.:;,\s]+$/, '') || text;
   const name = first[0].toUpperCase() + first.slice(1);
-  return name.length <= 60 ? name : `${name.slice(0, 58).replace(/\s+\S*$/, '')}…`;
+  return name.length <= LONG ? name : `${name.slice(0, LONG - 2).replace(/\s+\S*$/, '')}…`;
 }
 
 export const ownThemes = (db: Db, runId: number) => db.prepare("SELECT id, title, detail FROM proposal WHERE run_id = ? AND axis = 'own' ORDER BY id").all(runId) as { id: number; title: string; detail: string }[];
 
 /** Your own theme becomes a theme like any other. It has no examples: those come from the photos Claude finds. */
-export function addTheme(db: Db, runId: number, typed: unknown): number {
-  const text = read(typed);
+export function addTheme(db: Db, runId: number, typed: unknown, title?: unknown): number {
+  const text = read(typed), name = title === undefined ? titleOf(text) : readTitle(title);
   if (ownThemes(db, runId).some((p) => same((JSON.parse(p.detail) as Detail).same) === same(text))) throw new Refused('You already have that theme.');
   const detail: Detail = { same: text, different: '', weakest: '', lookInWords: '', place: false, scores: { obvious: 0, variety: 0, cohesion: 0, strength: 0, interest: 0 }, strangerSaid: [], pack: '', films: [], fixes: [], failedWhy: '' };
-  return Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?,?,'own',1,0,?)").run(runId, titleOf(text), JSON.stringify(detail)).lastInsertRowid);
+  return Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?,?,'own',1,0,?)").run(runId, name, JSON.stringify(detail)).lastInsertRowid);
+}
+
+/** Gives a theme you wrote another title. Your words stay, so what Claude found, and everything you chose and made since, stays too. */
+export function renameTheme(db: Db, runId: number, id: number, typed: unknown): { was: string; now: string } {
+  const p = ownThemes(db, runId).find((x) => x.id === id), now = readTitle(typed);
+  if (!p) throw new Refused('Only themes you wrote yourself can be renamed.');
+  db.transaction(() => { for (const at of ['proposal SET title = ? WHERE id', 'album SET title = ? WHERE proposal_id']) db.prepare(`UPDATE ${at} = ?`).run(now, id); }).immediate();
+  return { was: p.title, now };
 }
 
 /**

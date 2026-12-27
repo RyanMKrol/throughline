@@ -1,5 +1,5 @@
 import { constants, existsSync, readFileSync, statSync } from 'node:fs';
-import { copyFile, mkdir, rename, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
 import sharp, { type OverlayOptions } from 'sharp';
@@ -14,7 +14,7 @@ export const exportHome = (run: Run) => join(homedir(), 'Pictures', 'Photo album
 export const safe = (s: string) => s.normalize('NFC').replace(/[/\\:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 80) || 'album';
 
 interface Item { shot: number; photo: string; name: string; ratio: number; at: number; files: { path: string; fingerprint: string; bytes: number; to: string }[] }
-export interface AlbumPlan { id: number; title: string; film: string; shape: Shape; crops: string; upload: boolean; dir: string; items: Item[]; detail: Detail; problems: string[]; bytes: number }
+export interface AlbumPlan { id: number; title: string; film: string; shape: Shape; crops: string; upload: boolean; dir: string; items: Item[]; detail: Detail; problems: string[]; bytes: number; moveTo?: string } // moveTo is where its folder goes with the next copy, once you gave the album another title
 interface Manifest { tool: string; album: number; trip: string; title: string; film: string; crops?: string; complete: boolean; files: { file: string; from: string; bytes: number }[] }
 
 function readManifest(dir: string): Manifest | null {
@@ -29,17 +29,20 @@ export function copiedOut(p: AlbumPlan, run: Run): boolean {
 
 /** Whether each album is in its folder: not yet, as it stands now, or as it stood before you changed it. Worked out from the folder, never stored. */
 export async function copies(db: Db, run: Run, home: string): Promise<Map<number, { dir: string; state: 'none' | 'old' | 'done' }>> {
-  return new Map((await planExport(db, run, home)).map((p) => { const m = readManifest(p.dir); return [p.id, { dir: p.dir, state: !m ? 'none' : copiedOut(p, run) && m.film === p.film && (m.crops ?? '') === p.crops ? 'done' : 'old' }]; }));
+  return new Map((await planExport(db, run, home)).map((p) => { const m = readManifest(p.dir); return [p.id, { dir: p.dir, state: !m ? 'none' : copiedOut(p, run) && m.title === p.title && m.film === p.film && (m.crops ?? '') === p.crops ? 'done' : 'old' }]; }));
 }
 
 export async function planExport(db: Db, run: Run, home: string): Promise<AlbumPlan[]> {
   const albums = db.prepare("SELECT a.id, a.title, a.film, a.shape, a.upload, p.detail FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? ORDER BY a.id").all(run.id) as { id: number; title: string; film: string; shape: Shape; upload: number; detail: string }[];
-  const plans: AlbumPlan[] = [], used = new Set<string>();
+  const plans: AlbumPlan[] = [], used = new Set<string>(), earlier = new Map<number, string>();
+  // An album copied under an earlier title is still in the folder with that name.
+  for (const d of await readdir(home, { withFileTypes: true }).catch(() => [])) if (d.isDirectory()) { const m = readManifest(join(home, d.name)); if (m?.trip === run.name && m.title !== albums.find((a) => a.id === m.album)?.title) earlier.set(m.album, join(home, d.name)); }
   for (const a of albums) {
     let dir = join(home, safe(a.title));
     // Someone else's folder with the same name is left alone.
     for (let n = 2; used.has(dir.toLowerCase()) || (existsSync(dir) && (readManifest(dir)?.album !== a.id || readManifest(dir)?.trip !== run.name)); n++) dir = join(home, `${safe(a.title)} ${n}`);
     used.add(dir.toLowerCase());
+    const before = existsSync(dir) ? undefined : earlier.get(a.id), moveTo = before && dir; if (before) dir = before;
     const problems: string[] = [], items: Item[] = [];
     const rows = db.prepare('SELECT s.id AS shot, s.lead_id AS photo, p.name, 1.0 * p.width / p.height AS ratio, COALESCE(c.at, 0.5) AS at FROM album_shot x JOIN shot s ON s.id = x.shot_id JOIN photo p ON p.id = s.lead_id LEFT JOIN album_crop c ON c.album_id = x.album_id AND c.shot_id = x.shot_id WHERE x.album_id = ? ORDER BY x.position').all(a.id) as Omit<Item, 'files'>[];
     for (const [i, r] of rows.entries()) {
@@ -55,13 +58,14 @@ export async function planExport(db: Db, run: Run, home: string): Promise<AlbumP
     if (!items.length) continue; // a theme you haven't chosen photos for yet
     // The guide in the folder shows these, so a copy made before you moved one is out of date.
     const crops = a.shape && `${a.shape} ${items.map((i) => (crop(i.ratio, a.shape) ? i.at : '-')).join(' ')}`;
-    plans.push({ id: a.id, title: a.title, film: a.film, shape: a.shape, crops, upload: !!a.upload, dir, items, detail: JSON.parse(a.detail), problems, bytes: items.flatMap((i) => i.files).reduce((s, f) => s + f.bytes, 0) });
+    plans.push({ id: a.id, title: a.title, film: a.film, shape: a.shape, crops, upload: !!a.upload, dir, items, detail: JSON.parse(a.detail), problems, bytes: items.flatMap((i) => i.files).reduce((s, f) => s + f.bytes, 0), moveTo });
   }
   return plans;
 }
 
 export async function exportAlbum(log: Log, run: Run, p: AlbumPlan): Promise<void> {
   if (p.problems.length) throw new Error(p.problems[0]);
+  if (p.moveTo) { await rename(p.dir, p.moveTo); p = { ...p, dir: p.moveTo, moveTo: undefined }; }
   await mkdir(p.dir, { recursive: true });
   const old = readManifest(p.dir), ours = new Map((old?.files ?? []).map((f) => [f.file, f]));
   const wanted = p.items.flatMap((i) => i.files.map((f) => ({ file: f.to, from: f.fingerprint, bytes: f.bytes, path: f.path })));
