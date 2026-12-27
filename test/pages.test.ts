@@ -110,10 +110,16 @@ test('films pages: nothing covers anything else, at any width, size or place on 
     assert.deepEqual([now.film, now.final, now.upload, now.shots, now.crops, now.narrowed], [named(other), true, true, was.shots, was.crops, true]); keepFilm(db, proposal, other, true); act(db, { do: 'film', album, film: '' }, rev(db)); }
   await page.goto(`${at}#whole/${run}/${proposal}`); await page.reload();
 
+  // Each kind of film has the ground here that it has on Compare films, from edge to edge, also when the rows run past the window.
+  const groundsOf = (of: string): Promise<any[]> => page.locator(of).evaluateAll((x: any[]) => { const main = x[0].closest('main').getBoundingClientRect(); return x.map((e) => { const r = e.getBoundingClientRect(); return { colour: (globalThis as any).getComputedStyle(e).backgroundColor, name: e.querySelector('h2').textContent, across: r.left <= main.left + 1 && r.right >= main.right - 1 }; }); });
+  await page.goto(`${at}#films/${run}/${proposal}`); await page.waitForSelector('.kind'); const compared = new Map((await groundsOf('.kind')).map((g: any) => [g.name, g.colour]));
+  await page.goto(`${at}#whole/${run}/${proposal}`); await page.waitForSelector('.whole.one'); const oneOf = await groundsOf('.whole.one'); assert.ok(oneOf[0].across); assert.equal(oneOf[0].colour, compared.get(oneOf[0].name));
+  await page.getByRole('button', { name: 'All films' }).click(); for (const size of ['0', '100']) { await page.locator('#size').fill(size); const rows = await groundsOf('.family'); assert.ok(rows.length); assert.equal(new Set(rows.map((r: any) => r.name)).size, rows.length); for (const r of rows) { assert.ok(r.across, `${r.name} at ${size}`); assert.equal(r.colour, compared.get(r.name)); } }
+  await page.locator('#size').fill('0'); await page.getByRole('button', { name: 'One film' }).click();
   // A row for each film holds the whole album. Made larger it runs past the window, and then all rows go along together.
-  await page.getByRole('button', { name: 'All films' }).click(); assert.equal(await page.locator('.rows > section').count(), all); assert.equal(await page.locator('.rows > section').first().locator('.ph').count(), shots.length);
+  await page.getByRole('button', { name: 'All films' }).click(); assert.equal(await page.locator('.rows section').count(), all); assert.equal(await page.locator('.rows section').first().locator('.ph').count(), shots.length);
   await page.locator('#size').fill('0'); assert.equal(await page.locator('#along').isVisible(), false); await page.locator('#size').fill('100'); await page.setViewportSize({ width: 1000, height: 900 });
-  if (await page.locator('#along').isVisible()) { const left = () => page.locator('.rows > section .ph:first-child').evaluateAll((x: any[]) => x.map((e) => Math.round(e.getBoundingClientRect().left))), was = await left(); await page.getByRole('button', { name: 'Later photos' }).click(); await page.waitForTimeout(700); const at = await left(); assert.ok(at[0] < was[0]); assert.equal(new Set(at).size, 1); }
+  if (await page.locator('#along').isVisible()) { const left = () => page.locator('.rows section .ph:first-child').evaluateAll((x: any[]) => x.map((e) => Math.round(e.getBoundingClientRect().left))), was = await left(); await page.getByRole('button', { name: 'Later photos' }).click(); await page.waitForTimeout(700); const at = await left(); assert.ok(at[0] < was[0]); assert.equal(new Set(at).size, 1); }
   await page.locator('#size').fill('0'); await page.getByRole('button', { name: 'One film' }).click(); await page.setViewportSize({ width: 1530, height: 900 });
 
   // A standout has a star beside the circle, clear of both buttons at the smallest size, chosen or not. It can be turned off.
