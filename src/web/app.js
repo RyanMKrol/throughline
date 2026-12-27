@@ -657,7 +657,7 @@ const STEPS = [
 const stepAt = (id) => STEPS.findIndex((s) => s.id === id), stepDone = (p, id) => STEPS[stepAt(id)].done(p.album);
 const albumsNow = () => S.picker.proposals.filter((p) => p.album).sort((a, b) => a.album.id - b.album.id);
 const stepLink = (p, id) => STEPS[stepAt(id)].to(p);
-/** Photos and a film are all an album needs before you can pick it to upload. */
+/** Photos and a film are all an album needs before you can finalize it. Only then can you pick it to upload. */
 const candidate = (p) => p.album.narrowed && p.album.shots.length > 0 && !!p.album.film;
 /** Where an album you picked to upload has got to. */
 function sending(p) {
@@ -666,19 +666,20 @@ function sending(p) {
   if (S.done.finish) return is('done', 'Copied');
   return c === 'done' ? is('done', 'Copied') : c === 'old' ? is('you', 'Changed since you copied it') : is('you', 'Not copied yet');
 }
-const uploads = () => albumsNow().filter((p) => p.album.upload), candidates = () => albumsNow().filter((p) => candidate(p) && !p.album.upload);
-/** The step an album is on, in words, and its `kind`: `you` when it waits for you, `work` while it is being worked on, `queued` when that has yet to start, `done` once it has its film. Worked out each time, never stored. */
+const uploads = () => albumsNow().filter((p) => p.album.upload), candidates = () => albumsNow().filter((p) => p.album.final && !p.album.upload);
+/** The step an album is on, in words, and its `kind`: `you` when it waits for you, `work` while it is being worked on, `queued` when that has yet to start, `done` once you finalized it. Worked out each time, never stored. */
 function standing(p) {
   const a = p.album, w = a.whole, v = a.previews, mine = queue.items.filter((x) => x.album === p.id), live = mine.find(making), wait = mine.find((x) => !x.problem), is = (at, kind, say) => ({ at, kind, say }), end = a.whole.looks.length ? 'whole' : 'films', film = (q) => (q.kind === 'whole' ? 'whole' : v.kept.length ? 'films' : 'made');
   // Until you say these are the ones, that is what waits for you, whatever is being made meanwhile.
   if (a.shots.length && !a.narrowed && !S.done.finish) { const n = a.shots.length, over = n - a.target; return over > 0 ? is('narrow', 'you', `${n} chosen, ${over} to cut`) : a.cut.length ? is('narrow', 'you', `Down to ${n}. Happy?`) : is('photos', 'you', `${n} chosen so far`); }
+  if (a.final && !needsShape(p) && !S.done.finish) return is(end, 'done', a.upload ? 'Chosen to upload' : 'Finalized'); // also while its last previews are still being made
   if (live && !(a.film && live.kind === 'whole')) return is(film(live), 'work', doing(filming));
   if (wait && !(a.film && wait.kind === 'whole') && !queue.held) return is(film(wait), 'queued', `Waiting its turn${wait.kind === 'whole' ? `, ${count(wait.looks.length, 'film')}` : ''}`);
   if (mine.length && !(a.film && mine[0].kind === 'whole' && !mine[0].problem)) return is(film(mine[0]), 'you', mine[0].kind === 'whole' ? 'The whole album stopped' : 'Film previews stopped');
   const ask = needsShape(p), which = 'Portrait or landscape?';
   if (S.done.finish) return is(candidate(p) ? end : 'photos', 'done', a.upload ? 'Copied' : 'Not copied');
   if (!a.shots.length) return !a.gathered && running() && job.step === 'gather' ? is('photos', 'work', 'Claude is finding photos') : is('photos', 'you', 'Choose its photos');
-  if (a.film) return ask ? is(end, 'you', which) : is(end, 'done', a.upload ? 'Chosen to upload' : 'Film chosen');
+  if (a.film) return ask ? is(end, 'you', which) : is(end, 'you', 'Film chosen. Finalize it');
   if (w.looks.length && !missing(w, w.looks).pictures) return is('whole', 'you', ask ? which : `Ready in ${count(w.looks.length, 'film')}. Pick one`);
   // Nobody has to press anything for the previews, so an album you have narrowed down waits for them, also when they are made in the background.
   if (v.status !== 'ready' && !v.kept.length) { if (filmJob(p) && early_()) return is('made', 'work', doing(filming)); if (early_ahead(p) && !ahead().problem) return is('made', 'queued', 'Film previews come next'); }
@@ -847,12 +848,12 @@ function ordering(p, a) {
     h('div', { className: 'row' }, h('button', { disabled: i === 0, onclick: () => move(i, -1), 'aria-label': `Move ${info(s).name} earlier` }, '←'), h('button', { disabled: i === a.shots.length - 1, onclick: () => move(i, 1), 'aria-label': `Move ${info(s).name} later` }, '→'), h('button', { onclick: () => choose(s) }, 'Cut'))))));
 }
 
-/** Every album with a film beside the others, for you to choose which to upload. Nothing is chosen for you, and only those are copied to folders. */
+/** Every finalized album beside the others, for you to choose which to upload. Nothing is chosen for you, and only those are copied to folders. */
 function uploadPage() {
-  const list = albumsNow().filter((p) => p.album.upload || candidate(p)), rest = albumsNow().filter((p) => !list.includes(p)), over = !!S.done.finish, broke = copy?.trip === S.trip.id && ['stopped', 'interrupted'].includes(copy.state);
+  const list = albumsNow().filter((p) => p.album.final), rest = albumsNow().filter((p) => !list.includes(p)), over = !!S.done.finish, broke = copy?.trip === S.trip.id && ['stopped', 'interrupted'].includes(copy.state);
   show(h('h1', {}, over ? 'What you uploaded' : 'Which ones go on the grid?'), h('p', { className: 'quiet' }, over ? 'The trip is finished, so nothing more can be copied.' : 'Choose your albums, then copy them to folders for Lightroom.'), broke && ending(copy),
-    list.length ? h('div', { className: 'picks' }, list.map((p) => pickRow(p, over))) : h('div', { className: 'found' }, h('p', {}, 'Nothing here yet. Give an album a film and it shows up.')),
-    rest.length > 0 && !over && [h('h2', { className: 'later' }, 'Not ready yet'), h('ul', { className: 'plainlist' }, rest.map((p) => h('li', {}, h('a', { href: stepLink(p, standing(p).at) }, p.title), h('span', { className: 'quiet' }, !p.album.shots.length ? ', no photos yet' : !p.album.narrowed ? ', to narrow down first' : ', no film yet'))))]);
+    list.length ? h('div', { className: 'picks' }, list.map((p) => pickRow(p, over))) : h('div', { className: 'found' }, h('p', {}, 'Nothing here yet. Finalize an album and it shows up.')),
+    rest.length > 0 && !over && [h('h2', { className: 'later' }, 'Not ready yet'), h('ul', { className: 'plainlist' }, rest.map((p) => h('li', {}, h('a', { href: stepLink(p, standing(p).at) }, p.title), h('span', { className: 'quiet' }, !p.album.shots.length ? ', no photos yet' : !p.album.narrowed ? ', to narrow down first' : !p.album.film ? ', no film yet' : ', to finalize'))))]);
   if (!list.length || over) return;
   const mine = uploads(), togo = mine.filter((p) => sending(p).kind === 'you').length, ask = mine.filter((p) => needsShape(p) && sending(p).kind === 'you').length;
   foot(!mine.length ? 'Nothing chosen yet' : copying() ? 'Copying to folders' : ask ? `${count(ask, 'album')} to make portrait or landscape first` : togo ? `${count(mine.length, 'album')} chosen${togo < mine.length ? `, ${togo} to copy` : ''}` : `${count(mine.length, 'album')} copied, ready to import into Lightroom`,
@@ -871,13 +872,23 @@ function pickRow(p, over) {
 }
 /** The strip along the bottom: what you have settled, and the way on from here. */
 function foot(say, ...ways) { $('bar').hidden = false; $('bar').replaceChildren(h('strong', { className: 'say' }, say), h('div', { className: 'row' }, ways)); }
+/** The album to go on to from this one: the first that waits for you, or else the first that isn't finished. Its page says what is being made. */
+const nextAlbum = (p) => { const left = inTurn().filter((x) => x !== p && standing(x).kind !== 'done'); return left.find((x) => standing(x).kind === 'you') ?? left[0]; };
+/** You are done with this album, so the next one opens. After the last one you stay, and the way on is to choose what to upload. */
+async function finalize(p) {
+  const final = (on) => change({ do: 'final', album: p.album.id, on }), here = location.hash; if (!await final(true)) return;
+  const next = nextAlbum(album_() ?? p); if (next && location.hash === here) { location.hash = stepLink(next, standing(next).at); scrollTo(0, 0); }
+  toast(`${p.title} is finalized.`, async () => { if (await final(false)) location.hash = here; });
+}
 /** On the film pages, once an album has its film, that way on is always in sight. Changing the film stays as easy as before. */
 function wayOn(p) {
-  const next = inTurn().find((x) => x !== p && standing(x).kind === 'you'), on = next && h('a', { className: 'btn main', href: stepLink(next, standing(next).at), title: next.title }, 'Next album');
+  if (S.done.finish) return void ($('bar').hidden = true);
+  const next = nextAlbum(p), on = next && h('a', { className: 'btn main', href: stepLink(next, standing(next).at), title: next.title }, 'Next album');
   if (p.album.shots.length && !p.album.narrowed) return foot('Not narrowed down yet.', h('a', { className: 'btn main', href: narrowLink(p) }, 'Narrow down'));
   const listing = where().page === 'films' && p.album.previews.kept.length > 0; // with a shortlist, the way on is to compare it
-  if (!candidate(p)) return next && !listing && ['work', 'queued'].includes(standing(p).kind) ? foot(standing(p).kind === 'work' ? 'Lightroom is working on this album.' : 'This album is in the queue.', on) : void ($('bar').hidden = true);
-  foot(`${p.album.film} is this album's film.`, on, h('a', { className: `btn ${next ? '' : 'main'}`, href: link('upload') }, 'Choose what to upload'));
+  if (!candidate(p)) return next && standing(next).kind === 'you' && !listing && ['work', 'queued'].includes(standing(p).kind) ? foot(standing(p).kind === 'work' ? 'Lightroom is working on this album.' : 'This album is in the queue.', on) : void ($('bar').hidden = true);
+  if (!p.album.final) return foot(`${p.album.film} is this album's film.`, h('button', { className: 'main', onclick: () => finalize(p) }, 'Finalize album'));
+  foot(next ? `Finalized, in ${p.album.film}.` : 'Every album is finalized.', on || h('a', { className: 'btn main', href: link('upload') }, 'Choose what to upload'));
 }
 
 // ---- films ----
@@ -1277,7 +1288,7 @@ function tripFlow(page) {
   const mine = S.picker.proposals.filter((p) => p.own && p.gathered && !p.cleared && !p.album).length;
   const themesSay = suits && mine && !stuck ? `${mine} to go through, Claude's to come` : looking ? 'Claude is hunting for its own' : S.search.held && stuck ? "Claude's search has stopped" : stuck ? 'After places and marks' : suits ? "Claude's own are next" : !ready() ? 'After set-up' : list.length ? `${list.length} shortlisted${more ? `, ${more} left` : ''}` : more ? `${more} to go through` : 'Write your own, or ask for more';
   // Where you can go on to from here: the next step that has something for you. Its number pulses. Only ever one, so it stays a hint, and never the one you are on.
-  const over_ = !!S.done.finish, toUpload = !yours && (copyOut || !sent.length && free), wrap = sent.length > 0 && !copyOut && !busy && !yours && !free;
+  const over_ = !!S.done.finish, all = list.length > 0 && over === list.length, toUpload = all && (copyOut || !sent.length && free), wrap = sent.length > 0 && !copyOut && !busy && all && !free;
   const open = over_ ? [] : [at && !at.work && !waitsHere({ read: 'prepare', look: 'look' }[at.page]) && !ready() && 1, themesOpen() && !S.shortlisted && (mine || more && ready() || stuck) && 2, list.length && (go ? yours : themesOpen()) && 3, toUpload && 4, wrap && 5].filter((n) => n && n !== on), next = open.find((n) => n > on) ?? open[0];
   const stage = (n, t, href, say, { done, kind = '', go, quiet } = {}, inside) => {
     const words = [h('span', { className: 'num', 'aria-hidden': 'true' }, done ? '✓' : n), h('span', {}, h('strong', {}, t), h('span', { className: 'say' }, say))];
@@ -1288,7 +1299,7 @@ function tripFlow(page) {
     stage(1, 'Set-up', link('setup'), !at || ready() ? 'Photos, places and marks' : 'Once per trip', { done: ready() || !at }, (on === 1 || !ready() && at) && h('ul', { className: 'subs' }, steps.filter((s) => s.page !== 'ideas' || !ready()).map(sub))),
     stage(2, 'Themes', themesOpen() && link('themes'), themesSay, { done: themesOpen() && S.shortlisted, kind: stuck || (ready() || mine) && !S.shortlisted ? 'yours' : looking ? 'back' : '' }),
     stage(3, 'Albums', first && stepLink(first, standing(first).at), !list.length ? 'After your shortlist' : !go ? `${list.length} to go through next` : `${over} of ${list.length} done${yours ? `, ${yours} waiting for you` : ''}`, { done: S.shortlisted && over > 0 && over === list.length, kind: !go ? '' : yours ? 'yours' : making ? 'work' : '', go: !go && themesOpen() && toAlbums }, go && list.length > 0 && h('ul', { className: 'items' }, panelOrder().map(albumItem))),
-    stage(4, 'Upload', list.length && link('upload'), busy ? 'Copying to folders' : copyOut ? `${copyOut} to copy to folders` : sent.length ? `${count(sent.length, 'album')} copied` : free && !S.done.finish ? `${free} to choose from` : 'Once an album has a film', { kind: busy ? 'work' : copyOut && !S.done.finish ? 'yours' : '', quiet: !free && !sent.length }),
+    stage(4, 'Upload', list.length && link('upload'), busy ? 'Copying to folders' : copyOut ? `${copyOut} to copy to folders` : sent.length ? `${count(sent.length, 'album')} copied` : free && !S.done.finish ? `${free} to choose from` : 'Once an album is finalized', { kind: busy ? 'work' : copyOut && !S.done.finish ? 'yours' : '', quiet: !free && !sent.length }),
     stage(5, 'Finish', link('finish'), S.done.finish ? "That's a wrap" : "Once they're in Lightroom", { done: over_, quiet: !over_ && !wrap }));
   flow.style.setProperty('--beat', `-${Date.now() % 2400}ms`); // the panel is drawn again often, and the pulse carries on where it was
   flow.style.setProperty('--albums', list.length);
