@@ -4,7 +4,7 @@ import { basename, resolve } from 'node:path';
 import { config } from './config.ts';
 import { otherMarks, runShots, stagesDone, type Db, type Run } from './db.ts';
 import { copies, exportHome, planExport } from './export.ts';
-import { gate, unasked, shortlisted } from './ideas.ts';
+import { gate, unasked, shortlisted, untitled } from './ideas.ts';
 import { markingOrder } from './marking.ts';
 import { ungathered } from './picker.ts';
 import { readOutings } from './places.ts';
@@ -57,7 +57,10 @@ export function planSuggest(db: Db, r: Run): Plan {
 
 export function planGather(db: Db, r: Run): Plan {
   const left = ungathered(db, r.id), calls = Math.ceil(runShots(db, r.id).length / config.albums.gatherBatch);
-  return { lines: left.length ? [`Would ask Claude which photos could fit ${left.map((x) => x.title).join(', ')}. Up to ${n(calls, 'call')} each, on your plan.`] : [], problem: left.length ? undefined : 'Claude has already looked for photos for every theme you picked or wrote.' };
+  const names = untitled(db, r.id).filter((p) => !left.some((x) => x.id === p.id)); // the others get theirs with their photos
+  return { lines: [...(left.length ? [`Would ask Claude which photos could fit ${left.map((x) => x.title).join(', ')}. Up to ${n(calls, 'call')} each, on your plan.`] : []),
+    ...(names.length ? [`Would ask Claude for a short title for ${n(names.length, 'theme')} you wrote, in one small call each.`] : [])],
+    problem: left.length || names.length ? undefined : 'Claude has already looked for photos for every theme you picked or wrote.' };
 }
 
 export function planSteer(db: Db, r: Run): Plan {
