@@ -54,7 +54,7 @@ export const config = {
   },
   albums: {
     min: 5,
-    max: 20, // Instagram's limit
+    max: 20, // Instagram's limit. The most you can aim for; an album may still hold more, after a warning
     target: 10, // photos to narrow an album down to, until you set a size yourself
     gate: 7, // both "obvious without a title" and "variety" must reach this
     poolMax: 250, // most photos shown to Claude at once

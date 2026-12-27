@@ -805,16 +805,25 @@ function narrowPage() {
 let openCut = false;
 /** What changes with every cut, without touching the photos. */
 function narrowSays(p) {
-  const a = p.album, n = a.shots.length, want = a.target, most = S.picker.max, over = n - want, full = n > most;
-  $('tocut').textContent = !n ? 'You cut them all' : over > 0 ? `${n} down to ${want}` : over ? `${count(n, 'photo')}, room for ${-over} more` : `Down to ${n}. Nice.`;
+  const a = p.album, n = a.shots.length, want = a.target, most = S.picker.max, over = n - want;
+  $('tocut').textContent = !n ? 'You cut them all' : over > 0 && a.narrowed ? `${n} photos, all in` : over > 0 ? `${n} down to ${want}` : over ? `${count(n, 'photo')}, room for ${-over} more` : `Down to ${n}. Nice.`;
   $('aimed').textContent = want; for (const b of document.querySelectorAll('[data-aim]')) b.disabled = want + Number(b.dataset.aim) < 1 || want + Number(b.dataset.aim) > most;
   const box = $('cut'); if (box) {
     box.hidden = !a.cut.length; box.firstChild.textContent = `Cut (${a.cut.length})`;
     box.lastChild.replaceChildren(...[...a.cut].reverse().map((s) => h('div', {}, photo(s, a.cut), h('button', { className: 'small', 'data-back': s, 'aria-label': `Bring back ${info(s).name}`, onclick: () => choose(s) }, 'Bring back'))));
   }
-  foot(full ? `Instagram takes ${most} at most. Cut ${n - most} more.` : over > 0 ? `${over} more to cut` : n ? 'These are the ones' : 'Bring some back, or choose others', S.picker.undo && h('button', { onclick: () => change({ do: 'undo' }), title: `Undo ${S.picker.undo}` }, 'Undo'), h('a', { className: 'btn', href: albumLink(p) }, 'Choose more'),
-    n > 0 && (a.narrowed ? h('a', { className: `btn ${candidate(p) ? '' : 'main'}`, href: filmLink(p) }, 'Compare films') : h('button', { id: 'narrowed', className: over > 0 ? '' : 'main', disabled: full, onclick: () => change({ do: 'narrowed', album: a.id }).then((s) => { if (s) location.hash = filmLink(p); }) }, over > 0 ? `Keep all ${n}` : 'Done, compare films')));
+  foot(over > 0 && a.narrowed ? `Keeping all ${n}` : over > 0 ? `${over} more to cut${n > most ? `. Instagram takes ${most} at most.` : ''}` : n ? 'These are the ones' : 'Bring some back, or choose others', S.picker.undo && h('button', { onclick: () => change({ do: 'undo' }), title: `Undo ${S.picker.undo}` }, 'Undo'), h('a', { className: 'btn', href: albumLink(p) }, 'Choose more'),
+    n > 0 && (a.narrowed ? h('a', { className: `btn ${candidate(p) ? '' : 'main'}`, href: filmLink(p) }, 'Compare films') : h('button', { id: 'narrowed', className: over > 0 ? '' : 'main', onclick: () => (over > 0 ? askSure(p) : narrowed(p)) }, over > 0 ? `Keep all ${n}` : 'Done, compare films')));
 }
+const narrowed = (p) => change({ do: 'narrowed', album: p.album.id }).then((s) => { if (s) location.hash = filmLink(p); });
+/** More photos than you aimed for, or than a post takes: it asks once, and then it is up to you. */
+function askSure(p) {
+  const box = $('sure'), n = p.album.shots.length, most = S.picker.max, close = () => box.close();
+  box.replaceChildren(h('h2', { id: 'surehead' }, 'Are you sure?'), h('p', { id: 'suresay' }, n > most ? `That's ${n} photos. Instagram takes ${most} at most in one post, and you aimed for ${p.album.target}.` : `That's ${n} photos. You aimed for ${p.album.target}.`),
+    h('div', { className: 'row' }, h('button', { id: 'cutmore', onclick: close }, 'Keep cutting'), h('button', { className: 'main', onclick: () => { close(); narrowed(p); } }, `Yes, keep all ${n}`)));
+  box.showModal(); $('cutmore').focus();
+}
+$('sure').addEventListener('click', (e) => { if (e.target === $('sure')) $('sure').close(); }); // beside it
 /** After a change: a photo you cut leaves the wall, and the others stay as they are, without being loaded again. */
 function narrowAgain() {
   const p = album_(), cells = [...document.querySelectorAll('.wall.narrow .cell')], of = (b) => Number(b.dataset.shot);
@@ -1529,7 +1538,7 @@ function draw() {
 let filmSpot = null; // where you were among all the films, for when you come back from the shortlist
 addEventListener('hashchange', async () => {
   if (draw.at?.startsWith('#films/')) filmSpot = { hash: draw.at, at: filmAt() };
-  takeFilms(false); trying = null; drawer = false; $('jobs').close();
+  takeFilms(false); trying = null; drawer = false; $('jobs').close(); $('sure').close();
   await load(); await openFilms(); draw();
   if (filmSpot?.hash === location.hash) goToFilm(filmSpot.at);
 });
@@ -1545,7 +1554,7 @@ async function checkVersion() {
     $('fresh').hidden = now === version; if (S || T.trips.length) header(where().page);
   } catch { /* restarting, or stopped */ }
 }
-const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '') || $('big').open || $('jobs').open;
+const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '') || $('big').open || $('jobs').open || $('sure').open;
 $('fresh').addEventListener('click', () => location.reload());
 document.addEventListener('visibilitychange', async () => { if (document.hidden) return; await checkVersion(); if (!$('fresh').hidden && !typing()) location.reload(); });
 checkVersion(); setInterval(checkVersion, 30_000);
