@@ -11,6 +11,8 @@ import { previewPath, writeAtomic } from './images.ts';
 import type { Log } from './log.ts';
 import { setStartAtLogin, startsAtLogin } from './login.ts';
 import { copies, exportHome } from './export.ts';
+import { Chat } from './chat.ts';
+import { Claude } from './claude.ts';
 import { AskedQueue, WAITS, type Waits } from './asked.ts';
 import { Early } from './early.ts';
 import { planFinish } from './finish.ts';
@@ -31,7 +33,9 @@ const FILES: Record<string, [string, string]> = { '/': ['index.html', 'text/html
 const SIZES = [360, 900, config.prepare.previewPx];
 
 /** The pages. Answers only to this Mac, and only to requests its own pages make. */
-export function serve(db: Db, log: Log, port: number = config.port, jobs = new Jobs(log), seen = { change: 0 }, copying = new Jobs(log), lightroom = new Jobs(log)): Promise<Server> {
+export function serve(db: Db, log: Log, port: number = config.port, jobs = new Jobs(log), seen = { change: 0 }, copying = new Jobs(log), lightroom = new Jobs(log), claude: Pick<Claude, 'ask'> = new Claude(log)): Promise<Server> {
+  // The chat only reads, so it answers beside everything else and has no place in any queue.
+  const chat = new Chat(db, claude);
   // Lightroom's work and Claude's use nothing of each other's, so they run side by side.
   // Copying an album out is quick and only reads the originals, so it has a place of its own and never waits for Lightroom or Claude.
   const names = new Gazetteer(log);
@@ -56,7 +60,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
     try {
       db.prepare('DELETE FROM asked WHERE run_id = ?').run(run.id);
       db.prepare('DELETE FROM film_queue WHERE proposal_id IN (SELECT id FROM proposal WHERE run_id = ?)').run(run.id);
-      await asked.makeWay(); await Promise.all([halt(jobs, run.id), halt(lightroom, run.id)]);
+      await asked.makeWay(); await Promise.all([chat.stop(run.id), halt(jobs, run.id), halt(lightroom, run.id)]);
       preparer.hold = run.id; // a step that was just about to start may have let go of it
       return jobs.start({ step: 'reset', trip: run.id, name: run.name, albumsToo });
     } catch (e) { leaving = preparer.hold = null; background(); throw e; } finally { asked.hold = false; if (!jobs.busy) wake(); }
@@ -105,6 +109,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         if (url.pathname === '/api/trips') return send(200, { trips: trips(), job: jobs.current, ...films(), canChoose: process.platform === 'darwin', atLogin: process.platform === 'darwin' ? startsAtLogin() : null });
         if (url.pathname === '/api/version') return send(200, { version: pageVersion() });
         if (url.pathname === '/api/job') return send(200, { job: jobs.current, last: jobs.last, lastFilms: lightroom.last?.step === 'films' ? lightroom.last : null, ...films(known(url.searchParams.get('trip'))), copy: copying.current });
+        if (url.pathname === '/api/chat') { if (chat.busy) seen.change = Date.now(); const trip = known(url.searchParams.get('trip')); return send(200, trip ? chat.state(trip) : { lines: [], doing: null }); } // an update waits while you wait for an answer
         if (url.pathname === '/api/names') return send(200, names.find(db, getRun(db, url.searchParams.get('trip') ?? '').id, Number(url.searchParams.get('start')), (url.searchParams.get('q') ?? '').slice(0, 120)));
         if (url.pathname === '/api/state') return send(200, await state(url.searchParams.get('trip') ?? undefined));
         return send(404, { error: 'Not found' });
@@ -133,6 +138,10 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       if (what === 'asked') { if (b.remove) asked.remove(Number(b.remove)); else await asked.go(Number(b.start)); return send(200, { job: jobs.current, ...films(Number(b.trip) || undefined) }); }
       const run = getRun(db, String(b.trip));
       if (leaving === run.id) throw new Refused(`${run.name} is being reset.`);
+      if (what === 'chat') {
+        if (b.do === 'ask') chat.ask(run, b.text, b.spot); else if (b.do === 'again') chat.again(run); else if (b.do === 'stop') await chat.stop(run.id); else if (b.do === 'clear') await chat.clear(run.id); else if (b.do === 'restore') chat.restore(run.id); else throw new Refused('Unknown action.');
+        log.event('change', { what, do: b.do }); return send(200, chat.state(run.id)); // the words stay out of the log
+      }
       if (what === 'plan' || what === 'run') {
         const step = b.step as Step; if (!STEPS.includes(step)) throw new Refused('Unknown step.');
         if (what === 'run' && step === 'finish' && b.sure !== true) throw new Refused('Say that your albums are in Lightroom first.');

@@ -1277,8 +1277,9 @@ function landing(page) {
 // The side panel. In a wide window it stays until you hide it, and that is remembered. In a narrow one it opens over the page and closes once you choose something.
 const narrow = matchMedia('(max-width: 900px)');
 let drawer = false;
-const folded = () => (narrow.matches ? !drawer : remember('panel') === 'off');
-function fold(away) { if (narrow.matches) drawer = !away; else remember('panel', away ? 'off' : 'on'); const at = document.querySelector('.tools') ? filmAt() : null; frameUp(); fit(); goToFilm(at); (away ? $('unfold') : $('fold'))?.focus({ preventScroll: true }); }
+const tight = matchMedia('(max-width: 1240px)'); // no room for the trip and the chat beside the page: the chat takes the trip's place
+const folded = () => (narrow.matches ? !drawer : remember('panel') === 'off' || tight.matches && chatting());
+function fold(away) { if (!away && tight.matches && chatting()) remember('chat', 'off'); if (narrow.matches) drawer = !away; else remember('panel', away ? 'off' : 'on'); const at = document.querySelector('.tools') ? filmAt() : null; frameUp(); fit(); goToFilm(at); (away ? $('unfold') : $('fold'))?.focus({ preventScroll: true }); }
 narrow.addEventListener('change', () => { drawer = false; if (S || where().page === 'trips') { frameUp(); fit(); } });
 
 const albumItem = (p) => { const x = standing(p), at = stepAt(x.at), page = where(), on = ALBUM[page.page] && page.id === p.id, cover = p.album.shots[0] ?? p.examples[0] ?? p.members[0]; return h('li', { className: `item ${x.kind}`, 'data-album': p.id }, h('a', { href: stepLink(p, x.at), 'aria-current': on ? 'true' : null }, cover ? img(cover, 360, '') : h('span', { className: 'nocover' }), h('span', {}, h('strong', {}, p.title), h('span', { className: 'say', 'data-say': p.id }, x.say),
@@ -1523,7 +1524,7 @@ function panel(page) {
   document.body.classList.toggle('panelled', !box.hidden);
   if (box.hidden) { onAlbums = false; return box.replaceChildren(); }
   box.setAttribute('aria-label', 'This trip');
-  box.replaceChildren(h('div', { className: 'who' }, h('div', {}, h('h2', {}, S.trip.name), h('p', { className: 'leave' }, h('a', { href: '#trips', className: 'soft' }, 'All trips'), h('a', { href: link('reset'), className: 'soft', 'aria-current': page === 'reset' ? 'page' : null }, 'Reset this trip'))), h('button', { id: 'fold', className: 'small', onclick: () => fold(true) }, 'Hide')), tripFlow(page), statusBox());
+  box.replaceChildren(h('div', { className: 'who' }, h('div', {}, h('h2', {}, S.trip.name), h('p', { className: 'leave' }, h('a', { href: '#trips', className: 'soft' }, 'All trips'), h('a', { href: link('reset'), className: 'soft', 'aria-current': page === 'reset' ? 'page' : null }, 'Reset this trip'))), h('button', { id: 'fold', className: 'small', onclick: () => fold(true) }, 'Hide')), tripFlow(page), chatButton(), statusBox());
   spots().forEach((x, i) => { if (x) x.scrollTop = at[i]; });
   const moved = shown.join() !== old; if (moved) glide(was);
   // On a new page, or once the album you are on has moved, where you are has to be in view, also far down a long list of albums.
@@ -1547,13 +1548,105 @@ function header(page) {
   $('nav').replaceChildren(...[hidden && h('button', { id: 'unfold', className: 'small', onclick: () => fold(false) }, 'Show trip'), p && h('h1', {}, p.title), p && renameButton(p),
     p && h('ol', { className: 'five', 'aria-label': 'Steps of this album' }, STEPS.map((x, i) => { const done = x.done(p.album), words = [h('span', { 'aria-hidden': 'true' }, done ? '✓' : i + 1), x.t], cls = done ? 'done' : on.at === x.id && ['work', 'queued'].includes(on.kind) ? 'work' : '';
       return h('li', {}, x.auto ? h('div', { className: cls, title: 'This happens by itself.' }, words) : h('a', { href: x.to(p), className: cls, 'aria-current': ALBUM[page] === x.id ? 'step' : null }, words)); })),
+    hidden && !chatting() && chatButton(),
     now && h('button', { id: 'jobsay', className: `plain small ${now.busy ? 'machine' : ''} ${now.back ? 'back' : ''}`, 'aria-haspopup': 'dialog', title: 'All jobs', onclick: openJobs }, now.say)].filter(Boolean));
   const five = document.querySelector('.five'), here = five?.querySelector('[aria-current]'); if (here) five.scrollLeft = here.offsetLeft + here.offsetWidth - five.offsetLeft - five.clientWidth + 20;
   $('top').hidden = !$('nav').children.length && $('fresh').hidden;
   main.style.setProperty('--top', `${$('top').offsetHeight}px`);
 }
 /** Everything around the page itself. */
-function frameUp() { const { page } = where(); panel(page); header(page); paintJobs(); }
+function frameUp() { const { page } = where(); document.body.classList.toggle('chatting', chatting()); panel(page); header(page); paintJobs(); chatUp(); } // the chat takes room, which the top of the page is measured in
+
+// ---- the chat ----
+// Beside the page, so what you ask about stays in sight. It is drawn apart from the page and the panel: neither takes away what you are typing or reading.
+let talk = { trip: null, lines: [], doing: null }, unread = false, talkTimer, goTo = null; // goTo is the film to show once its page is there
+const chatting = () => remember('chat') === 'on' && where().page !== 'trips' && !!S?.trip;
+const chatButton = () => h('button', { className: `asks ${unread ? 'unread' : ''}`, type: 'button', 'aria-expanded': String(chatting()), 'aria-controls': 'chat', onclick: () => openChat(!chatting()) }, h('i', { 'aria-hidden': 'true' }), 'Ask Claude', unread && h('span', { className: 'say' }, 'New answer'));
+function openChat(on) {
+  const at = document.querySelector('.tools') ? filmAt() : null;
+  remember('chat', on ? 'on' : 'off'); if (on) { unread = false; if (narrow.matches) drawer = false; }
+  frameUp(); fit(); goToFilm(at); (on ? $('say') : [...document.querySelectorAll('.asks')].at(-1))?.focus({ preventScroll: true });
+}
+tight.addEventListener('change', () => { if (S) { frameUp(); fit(); } });
+/** Opens or closes the chat to match, and builds it once for each trip. */
+function chatUp() {
+  const box = $('chat'), on = chatting();
+  box.hidden = !on;
+  if (!S?.trip || where().page === 'trips') return;
+  if (talk.trip !== S.trip.id) { talk = { trip: S.trip.id, lines: [], doing: null }; unread = false; box.replaceChildren(); hear(); }
+  if (on && !box.childElementCount) box.replaceChildren(h('div', { className: 'head' }, h('h2', { id: 'chathead' }, 'Ask Claude'), h('button', { id: 'chatover', className: 'plain small', onclick: startOver }, 'Start over'), h('button', { className: 'small', 'aria-label': 'Close the chat', onclick: () => openChat(false) }, 'Close')),
+    h('div', { id: 'said', role: 'log', 'aria-label': 'Your chat with Claude', tabIndex: 0 }), sayBox());
+  if (on) paintChat();
+}
+const draftKey = () => `say-${talk.trip}`;
+function sayBox() {
+  const text = h('textarea', { id: 'say', rows: 2, maxLength: 2000, placeholder: 'Ask about your albums, photos or films', 'aria-label': 'Your question', oninput: () => { try { sessionStorage.setItem(draftKey(), text.value); } catch { /* private window */ } }, onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sayIt(text.value); } } });
+  try { text.value = sessionStorage.getItem(draftKey()) ?? ''; } catch { /* private window */ }
+  return h('form', { onsubmit: (e) => { e.preventDefault(); sayIt(text.value); } }, text, h('div', { className: 'row' }, h('span', { className: 'small quiet' }, 'Uses your Claude plan'), h('button', { id: 'send', className: 'main' }, 'Ask')));
+}
+/** What you are looking at, which goes with the question. */
+function spot() {
+  const { page } = where(), p = ALBUM[page] && album_(), film = !p ? null : page === 'films' && document.querySelector('.tools') ? filmAt()?.film : page === 'whole' && !wholeSide ? wholeFilm : null;
+  return { page, album: p?.id, film: film && film !== 'base' ? film : undefined };
+}
+async function tell(body) { const trip = talk.trip, s = await post('chat', body); if (!s || trip !== talk.trip) return null; talk = { trip, ...s }; chatUp(); listen(); return s; }
+async function sayIt(text) {
+  if (!text.trim() || talk.doing) return;
+  if (await tell({ do: 'ask', text, spot: spot() })) { try { sessionStorage.removeItem(draftKey()); } catch { /* private window */ } if ($('say')?.value === text) $('say').value = ''; }
+}
+const startOver = () => tell({ do: 'clear' }).then((s) => { if (s) { $('say')?.focus(); toast('A clean page.', () => tell({ do: 'restore' })); } });
+/** Reads the chat again, and keeps reading while Claude is answering, also when the chat is closed. */
+async function hear() {
+  const trip = talk.trip, was = talk.doing; let s; try { s = await (await fetch(`/api/chat?trip=${trip}`)).json(); } catch { return listen(); }
+  if (trip !== talk.trip || !s.lines) return;
+  talk = { trip, ...s };
+  if (was && !s.doing && !chatting() && s.lines.at(-1)?.who === 'claude') { unread = true; frameUp(); } else chatUp();
+  listen();
+}
+function listen() { clearTimeout(talkTimer); if (talk.doing) talkTimer = setTimeout(hear, 700); }
+/** Things to ask from here, for when you don't know where to begin. */
+function openers() {
+  const page = where().page, p = ALBUM[page] && album_(), films = albumsNow().filter((x) => x.album.film).length;
+  if (p && onFilms(page)) return [p.album.previews.kept.length > 1 && 'Help me choose between the films on my shortlist', 'Which kind of film would suit these photos?', albumsNow().length > 1 && 'Is this one too close to my other albums?'];
+  if (p) return [p.album.shots.length > 2 && 'Which of these photos say the same thing twice?', "What's missing from this album?", 'What should come first?'];
+  if (page === 'upload' || films > 1) return ['Do any of my albums look too alike?', 'Which albums go well together on my feed?', 'What did I shortlist earlier that I could use instead?'];
+  return [albumsNow().length > 1 && 'Do any of my themes overlap?', 'What did I photograph most?', 'What should I do next?'];
+}
+/** A film on an album, to press: it takes you to that film among all of them, where you can shortlist or use it. */
+function filmHint({ album, look }) {
+  const p = S.picker.proposals.find((x) => x.id === album && x.album), l = S.looks.find((x) => x.id === look); if (!p || !l) return null;
+  const has = p.album.previews.photos.filter((x) => x.done.includes(look)), at = p.album.film === lookName(l) ? "This album's film" : p.album.previews.kept.includes(look) ? 'On your shortlist' : kindName(l.grp);
+  return h('a', { className: 'hint', href: filmLink(p), onclick: (e) => { goTo = look; if (location.hash === filmLink(p)) { e.preventDefault(); showFilm(); } } },
+    has.length > 0 && h('span', { className: 'shots' }, has.map((x) => shaped(h('span', { className: 'pic' }, h('img', { src: filmSrc(x.photo, look, 360), alt: '', loading: 'lazy' })), p, x.shot))),
+    h('span', {}, h('strong', {}, lookName(l)), h('span', { className: 'say' }, `${p.title} · ${at}`)));
+}
+/** Goes to the film pressed in the chat, once its page is drawn. */
+function showFilm() {
+  if (!goTo || where().page !== 'films') return;
+  if (filmGroup && !document.querySelector(`[data-look="${goTo}"]`)) { filmGroup = ''; draw(); }
+  const x = document.querySelector(`.filmwall [data-look="${goTo}"]`); goTo = null; if (!x) return;
+  const top = document.querySelector('.tools').getBoundingClientRect().bottom + (document.querySelector('.kindbar')?.offsetHeight ?? 0);
+  scrollBy({ top: x.getBoundingClientRect().top - Math.max(top + 12, (top + innerHeight - x.offsetHeight) / 2), behavior: 'instant' });
+  x.classList.add('found-it'); setTimeout(() => x.classList.remove('found-it'), 2400); markKind();
+}
+function chatLine(l) {
+  if (l.who === 'you') return h('div', { className: 'mine-said' }, h('p', {}, l.text), l.problem && h('div', { className: 'row' }, h('span', { className: 'warn small' }, l.problem), l === talk.lines.at(-1) && h('button', { className: 'small', onclick: () => tell({ do: 'again' }) }, 'Ask again')));
+  const photos = (l.show.photos ?? []).filter(info), shown = (l.show.films ?? []).map((f) => f.album), albums = (l.show.albums ?? []).filter((id) => !shown.includes(id)).flatMap((id) => S.picker.proposals.find((p) => p.id === id) ?? []);
+  return h('div', { className: 'claude-said' }, l.text.split(/\n+/).filter(Boolean).map((x) => h('p', {}, x)), (l.show.films ?? []).map(filmHint),
+    photos.length > 0 && h('div', { className: 'thumbs' }, photos.map((s) => photo(s, photos))),
+    albums.length > 0 && h('div', { className: 'row' }, albums.map((p) => h('a', { className: 'btn small', href: p.album ? stepLink(p, standing(p).at) : link('themes') }, p.title))));
+}
+/** Draws the conversation again when something in it changed. It stays at the end, unless you scrolled up to read. */
+function paintChat() {
+  const box = $('said'); if (!box) return;
+  const now = JSON.stringify([talk, S.rev, talk.lines.length ? '' : location.hash]); if (box.dataset.now === now) return;
+  const more = Number(box.dataset.n) !== talk.lines.length, end = more || box.scrollHeight - box.scrollTop - box.clientHeight < 60; box.dataset.now = now; box.dataset.n = talk.lines.length;
+  box.replaceChildren(...(talk.lines.length ? talk.lines.map(chatLine) : [h('div', { className: 'hello' }, h('p', { className: 'big' }, 'Stuck? Ask me.'), h('p', { className: 'quiet' }, 'I can see this trip, your albums and the film previews so far. I only give advice: nothing changes unless you press it.'), h('div', { className: 'openers' }, openers().filter(Boolean).map((x) => h('button', { onclick: () => sayIt(x) }, x))))]),
+    ...(talk.doing ? [h('div', { className: 'row' }, onIt(`${talk.doing}…`), h('button', { className: 'small', onclick: () => tell({ do: 'stop' }) }, 'Stop'))] : []));
+  $('send').disabled = !!talk.doing; $('chatover').hidden = !talk.lines.length;
+  // A long answer is read from its start.
+  const last = box.lastElementChild; if (!talk.lines.length) box.scrollTop = 0; else if (end) box.scrollTop = last?.className === 'claude-said' && more ? last.offsetTop - box.offsetTop - 12 : box.scrollHeight;
+}
 addEventListener('resize', () => main.style.setProperty('--top', `${$('top').offsetHeight}px`));
 function draw() {
   const at = where().page;
@@ -1579,7 +1672,8 @@ addEventListener('hashchange', async () => {
   if (draw.at?.startsWith('#films/')) filmSpot = { hash: draw.at, at: filmAt() };
   takeFilms(false); trying = null; drawer = false; $('jobs').close(); $('sure').close(); $('naming').close();
   await load(); await openFilms(); draw();
-  if (filmSpot?.hash === location.hash) goToFilm(filmSpot.at);
+  if (filmSpot?.hash === location.hash && !goTo) goToFilm(filmSpot.at);
+  showFilm(); goTo = null;
 });
 load().then(openFilms).then(() => { draw(); backToFilm(); }, () => { main.textContent = 'The tool is not running. Start it with: npm run albums -- serve'; });
 

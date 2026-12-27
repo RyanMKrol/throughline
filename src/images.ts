@@ -181,6 +181,17 @@ export async function lettered(photoIds: string[], code: string): Promise<string
   return out;
 }
 
+/** A film on a few photos, side by side, with its code. The name marks it as a sheet, so clearCopies takes it. */
+export async function filmSheet(files: string[], code: string): Promise<string> {
+  const out = join(paths.copies(), `strip-${createHash('sha256').update(files.join()).digest('hex').slice(0, 16)}-${code}.jpg`);
+  if (existsSync(out)) return out;
+  const cells = await Promise.all(files.map((f) => sharp(f).resize({ height: 420 }).toBuffer({ resolveWithObject: true })));
+  let x = 0; const parts: OverlayOptions[] = cells.map(({ data, info }) => { const left = x; x += info.width + 6; return { input: data, left, top: 0 }; });
+  const W = x - 6; parts.push({ input: strip(W, STRIP, code), left: 0, top: 420 });
+  await writeAtomic(out, await sharp({ create: { width: W, height: 420 + STRIP, channels: 3, background: '#282828' } }).composite(parts).jpeg({ quality: 84 }).toBuffer());
+  return out;
+}
+
 /** Deletes the page-sized copies of these photos, with and without a film, and those Claude was sent. They are made again when they are needed. `all` is for when no trip is left to need any. */
 export async function clearCopies(photos: Set<string>, all = false): Promise<void> {
   // A sheet of near-identical frames doesn't say whose it is, so all of those go.
