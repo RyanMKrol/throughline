@@ -53,7 +53,7 @@ A **photo** is one picture, perhaps with two files (RAW+JPEG). A **shot** is one
 7. `ANTHROPIC_API_KEY` is removed before calling Claude, so nothing is billed by accident. `--bare` can't be used, because it ignores the plan sign-in.
 8. Each run logs its start, every stage and how it ended.
 9. Films are never copied or imitated. Their licence forbids it. Previews are made by the owner's own Lightroom from the pack installed there. The settings are read on the Mac and stay there: nothing from the pack goes in this repo, in tests or to Claude.
-10. A verdict or note goes into the next `suggest` through `verdictText`. With none, the prompt is unchanged, so earlier answers are reused. "Cleared" is worked out from a "no" verdict and never stored.
+10. A verdict or note goes into the next `suggest` through `verdictText`. With none, the prompt is unchanged, so earlier answers are reused. "Cleared" is worked out from a "no" verdict and never stored. The pages have one way to say no: Remove, on every theme, because the owner narrows themes down by taking away what they don't like. Removed themes stay in a folded list at the bottom and can come back.
 11. The owner chooses the photos. Claude suggests and sorts, and never fills an album. It never rewrites, scores or corrects a theme the owner wrote.
 12. A crop is only ever shown, by the page's CSS (`shaped()` in `app.js`) or drawn on the contact sheet. No picture, film preview or original is cut, so moving one never makes Lightroom work again. A moved crop does make a copied folder out of date, because its guide shows it.
 13. No film is marked as a favourite or chosen in advance. The owner picks from the previews.
