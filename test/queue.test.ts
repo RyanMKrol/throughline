@@ -117,15 +117,21 @@ test('queue: it uses the photos chosen when the album joined, unless you change 
   await post('stop', { films: true, all: true });
 });
 
-test('queue: the whole album in some films waits in the same queue, beside the three photos', async () => {
+test('queue: the whole album in your films is in the same queue, ahead of three photos', async () => {
   const { jobs, post, add } = await open(), whole = (id: number, looks: string[]) => post('run', { step: 'films', album: id, looks });
   assert.ok((await whole(A, [])).error); assert.ok((await whole(A, ['gone'])).error); assert.deepEqual(queue(), []);
-  await add(A); await whole(A, [ID]); await add(B); assert.equal(jobs.current!.kind, 'three');
-  assert.deepEqual((await whole(A, [ID])).queue.items.map((q: any) => [q.album, q.kind, q.looks]), [[A, 'three', []], [A, 'whole', [ID]], [B, 'three', []]]);
+  db.prepare('INSERT INTO film_kept (proposal_id, look_id) VALUES (?,?)').run(A, ID);
+  // You are waiting for it, so the one being made steps aside, and carries on after it.
+  await add(A); await add(B); assert.equal(jobs.current!.kind, 'three');
+  assert.deepEqual((await whole(A, [ID])).queue.items.map((q: any) => [q.album, q.kind, q.looks]), [[A, 'whole', [ID]], [A, 'three', []], [B, 'three', []]]);
+  assert.equal(jobs.current!.kind, 'whole'); assert.deepEqual(jobs.current!.looks, [ID]); const n = jobs.started.length; await whole(A, [ID]); assert.equal(jobs.started.length, n);
   assert.match((await planFinish(db, getRun(db, String(run)))).problem!, /waiting for film previews/);
-  jobs.end('done'); assert.equal(jobs.current!.kind, 'whole'); assert.deepEqual(jobs.current!.looks, [ID]); assert.match((await whole(A, [ID])).error, /already being made/);
   assert.match((await post('film-queue', { remove: row(A, 'whole') })).error, /being made/);
-  jobs.end('stopped', { error: 'Lightroom said no' }); assert.deepEqual(jobs.started, [A, A, B]); await post('stop', { films: true, all: true });
+  jobs.end('stopped', { error: 'Lightroom said no' }); assert.deepEqual(jobs.started, [A, A, A]); assert.deepEqual(kinds().filter((q) => q.problem), [{ kind: 'whole', problem: 'Lightroom said no' }]);
+  await post('stop', { films: true, all: true });
+  // Pictures Lightroom could not make aren't tried by themselves, but you can ask for them again.
+  for (const s of album(A).shots) db.prepare("INSERT INTO film_render (photo_id, look_id, problem) SELECT lead_id, ?, 'no' FROM shot WHERE id = ?").run(ID, s); await whole(A, [ID]); assert.equal(jobs.current!.kind, 'whole'); jobs.end('done'); assert.deepEqual(queue(), []); assert.equal(jobs.busy, false);
+  db.exec('DELETE FROM film_render; DELETE FROM film_kept; DELETE FROM film_queue; DELETE FROM film_early');
 });
 
 test('copying: an album is copied out while Lightroom works, but not while the originals are moving', async () => {
@@ -277,28 +283,43 @@ test('queue: a database from before whole albums is brought up to date', () => {
   assert.equal((again.prepare("SELECT dflt_value d FROM pragma_table_info('film_queue') WHERE name = 'looks'").get() as { d: string }).d, "'[]'"); again.close();
 });
 
-test('early: a film you shortlist goes on the whole album by itself, and opening that page puts it first', async () => {
-  start(); const T = theme(shots.slice(8, 12)), { jobs, post, add } = await open(), more = ['W2', 'W3', 'W4']; more.forEach((id, i) => db.prepare('INSERT INTO look (id, name, grp, position) VALUES (?,?,?,?)').run(id, `Film ${id}`, 'RNI Test', 50 + i));
-  const was = config.lightroom.settleMs; (config.lightroom as any).settleMs = 0;
-  const keep = (look: string, on = true) => post('film-keep', { proposal: A, look, keep: on }), show = () => post('film-open', { proposal: A, whole: true }), now = () => jobs.current!, mine = () => album(A).shots, items = async () => (await post('film-queue', {})).queue.early.items;
-  const done = (looks: string[], of = mine()) => { for (const s of of) for (const l of looks) db.prepare('INSERT OR IGNORE INTO film_render (photo_id, look_id) SELECT lead_id, ? FROM shot WHERE id = ?').run(l, s); };
+test('early: a film you shortlist goes on the whole album by itself, ahead of other albums', async () => {
+  start(); const T = theme(shots.slice(8, 12)), C = theme(shots.slice(4, 8)); act(db, { do: 'pick', proposal: C }, rev(db)); for (const shot of shots.slice(4, 8)) act(db, { do: 'add', album: album(C).id, shot }, rev(db));
+  const film = (id: number, name: string) => db.prepare('UPDATE album SET film = ? WHERE proposal_id = ?').run(name, id); film(C, 'Some film'); // nothing in the background for this one
+  const { jobs, post } = await open(), more = ['W2', 'W3', 'W4', 'W5']; more.forEach((id, i) => db.prepare('INSERT INTO look (id, name, grp, position) VALUES (?,?,?,?)').run(id, `Film ${id}`, 'RNI Test', 50 + i));
+  const was = { ...config.lightroom }; Object.assign(config.lightroom, { settleMs: 0, keepMs: 0 });
+  const keepOn = (id: number, look: string, on = true) => post('film-keep', { proposal: id, look, keep: on }), keep = (look: string, on = true) => keepOn(A, look, on), show = () => post('film-open', { proposal: A, whole: true }), ask = (id: number) => post('film-open', { proposal: id }), now = () => jobs.current!, at = () => [now().album, now().kind], items = async () => (await post('film-queue', {})).queue.items.map((q: any) => [q.album, q.kind]);
+  const done = (looks: string[], of = album(A).shots) => { for (const s of of) for (const l of looks) db.prepare('INSERT OR IGNORE INTO film_render (photo_id, look_id) SELECT lead_id, ? FROM shot WHERE id = ?').run(l, s); };
   try {
-    await pick(post, T); assert.equal(now().album, T); await keep('W2'); assert.deepEqual([now().album, now().kind, now().looks, now().early], [A, 'whole', ['W2'], true]); // ahead of previews for a theme
-    // More of them in quick succession don't disturb it, and are made together straight after.
-    const n = jobs.started.length; await keep('W3'); await keep('W4'); assert.equal(jobs.started.length, n); done(['W2']); jobs.end('done'); assert.deepEqual(now().looks, ['W2', 'W3', 'W4']); assert.equal(now().early, true);
-    // One taken off isn't made any more. What is left to do goes on.
-    await keep('W4', false); assert.deepEqual(now().looks, ['W2', 'W3']); assert.equal(jobs.stops > 0, true);
-    // Opening the page makes the same job yours.
-    const m = jobs.started.length; await show(); assert.equal(now().early, false); assert.equal(jobs.started.length, m); await show(); assert.equal(jobs.started.length, m); done(['W3']); jobs.end('done');
-    assert.equal(now().album, T); assert.equal(now().kind, 'three'); await show(); assert.equal(now().album, T); // all made
+    // Ahead of background work, and it is yours: no early job.
+    await pick(post, T); assert.equal(now().album, T); assert.equal(now().early, true); await keep('W2'); assert.deepEqual([...at(), now().looks, !!now().early], [A, 'whole', ['W2'], false]);
+    // More of them don't disturb it, and are made together straight after.
+    let n = jobs.started.length; await keep('W3'); await keep('W4'); assert.equal(jobs.started.length, n); done(['W2']); jobs.end('done'); assert.deepEqual(now().looks, ['W2', 'W3', 'W4']);
+    // One taken off isn't worth starting again for, until nothing else is left to make.
+    n = jobs.started.length; await keep('W4', false); assert.equal(jobs.started.length, n); done(['W3']); await post('film-queue', {}); assert.equal(now().album, T); assert.deepEqual(await items(), []);
+    // Another album you asked for steps aside, and carries on straight after. A third one waits behind both.
+    for (const id of [B, C]) { film(id, ''); await ask(id); film(id, 'Some film'); } assert.deepEqual(at(), [B, 'three']); await keep('W4'); assert.deepEqual(at(), [A, 'whole']); assert.deepEqual(await items(), [[A, 'whole'], [B, 'three'], [C, 'three']]);
+    // A second shortlist waits for the first, not for the others. What you add to it, or take off, changes it while it waits.
+    await keepOn(C, 'W2'); await keepOn(C, 'W5'); assert.deepEqual(await items(), [[A, 'whole'], [C, 'whole'], [B, 'three'], [C, 'three']]); await keepOn(C, 'W2', false); assert.deepEqual(JSON.parse((db.prepare("SELECT looks FROM film_queue WHERE proposal_id = ? AND kind = 'whole'").get(C) as any).looks), ['W5']);
+    await keepOn(C, 'W5', false); assert.deepEqual(await items(), [[A, 'whole'], [B, 'three'], [C, 'three']]); done(['W4']); jobs.end('done'); assert.deepEqual(at(), [B, 'three']);
+    // This album's own three photos are what you are looking at, so those are finished first. Opening the whole album says otherwise.
+    await keepOn(B, 'W2'); assert.deepEqual(at(), [B, 'three']); assert.deepEqual(await items(), [[B, 'three'], [B, 'whole'], [C, 'three']]);
+    await post('film-open', { proposal: B, whole: true }); assert.deepEqual(at(), [B, 'whole']); assert.deepEqual(await items(), [[B, 'whole'], [B, 'three'], [C, 'three']]);
+    done(['W2'], album(B).shots); jobs.end('done'); jobs.end('done'); jobs.end('done'); assert.equal(now().album, T); await show(); assert.equal(now().album, T); // all made
     // A photo chosen later is made too, and one Lightroom could not do isn't tried for ever.
-    const extra = shots[9]; await post('album', { action: { do: 'add', album: album(A).id, shot: extra }, rev: rev(db) }); await post('film-queue', {}); assert.deepEqual([now().album, now().kind], [A, 'whole']);
-    for (const l of ['W2', 'W3']) db.prepare("INSERT INTO film_render (photo_id, look_id, problem) SELECT lead_id, ?, 'no' FROM shot WHERE id = ?").run(l, extra); jobs.end('done'); assert.equal(now().album, T); assert.deepEqual(queue(), []);
+    const extra = shots[9]; await post('album', { action: { do: 'add', album: album(A).id, shot: extra }, rev: rev(db) }); await post('film-queue', {}); assert.deepEqual(at(), [A, 'whole']);
+    for (const l of ['W2', 'W3', 'W4']) db.prepare("INSERT INTO film_render (photo_id, look_id, problem) SELECT lead_id, ?, 'no' FROM shot WHERE id = ?").run(l, extra); jobs.end('done'); assert.equal(now().album, T); assert.deepEqual(queue(), []);
     // Stop is not argued with. Shortlisting another film is asking again.
-    await keep('W4'); assert.equal(now().album, A); await post('stop', { films: true }); assert.equal(now().album, T); await show(); assert.equal(now().album, T); await keep('W4', false); await keep('W4'); assert.equal(now().album, A);
-    // A failure says why where one you asked for does, and waits for you.
-    jobs.end('stopped', { stage: 'put the films on the photos', error: 'Lightroom said no' }); assert.deepEqual(kinds().map((q) => [q.kind, q.problem]), [['whole', 'Lightroom said no']]); assert.equal(now().album, T); assert.ok(!(await items()).some((x: any) => x.album === A));
-    await keep('W4', false); await keep('W4'); assert.deepEqual([kinds(), now().album, now().kind], [[], A, 'whole']); // shortlisting it again tries again
-  } finally { (config.lightroom as any).settleMs = was; }
-  act(db, { do: 'unpick', album: album(T).id }, rev(db)); act(db, { do: 'remove', album: album(A).id, shot: shots[9] }, rev(db)); db.exec("DELETE FROM film_kept; DELETE FROM look WHERE id LIKE 'W%'"); start(); if (jobs.busy) jobs.end('interrupted');
+    await keep('W5'); assert.equal(now().album, A); await post('stop', { films: true }); assert.equal(now().album, T); await show(); assert.equal(now().album, T); await keep('W5', false); await keep('W5'); assert.equal(now().album, A);
+    // A failure says why, and waits for you. So does one that ends without all its pictures.
+    jobs.end('stopped', { stage: 'put the films on the photos', error: 'Lightroom said no' }); assert.deepEqual(kinds(), [{ kind: 'whole', problem: 'Lightroom said no' }]); assert.equal(now().album, T); await show(); assert.equal(now().album, T);
+    await keep('W5', false); await keep('W5'); assert.deepEqual(at(), [A, 'whole']); jobs.end('done'); assert.match(kinds()[0].problem, /did not make all/); assert.equal(now().album, T);
+    // Lightroom was quit: a shortlist doesn't open it again. Once you ask for something, it comes back.
+    await keep('W5', false); await keep('W5'); jobs.end('stopped', { stage: 'put the films on the photos', error: 'Lightroom was closed.' }); assert.equal(jobs.busy, false); assert.deepEqual(queue(), []); await keep('W5', false); await keep('W5'); assert.equal(jobs.busy, false);
+    await post('early', {}); assert.deepEqual(at(), [A, 'whole']); done(['W5']); jobs.end('done');
+    // Several in a row are waited for, so they are made in one go. Opening the page doesn't wait.
+    (config.lightroom as any).keepMs = 300; db.exec(`DELETE FROM film_kept WHERE proposal_id = ${B}; DELETE FROM film_render WHERE look_id LIKE 'W%'`); await keep('W2'); await keep('W3'); assert.equal(now().album, T); assert.deepEqual((await post('film-queue', {})).queue.early.items.filter((x: any) => x.kind === 'whole').map((x: any) => x.album), [A]);
+    await new Promise((ok) => setTimeout(ok, 450)); assert.deepEqual([...at(), now().looks], [A, 'whole', ['W2', 'W3', 'W4', 'W5']]); await post('stop', { films: true }); await keep('W2'); assert.equal(now().album, T); await show(); assert.deepEqual(at(), [A, 'whole']);
+  } finally { Object.assign(config.lightroom, was); }
+  for (const id of [T, C]) act(db, { do: 'unpick', album: album(id).id }, rev(db)); act(db, { do: 'remove', album: album(A).id, shot: shots[9] }, rev(db)); db.exec("DELETE FROM film_queue; DELETE FROM film_kept; DELETE FROM look WHERE id LIKE 'W%'"); start(); if (jobs.busy) jobs.end('interrupted');
 });
