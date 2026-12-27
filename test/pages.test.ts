@@ -253,6 +253,21 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   assert.equal(wrong.join('\n'), '');
 });
 
+test('start page: a trip still being read is named without a link, because it has no page yet', { skip: chromium ? false : 'Playwright is not installed' }, async (t) => {
+  const db = openDb(), log = new Log('test', true), folder = join(home, 'reading'); mkdirSync(folder); await photo(join(folder, 'R0.jpg'), { seed: 700, minute: 0 }); const run = await prepare(db, log, folder, 'A trip that was read');
+  const jobs = new Jobs(log), reading = (trip: number | null, name: string) => { jobs.current = { step: 'prepare', trip, name, folder: null, state: 'running', stage: 'find near-identical photos', done: 8, total: 10, started: new Date().toISOString(), error: '', logs: '' } as any; };
+  const server = await serve(db, log, 0, jobs), browser = await chromium.launch(), page = await browser.newPage({ viewport: { width: 1530, height: 1210 } }), at = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  t.after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
+  const box = page.locator('#status'), name = 'A made-up trip'; reading(null, name);
+  for (const width of [390, 1000, 1530, 2200]) {
+    await page.setViewportSize({ width, height: 1210 }); await page.goto(at); await page.reload(); await box.getByText(name).waitFor(); assert.equal(await box.getByRole('link').count(), 0); assert.equal(await box.getByRole('button', { name: 'Stop' }).count(), 1);
+    assert.deepEqual(await page.evaluate(`(${CHECK})([0, 0])`), []); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/reading-${width}.png` });
+  }
+  // From another trip it leads to the start page, and a trip that has pages keeps its link.
+  await page.setViewportSize({ width: 1530, height: 1210 }); await page.goto(`${at}#read/${run}`); await box.getByRole('link', { name }).click(); await page.waitForURL((u: URL) => u.hash === '#trips'); await page.locator('main h1', { hasText: 'Your trips' }).waitFor(); await box.getByText(name).waitFor(); assert.equal(await box.getByRole('link').count(), 0);
+  reading(run, 'A trip that was read'); await page.reload(); await box.getByRole('link', { name: 'A trip that was read' }).click(); await page.waitForURL((u: URL) => u.hash === `#read/${run}`);
+});
+
 test('themes page: Remove takes a theme off the list, and it can come back', { skip: chromium ? false : 'Playwright is not installed' }, async (t) => {
   const db = openDb(), log = new Log('test', true), folder = join(home, 'themes'); mkdirSync(folder);
   for (let i = 0; i < 6; i++) await photo(join(folder, `T${i}.jpg`), { seed: 400 + i * 9, minute: i * 70 });
@@ -294,7 +309,7 @@ test('themes page: Remove takes a theme off the list, and it can come back', { s
   await page.getByRole('button', { name: 'Undo' }).click(); await put(two).waitFor(); assert.equal(await mine.count(), 1); await put(two).click(); await mine.nth(1).waitFor();
   for (const width of [390, 1000, 1530, 2200]) { await page.setViewportSize({ width, height: 1210 }); await page.reload(); await mine.nth(1).waitFor(); for (const place of [0, .5, 1]) { wrong.push(...(await page.evaluate(`(${CHECK})([0, ${place}])`) as string[]).map((f) => `shortlist, ${width} wide, scrolled ${place}: ${f}`)); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/list-${width}-${place}.png` }); } }
   await page.setViewportSize({ width: 1530, height: 1210 }); await page.goto(page.url().replace('#themes', '#home')); await done.waitFor(); // a trip opens on the shortlist until then
-  await done.click(); await page.waitForURL((u: URL) => u.hash === `#album/${run}/${one}`); assert.ok(stage().themes); assert.equal(await page.locator('#side .item').count(), 2); assert.match(await stages.nth(1).innerText(), /^✓/);
+  await done.click(); await page.waitForURL((u: URL) => u.hash === `#album/${run}/${one}`); assert.ok(stage().themes); await page.locator('#side .item').nth(1).waitFor(); assert.equal(await page.locator('#side .item').count(), 2); assert.match(await stages.nth(1).innerText(), /^✓/);
   // Going back to add one is a press away, and taking one off leaves you there. A new idea of yours opens the shortlist again.
   await stages.nth(1).getByRole('link', { name: /Themes/ }).click(); await page.getByRole('button', { name: `Take Made-up circles off the shortlist` }).click(); await put(two).waitFor(); assert.equal(hash(), `#themes/${run}`); assert.equal(await mine.count(), 1); assert.equal(await done.innerText(), 'Go to the albums');
   await page.locator('#idea').fill('another of my own'); await page.getByRole('button', { name: 'Find photos for this' }).click(); await page.locator('#toalbums', { hasText: 'Done' }).waitFor(); assert.equal(stage().themes, undefined);
