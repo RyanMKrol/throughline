@@ -32,7 +32,8 @@ export class FilmQueue {
   add(trip: number, album: number, chosen: number[]): void {
     const kind: Kind = 'three';
     this.db.transaction(() => {
-      setFilmPhotos(this.db, album, chosen, filmShots(this.db, album, chosen, new Map(runShots(this.db, trip).map((s) => [s.id, s]))));
+      const three = filmShots(this.db, album, chosen, new Map(runShots(this.db, trip).map((s) => [s.id, s])));
+      if (three.every((s) => chosen.includes(s))) setFilmPhotos(this.db, album, chosen, three); // one you cut a moment ago keeps its place until you are done narrowing down
       this.db.prepare("DELETE FROM film_queue WHERE proposal_id = ? AND kind = ? AND problem <> ''").run(album, kind);
       this.db.prepare('INSERT INTO film_queue (proposal_id, kind, looks, place) VALUES (?,?,?, (SELECT COALESCE(MAX(place), 0) + 1 FROM film_queue)) ON CONFLICT DO UPDATE SET looks = excluded.looks').run(album, kind, '[]');
     })();

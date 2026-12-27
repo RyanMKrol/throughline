@@ -18,8 +18,22 @@ export function openDb(file = paths.db()): Db {
     db.transaction(() => db.exec('ALTER TABLE album_shot RENAME TO album_shot_old; CREATE TABLE album_shot (shot_id INTEGER NOT NULL REFERENCES shot(id), album_id INTEGER NOT NULL REFERENCES album(id), position INTEGER NOT NULL, PRIMARY KEY (album_id, shot_id)); INSERT INTO album_shot (shot_id, album_id, position) SELECT shot_id, album_id, position FROM album_shot_old; DROP TABLE album_shot_old')).immediate();
   if (!db.prepare("SELECT 1 FROM pragma_table_info('album') WHERE name = 'upload'").get()) db.exec("ALTER TABLE album ADD COLUMN upload INTEGER NOT NULL DEFAULT 0"); // from before you chose which albums to upload
   if (!db.prepare("SELECT 1 FROM pragma_table_info('album') WHERE name = 'shape'").get()) db.exec("ALTER TABLE album ADD COLUMN shape TEXT NOT NULL DEFAULT ''"); // from before albums were portrait or landscape
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('album') WHERE name = 'narrowed'").get()) carryOver(db);
   db.exec('DROP TABLE IF EXISTS album_removed'); // from before albums started empty; it would block putting an album back
   return db;
+}
+
+/**
+ * From before albums were narrowed down. One you had already taken on to its films is done with that, at the size it has.
+ * film_photo has rows once films go on three photos of its own.
+ */
+function carryOver(db: Db): void {
+  db.transaction(() => {
+    if (db.prepare("SELECT 1 FROM pragma_table_info('album') WHERE name = 'narrowed'").get()) return; // another process was first
+    db.exec(`ALTER TABLE album ADD COLUMN target INTEGER NOT NULL DEFAULT 0; ALTER TABLE album ADD COLUMN narrowed INTEGER NOT NULL DEFAULT 0;
+      UPDATE album SET narrowed = 1, target = (SELECT COUNT(*) FROM album_shot x WHERE x.album_id = album.id) WHERE id IN (SELECT album_id FROM album_shot)
+        AND (film <> '' OR proposal_id IN (SELECT proposal_id FROM film_kept UNION SELECT proposal_id FROM film_queue UNION SELECT proposal_id FROM film_photo))`);
+  }).immediate();
 }
 
 export interface Run { id: number; name: string; folder: string; created: string; stages: string }

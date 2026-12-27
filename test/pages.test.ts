@@ -52,8 +52,8 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   // The frame around every page: the side panel, the album's steps, and the panel folded away.
   const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
   await page.goto(at); await page.evaluate("localStorage.setItem('panel', 'on')");
-  act(db, { do: 'film', album, film: 'Made-up Slide 4' }, rev(db)); act(db, { do: 'upload', album, on: true }, rev(db)); // so the strip along the bottom is there
-  for (const panel of ['on', 'off']) for (const name of ['album', 'films', 'whole', 'upload', 'places', 'finish', 'reset']) for (const width of [390, 820, 1000, 1530, 2200]) {
+  act(db, { do: 'narrowed', album }, rev(db)); act(db, { do: 'film', album, film: 'Made-up Slide 4' }, rev(db)); act(db, { do: 'upload', album, on: true }, rev(db)); // so the strip along the bottom is there
+  for (const panel of ['on', 'off']) for (const name of ['album', 'narrow', 'films', 'whole', 'upload', 'places', 'finish', 'reset']) for (const width of [390, 820, 1000, 1530, 2200]) {
     await page.setViewportSize({ width, height: 900 }); await page.evaluate(`localStorage.setItem('panel', '${panel}')`); await page.goto(`${at}#${name}/${run}/${proposal}`); await page.reload(); await page.waitForSelector('main > :not(.quiet)');
     if (width < 900 && panel === 'on') { await page.locator('#unfold').click(); await page.waitForSelector('#side a'); }
     assert.equal(await page.locator("#side").isVisible(), panel === "on", `${name} at ${width}`);
@@ -111,10 +111,23 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   await tile.locator('.pick').click(); await settle(() => albumNow().shots.length === chosen - 1, 'a press still takes it out'); await page.waitForFunction(() => !(globalThis as any).document.querySelector('.cell').matches('.cropped, .chosen')); assert.equal(await size(), size1);
   await pull(80); await tile.locator('.pick').focus(); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(800); assert.equal(albumNow().crops[shot], crop1); assert.equal(albumNow().shots.length, chosen - 1);
   assert.equal(await page.locator('.cell.cropped:not(.chosen)').count(), 0); await tile.locator('.pick').click(); await page.locator('.cell.chosen.cropped').first().waitFor(); await settle(() => albumNow().shots.length === chosen, 'and puts it back'); assert.equal(albumNow().crops[shot], crop1); assert.equal(await tile.evaluate((e: any) => e.matches('.cropped')), true);
-  for (const shape of ['portrait', 'landscape'] as const) { act(db, { do: 'shape', album, shape }, rev(db)); for (const name of ['album', 'films', 'whole', 'upload']) for (const width of [390, 1000, 1530, 2200]) {
+  for (const shape of ['portrait', 'landscape'] as const) { act(db, { do: 'shape', album, shape }, rev(db)); for (const name of ['album', 'narrow', 'films', 'whole', 'upload']) for (const width of [390, 1000, 1530, 2200]) {
     await page.setViewportSize({ width, height: 900 }); await page.goto(`${at}#${name}/${run}/${proposal}`); await page.reload(); await page.waitForSelector('main > :not(.quiet)');
     for (const place of [0, 90, 1]) wrong.push(...(await page.evaluate(`(${CHECK})([0, ${place}])`) as string[]).map((f) => `${shape} ${name}, ${width} wide, scrolled ${place}: ${f}`)); } }
   assert.equal(wrong.join('\n'), ''); await page.setViewportSize({ width: 1530, height: 900 });
+
+  // Narrowing down: a press cuts a photo, a drag still only moves the crop, and a cut photo can come back. The aim guides, and only Done says that these are the ones.
+  db.prepare('UPDATE album SET narrowed = 0, target = 0 WHERE id = ?').run(album); act(db, { do: 'shape', album, shape: 'portrait' }, rev(db)); act(db, { do: 'target', album, size: 2 }, rev(db));
+  await page.goto(`${at}#album/${run}/${proposal}`); await page.reload(); await page.locator('#bar').getByRole('link', { name: 'Narrow down' }).click(); await page.getByRole('heading', { name: '3 down to 2' }).waitFor(); await page.getByRole('button', { name: 'Keep all 3' }).waitFor();
+  for (const width of [390, 820, 1000, 1530, 2200]) for (const size of [0, 1000]) { await page.setViewportSize({ width, height: 900 }); for (const place of [0, 90, 0.5, 1]) wrong.push(...(await page.evaluate(`(${CHECK})([${size}, ${place}])`) as string[]).map((f) => `narrow, ${width} wide, size ${size}, scrolled ${place}: ${f}`)); }
+  assert.equal(wrong.join('\n'), ''); await page.setViewportSize({ width: 1530, height: 900 }); await page.locator('#size').fill('300'); await page.evaluate('scrollTo(0, 0)');
+  const cells = page.locator('.wall.narrow .cell'), cell2 = cells.nth(1), cut = Number(await cell2.getAttribute('data-shot')), settleCells = async (n: number) => { for (let i = 0; i < 60 && await cells.count() !== n; i++) await page.waitForTimeout(50); assert.equal(await cells.count(), n); };
+  { const b = (await cell2.locator('.pick').boundingBox())!, x = b.x + b.width / 2, y = b.y + b.height / 2, had = albumNow().crops[cut]; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 20, y); await page.mouse.move(x + 40, y); await page.mouse.up(); await settle(() => albumNow().crops[cut] !== had, 'a drag moves the crop'); assert.equal(albumNow().shots.length, 3); }
+  await cell2.locator('.pick').click(); await settle(() => albumNow().shots.length === 2, 'a press cuts it'); assert.deepEqual(albumNow().cut, [cut]); await page.getByRole('button', { name: 'Done, compare films' }).waitFor(); await settleCells(2);
+  await page.locator('#cut summary').click(); await page.locator(`[data-back="${cut}"]`).click(); await settle(() => albumNow().shots.length === 3, 'it comes back'); await settleCells(3); assert.deepEqual(albumNow().cut, []); await page.getByRole('heading', { name: '3 down to 2' }).waitFor();
+  await page.getByRole('button', { name: 'Aim for one more' }).click(); await settle(() => albumNow().target === 3, 'the aim is saved'); assert.equal(albumNow().shots.length, 3); assert.equal(albumNow().narrowed, false);
+  await page.getByRole('button', { name: 'Put in order' }).click(); await page.getByText('1, cover').waitFor(); assert.equal(wrong.push(...(await page.evaluate(`(${CHECK})([0, 0])`) as string[])), 0);
+  await page.goto(`${at}#whole/${run}/${proposal}`); await page.locator('#bar').getByRole('link', { name: 'Narrow down' }).click(); await page.getByRole('button', { name: 'Done, compare films' }).click(); await page.locator('.filmwall').first().waitFor(); assert.equal(albumNow().narrowed, true);
 
   // How far the photos are with being ready for films, in every state it can be in, beside a step of Claude's and film previews that run at the same time.
   const now = { state: 'running', trip: run, name: 'A trip', started: new Date().toISOString(), logs: '', error: '', done: 3, total: 9 };
@@ -293,7 +306,7 @@ test('albums in the side panel: the most left to do first, your turn before what
   const db = openDb(), log = new Log('test', true), folder = join(home, 'order'); mkdirSync(folder);
   for (let i = 0; i < 3; i++) await photo(join(folder, `O${i}.jpg`), { seed: 700 + i * 9, minute: i * 70 });
   const run = await prepare(db, log, folder, 'A third trip'), shots = runShots(db, run), looks = db.prepare('SELECT id, name FROM look ORDER BY position').all() as { id: string; name: string }[];
-  const names = ['Finished one', 'Waits in the queue', 'Being made', 'Ready to compare', 'Not begun', 'On the whole album', 'Asked for by hand'], id: Record<string, number> = {};
+  const names = ['Finished one', 'Waits in the queue', 'Being made', 'Ready to compare', 'Not begun', 'On the whole album', 'Asked for by hand', 'To narrow down'], id: Record<string, number> = {};
   names.forEach((title, i) => { id[title] = Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?, ?, 'colour', 1, ?, ?)").run(run, title, i, JSON.stringify({ strangerSaid: [], same: 'What links them', different: '', films: [], fixes: [], spares: [], scores: {} })).lastInsertRowid); act(db, { do: 'pick', proposal: id[title] }, rev(db)); });
   finishStage(db, run, 'suggest'); finishStage(db, run, 'reveal'); finishStage(db, run, 'themes');
   const picture = await sharp({ create: { width: 300, height: 200, channels: 3, background: '#865' } }).jpeg().toBuffer();
@@ -301,6 +314,7 @@ test('albums in the side panel: the most left to do first, your turn before what
   const state = () => pickerState(db, run).proposals, albumOf = (title: string) => state().find((p) => p.id === id[title])!.album!.id;
   for (const title of names) if (title !== 'Not begun') for (const s of shots) act(db, { do: 'add', album: albumOf(title), shot: s.id }, rev(db));
   for (const title of names) act(db, { do: 'shape', album: albumOf(title), shape: 'portrait' }, rev(db));
+  for (const title of names) if (title !== 'Not begun' && title !== 'To narrow down') act(db, { do: 'narrowed', album: albumOf(title) }, rev(db)); act(db, { do: 'target', album: albumOf('To narrow down'), size: 1 }, rev(db));
   act(db, { do: 'film', album: albumOf('Finished one'), film: looks[0].name }, rev(db)); keepFilm(db, id['On the whole album'], looks[1].id, true);
   class Never extends Jobs { start(what: any) { return this.current = { ...what, folder: null, state: 'done', stage: '', done: 0, total: 0, started: new Date().toISOString(), error: '', logs: '' }; } }
   const server = await serve(db, log, 0, new Never(log)), browser = await chromium.launch(), page = await browser.newPage({ viewport: { width: 1530, height: 1210 }, colorScheme: 'dark' }), at = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
@@ -310,15 +324,15 @@ test('albums in the side panel: the most left to do first, your turn before what
   let mock: any = { filming: film('Being made'), items: [line(1, 'Being made'), line(2, 'Waits in the queue')] };
   await page.route(/api\/(state|job|film-open)/, async (r: any) => { try { const s = r.request().url().includes('film-open') ? await (await fetch(`${at}api/state?trip=${run}`)).json() as any : await (await r.fetch()).json(); for (const p of s.picker?.proposals ?? []) if (mock.items.some((q: any) => q.album === p.id)) p.album.previews.status = 'some'; await r.fulfill({ json: { ...s, filming: mock.filming, queue: { ...s.queue, items: mock.items } } }); } catch { /* the page went on to another one meanwhile */ } });
   const rows = page.locator('#side .item'), listed = () => rows.locator('strong').allInnerTexts(), becomes = async (want: string[]) => { for (let i = 0; i < 60 && String(await listed()) !== String(want); i++) await page.waitForTimeout(50); assert.deepEqual(await listed(), want); }, row = (title: string) => rows.filter({ hasText: title });
-  const first = ['Not begun', 'Being made', 'Waits in the queue', 'Ready to compare', 'Asked for by hand', 'On the whole album', 'Finished one'];
+  const first = ['Not begun', 'To narrow down', 'Being made', 'Waits in the queue', 'Ready to compare', 'Asked for by hand', 'On the whole album', 'Finished one'];
   await page.goto(`${at}#home/${run}`); await page.waitForURL((u: URL) => u.hash === `#album/${run}/${id['Not begun']}`); await becomes(first); // the trip opens on the first of them
   const steps = async (title: string) => row(title).locator('.pips').getAttribute('aria-label'), kind = async (title: string) => (await row(title).getAttribute('class'))!.replace('item ', '');
-  assert.deepEqual(await Promise.all(first.map(kind)), ['you', 'work', 'queued', 'you', 'you', 'you', 'done']);
+  assert.deepEqual(await Promise.all(first.map(kind)), ['you', 'you', 'work', 'queued', 'you', 'you', 'you', 'done']);
   // Making the previews is a step of its own, one before comparing them. Nothing at the top leads to it.
-  assert.equal(await steps('Being made'), 'Step 2 of 4, film previews'); assert.equal(await steps('Ready to compare'), 'Step 3 of 4, compare films'); assert.equal(await page.locator('.five li').count(), 4); assert.equal(await page.locator('.five a').count(), 3); await page.goto(`${at}#films/${run}/${id['Being made']}`); await page.locator('.five div.work', { hasText: 'Film previews' }).waitFor();
+  assert.equal(await steps('To narrow down'), 'Step 2 of 5, narrow down'); await row('To narrow down').getByText('3 chosen, 2 to cut').waitFor(); assert.equal(await steps('Being made'), 'Step 3 of 5, film previews'); assert.equal(await steps('Ready to compare'), 'Step 4 of 5, compare films'); assert.equal(await page.locator('.five li').count(), 5); assert.equal(await page.locator('.five a').count(), 4); await page.goto(`${at}#films/${run}/${id['Being made']}`); await page.locator('.five div.work', { hasText: 'Film previews' }).waitFor();
   // Blue is your turn, yellow is being made, and one in the queue has neither.
   const ink = async (title: string) => row(title).locator('.say').evaluate((x: any) => (globalThis as any).getComputedStyle(x).color), inks = await Promise.all(['Not begun', 'Being made', 'Waits in the queue', 'Finished one'].map(ink)); assert.equal(new Set(inks).size, 3); assert.equal(inks[2], inks[3]);
-  for (const scheme of ['dark', 'light'] as const) for (const name of ['album', 'films', 'whole', 'upload']) for (const width of [390, 820, 1000, 1530, 2200]) {
+  for (const scheme of ['dark', 'light'] as const) for (const name of ['album', 'narrow', 'films', 'whole', 'upload']) for (const width of [390, 820, 920, 1000, 1240, 1530, 2200]) {
     await page.emulateMedia({ colorScheme: scheme }); await page.setViewportSize({ width, height: 1210 }); await page.goto(`${at}#${name}/${run}/${id[name === 'films' ? 'Being made' : 'On the whole album']}`); await page.reload(); await page.locator('main > :visible').first().waitFor();
     if (width < 900) { await page.locator('#unfold').click(); await rows.first().waitFor(); }
     await page.waitForLoadState('networkidle'); for (const place of [0, .5, 1]) { wrong.push(...(await page.evaluate(`(${CHECK})([0, ${place}, ${width < 900}])`) as string[]).map((f) => `${name}, ${width} wide, scrolled ${place}: ${f}`)); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/order-${scheme}-${name}-${width}-${place}.png` }); }
@@ -327,9 +341,9 @@ test('albums in the side panel: the most left to do first, your turn before what
   // While your pointer is on the list it keeps its order, whatever finishes. Once you leave it, the albums move.
   await page.goto(`${at}#album/${run}/${id['Not begun']}`); await page.reload(); await becomes(first); await row('Finished one').hover();
   mock = { filming: film('Waits in the queue'), items: [line(2, 'Waits in the queue')] }; await row('Being made').locator('.say', { hasText: 'Film previews ready' }).waitFor(); assert.equal(await kind('Being made'), 'you'); assert.equal(await kind('Waits in the queue'), 'work'); assert.deepEqual(await listed(), first);
-  const then = ['Not begun', 'Waits in the queue', 'Being made', 'Ready to compare', 'Asked for by hand', 'On the whole album', 'Finished one']; await page.mouse.move(1000, 600); await becomes(then);
+  const then = ['Not begun', 'To narrow down', 'Waits in the queue', 'Being made', 'Ready to compare', 'Asked for by hand', 'On the whole album', 'Finished one']; await page.mouse.move(1000, 600); await becomes(then);
   // The same for the keyboard.
-  await row('Not begun').locator('a').focus(); await page.keyboard.press('Tab'); mock = { filming: null, items: [] }; await row('Waits in the queue').locator('.say', { hasText: 'Film previews ready' }).waitFor(); assert.deepEqual(await listed(), then); assert.match(await page.evaluate('document.activeElement.innerText'), /Waits in the queue/);
+  await row('Not begun').locator('a').focus(); await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); mock = { filming: null, items: [] }; await row('Waits in the queue').locator('.say', { hasText: 'Film previews ready' }).waitFor(); assert.deepEqual(await listed(), then); assert.match(await page.evaluate('document.activeElement.innerText'), /Waits in the queue/);
   for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
   // Next album is the first one in the list that waits for you.
   await page.goto(`${at}#whole/${run}/${id['Finished one']}`); await page.locator('#bar').getByRole('link', { name: 'Next album' }).click(); await page.waitForURL((u: URL) => u.hash === `#album/${run}/${id['Not begun']}`);

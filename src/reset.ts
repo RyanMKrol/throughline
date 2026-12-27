@@ -15,7 +15,7 @@ const HAS = '(SELECT value FROM json_each(?))';
 const ids = (db: Db, sql: string, ...of: unknown[]) => (db.prepare(sql).all(...of) as { id: number }[]).map((r) => r.id);
 /** Where a photo is used, by a trip or by one of a trip's themes, whether chosen or only suggested. */
 const USES = ['proposal_shot', 'fit', 'film_photo'].map((t) => `SELECT x.shot_id id, p.run_id run FROM ${t} x JOIN proposal p ON p.id = x.proposal_id`)
-  .concat(['album_shot', 'album_crop'].map((t) => `SELECT x.shot_id id, p.run_id run FROM ${t} x JOIN album a ON a.id = x.album_id JOIN proposal p ON p.id = a.proposal_id`), 'SELECT shot_id id, run_id run FROM run_shot').join(' UNION ');
+  .concat(['album_shot', 'album_cut', 'album_crop'].map((t) => `SELECT x.shot_id id, p.run_id run FROM ${t} x JOIN album a ON a.id = x.album_id JOIN proposal p ON p.id = a.proposal_id`), 'SELECT shot_id id, run_id run FROM run_shot').join(' UNION ');
 
 /** What belongs to this trip alone. A photo that another trip uses too is left out, so it keeps its mark and its pictures. */
 function belongings(db: Db, run: Run) {
@@ -83,7 +83,7 @@ export async function resetTrip(db: Db, log: Log, runId: number, albumsToo: bool
   log.event('reset-trip', { photos: mine.photos.length, themes: mine.proposals.length, shared: mine.shared.length, albums: albumsToo ? p.albums.length : 0 });
 }
 
-type Snapshot = { album?: { id: number; proposal_id: number }[]; album_shot?: { album_id: number }[]; album_crop?: { album_id: number }[] };
+type Snapshot = { album?: { id: number; proposal_id: number }[]; album_shot?: { album_id: number }[]; album_cut?: { album_id: number }[]; album_crop?: { album_id: number }[] };
 function forgetTrip(db: Db, run: Run, { shots, photos, proposals }: ReturnType<typeof belongings>): void {
   const del = (what: string, list: unknown[]) => db.prepare(`DELETE FROM ${what} IN ${HAS}`).run(JSON.stringify(list));
   db.transaction(() => {
@@ -94,10 +94,10 @@ function forgetTrip(db: Db, run: Run, { shots, photos, proposals }: ReturnType<t
     for (const e of db.prepare('SELECT id, detail, before FROM event').all() as { id: number; detail: string; before: string }[]) {
       const d = JSON.parse(e.detail) as { album?: number; proposal?: number }, b = JSON.parse(e.before) as Snapshot, gone = new Set((b.album ?? []).filter((a) => !stay.has(a.proposal_id)).map((a) => a.id));
       if (d.proposal !== undefined && !stay.has(d.proposal) || gone.has(d.album!)) db.prepare('DELETE FROM event WHERE id = ?').run(e.id);
-      else if (gone.size) db.prepare('UPDATE event SET before = ? WHERE id = ?').run(JSON.stringify({ ...b, album: b.album!.filter((a) => !gone.has(a.id)), album_shot: b.album_shot?.filter((a) => !gone.has(a.album_id)), album_crop: b.album_crop?.filter((a) => !gone.has(a.album_id)) }), e.id);
+      else if (gone.size) db.prepare('UPDATE event SET before = ? WHERE id = ?').run(JSON.stringify({ ...b, album: b.album!.filter((a) => !gone.has(a.id)), album_shot: b.album_shot?.filter((a) => !gone.has(a.album_id)), album_cut: b.album_cut?.filter((a) => !gone.has(a.album_id)), album_crop: b.album_crop?.filter((a) => !gone.has(a.album_id)) }), e.id);
     }
     const albums = ids(db, `SELECT id FROM album WHERE proposal_id IN ${HAS}`, JSON.stringify(proposals));
-    for (const t of ['album_shot', 'album_crop']) del(`${t} WHERE album_id`, albums);
+    for (const t of ['album_shot', 'album_cut', 'album_crop']) del(`${t} WHERE album_id`, albums);
     for (const t of ['album', 'proposal_shot', 'fit', 'gathered', 'verdict', 'film_photo', 'film_kept', 'film_queue', 'film_early']) del(`${t} WHERE proposal_id`, proposals);
     for (const t of ['proposal', 'direction', 'outing', 'run_shot', 'film_ready', 'asked']) db.prepare(`DELETE FROM ${t} WHERE run_id = ?`).run(run.id);
     db.prepare('DELETE FROM run WHERE id = ?').run(run.id);

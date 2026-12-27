@@ -60,7 +60,7 @@ test('6. the last photo can be taken out too', () => { const t = trip({ A: range
 test('7. an album holds a shot once, whichever of its frames is used', () => { const t = trip({ A: range(1, 6) }), a = t.pick('A', [1]); assert.throws(() => t.db.prepare('INSERT INTO shot_photo VALUES (?,?)').run('p1', 30), /UNIQUE/); assert.throws(() => t.go({ do: 'add', album: a, shot: 1 }), /already in this album/); assert.throws(() => t.db.prepare('INSERT INTO album_shot VALUES (1, ?, 99)').run(a), /UNIQUE/); });
 test('8. you choose which albums to upload, and only one with photos and a film can be chosen', () => {
   const t = trip({ A: range(1, 6), B: range(7, 12) }), a = t.pick('A'), up = (name = 'A') => t.see(name).album!.upload; assert.throws(() => t.go({ do: 'upload', album: a, on: true }), /photos and a film/);
-  t.go({ do: 'add', album: a, shot: 1 }); assert.throws(() => t.go({ do: 'upload', album: a, on: true }), /a film for A/); t.go({ do: 'film', album: a, film: 'x' }); assert.equal(up(), false); // a film alone chooses nothing
+  t.go({ do: 'add', album: a, shot: 1 }); assert.throws(() => t.go({ do: 'upload', album: a, on: true }), /Narrow down A first/); t.go({ do: 'narrowed', album: a }); assert.throws(() => t.go({ do: 'upload', album: a, on: true }), /a film for A/); t.go({ do: 'film', album: a, film: 'x' }); assert.equal(up(), false); // a film alone chooses nothing
   t.go({ do: 'upload', album: a, on: true }); assert.equal(up(), true); t.go({ do: 'upload', album: a, on: false }); assert.equal(up(), false); t.go({ do: 'undo' }); assert.equal(up(), true);
   t.go({ do: 'film', album: a, film: 'y' }); assert.equal(up(), true); t.go({ do: 'film', album: a, film: '' }); assert.equal(up(), false); t.go({ do: 'undo' }); assert.equal(up(), true);
   t.go({ do: 'remove', album: a, shot: 1 }); assert.equal(up(), false); const b = t.pick('B', [7]); t.go({ do: 'film', album: b, film: 'x' }); assert.equal(up('B'), false);
@@ -71,8 +71,8 @@ test('9. another near-identical frame can stand in, but only one of its own', ()
 });
 test('10. a second tab showing an old state is refused', () => { const t = trip({ A: range(1, 6), B: range(6, 15) }), old = rev(t.db); act(t.db, { do: 'pick', proposal: t.id.A }, old); assert.throws(() => act(t.db, { do: 'pick', proposal: t.id.B }, old), { name: 'Stale' }); assert.equal(t.see('B').album, null); });
 test('11. a change that is refused changes nothing', () => {
-  const t = trip({ B: range(11, 30) }), b = t.pick('B', range(11, 30)), before = rev(t.db);
-  assert.throws(() => t.go({ do: 'add', album: b, shot: 1 }), /already has 20/); assert.equal(rev(t.db), before); assert.deepEqual(t.see('B').album!.shots, range(11, 30));
+  const t = trip({ B: range(11, 31) }), b = t.pick('B', range(11, 31)), before = rev(t.db);
+  assert.throws(() => t.go({ do: 'narrowed', album: b }), /holds 20 photos.*Cut 1 more/); assert.equal(rev(t.db), before); assert.deepEqual(t.see('B').album!.shots, range(11, 31));
 });
 test('12. no clears a theme, unless you picked it', () => { const t = trip({ A: range(1, 6), B: range(1, 6) }); setVerdict(t.db, t.id.A, 'no', ''); assert.equal(t.see('A').cleared, true); t.pick('B'); setVerdict(t.db, t.id.B, 'no', ''); assert.equal(t.see('B').cleared, false); });
 test('13. an album is portrait or landscape once you say so, and a crop belongs to the photo in that album', () => {
@@ -84,6 +84,21 @@ test('13. an album is portrait or landscape once you say so, and a crop belongs 
   t.go({ do: 'crop', album: a, shot: 1, at: .7 }); t.go({ do: 'undo' }); assert.equal(at('A').crops[1], .2); t.go({ do: 'shape', album: a, shape: 'landscape' }); assert.deepEqual([at('A').shots, at('A').crops[1]], [[1], .2]); t.go({ do: 'undo' }); assert.equal(at('A').shape, 'portrait');
   t.go({ do: 'unpick', album: a }); t.go({ do: 'undo' }); assert.deepEqual([at('A').shape, at('A').crops], ['portrait', { 1: .2, 2: 1 }]);
 });
+test('14. any number of photos can be candidates, and you cut them down to the size you want', () => {
+  const t = trip({ A: range(1, 6), B: range(1, 6) }), a = t.pick('A', range(1, 25)), b = t.pick('B'), at = (name = 'A') => t.see(name).album!; assert.deepEqual([at().shots.length, at().target, at().narrowed, at().cut], [25, 10, false, []]);
+  for (const s of [3, 1, 4, 5, 6]) t.go({ do: 'cut', album: a, shot: s }); assert.deepEqual([at().shots, at().cut], [[2, ...range(7, 25)], [3, 1, 4, 5, 6]]); assert.throws(() => t.go({ do: 'cut', album: a, shot: 3 }), /not in this album/);
+  t.go({ do: 'add', album: a, shot: 1 }); assert.deepEqual([at().shots.at(-1), at().cut], [1, [3, 4, 5, 6]]); t.go({ do: 'undo' }); assert.deepEqual([at().shots.length, at().cut], [20, [3, 1, 4, 5, 6]]);
+  // The size guides you. Being over it doesn't stop you, and it is what other albums start from.
+  for (const size of [0, 21, 2.5, '8']) assert.throws(() => t.go({ do: 'target', album: a, size }), /1 to 20/); t.go({ do: 'target', album: a, size: 12 }); assert.deepEqual([at().target, at('B').target], [12, 12]);
+  t.go({ do: 'narrowed', album: a }); assert.equal(at().narrowed, true); t.go({ do: 'cut', album: a, shot: 2 }); assert.equal(at().narrowed, true); // changing your mind downwards is no reason to do it again
+  t.go({ do: 'add', album: a, shot: 2 }); assert.equal(at().narrowed, false); assert.throws(() => t.go({ do: 'narrowed', album: b }), /Choose some photos/);
+});
+test('15. an album that is done stays done until it grows past its size, or past a post once it has a film', () => {
+  const t = trip({ A: range(1, 6) }), a = t.pick('A', range(1, 4)), at = () => t.see('A').album!; t.go({ do: 'target', album: a, size: 5 }); t.go({ do: 'narrowed', album: a });
+  t.go({ do: 'add', album: a, shot: 5 }); assert.equal(at().narrowed, true); t.go({ do: 'add', album: a, shot: 6 }); assert.equal(at().narrowed, false); t.go({ do: 'narrowed', album: a }); t.go({ do: 'film', album: a, film: 'x' }); t.go({ do: 'upload', album: a, on: true });
+  for (const s of range(7, 20)) t.go({ do: 'add', album: a, shot: s }); assert.deepEqual([at().narrowed, at().upload], [true, true]); t.go({ do: 'add', album: a, shot: 21 }); assert.deepEqual([at().narrowed, at().upload], [false, false]);
+  for (const s of range(1, 21)) t.go({ do: 'cut', album: a, shot: s }); assert.deepEqual([at().shots, at().narrowed, at().cut.length], [[], false, 21]); t.go({ do: 'unpick', album: a }); t.go({ do: 'undo' }); assert.equal(at().cut.length, 21);
+});
 test('a crop: what stays, and in words', () => {
   assert.equal(crop(1.5, '', .5), null); assert.equal(crop(1.5, 'landscape'), null); assert.deepEqual(crop(1.5, 'portrait', 1), { x: .5, y: 0, w: .5, h: 1 }); const c = crop(2 / 3, 'portrait', 0)!; assert.deepEqual([c.x, c.y, c.w, Math.round(c.h * 100)], [0, 0, 1, 89]);
   assert.equal(cropWords(1.5, 'portrait', .5), '3:4, in the middle. Keeps 50%'); assert.equal(cropWords(1.5, 'portrait', .4), '3:4, a little towards the left. Keeps 50%'); assert.equal(cropWords(2 / 3, 'portrait', 1), '3:4, right at the bottom. Keeps 89%'); assert.equal(cropWords(2 / 3, 'landscape', .2), '3:2, towards the top. Keeps 44%'); assert.equal(cropWords(1.5, 'landscape', .2), 'none needed');
@@ -93,4 +108,12 @@ test('albums from when a photo could be in one album only are carried over', () 
   const file = join(mkdtempSync(join(tmpdir(), 'old-')), 'albums.sqlite'), old = openDb(file); old.pragma('foreign_keys = OFF');
   old.exec("DROP TABLE album_shot; CREATE TABLE album_shot (shot_id INTEGER PRIMARY KEY REFERENCES shot(id), album_id INTEGER NOT NULL REFERENCES album(id), position INTEGER NOT NULL); INSERT INTO photo (id, name, width, height, facts) VALUES ('p', 'P', 3, 2, '{}'); INSERT INTO shot (id, lead_id) VALUES (7, 'p'); INSERT INTO run (id, name, folder) VALUES (1, 't', '/t'); INSERT INTO proposal (id, run_id, title, axis, passed, rank, detail) VALUES (1, 1, 'A', 'own', 1, 0, '{}'), (2, 1, 'B', 'own', 1, 0, '{}'); INSERT INTO album (id, proposal_id, title) VALUES (1, 1, 'A'), (2, 2, 'B'); INSERT INTO album_shot VALUES (7, 1, 3)"); old.close();
   for (let i = 0; i < 2; i++) { const db = openDb(file); assert.deepEqual(db.prepare('SELECT shot_id, album_id, position FROM album_shot WHERE album_id = 1').all(), [{ shot_id: 7, album_id: 1, position: 3 }]); if (!i) db.exec('INSERT INTO album_shot VALUES (7, 2, 0)'); assert.deepEqual(db.pragma('foreign_key_check'), []); db.close(); }
+});
+test('albums from before they were narrowed down: one already at its films is done, and one still being chosen is not', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'wide-')), 'albums.sqlite'), old = openDb(file), add = (id: number, title: string, film: string, shots: number[]) => { old.prepare("INSERT INTO proposal (id, run_id, title, axis, passed, rank, detail) VALUES (?, 1, ?, 'own', 1, 0, '{}')").run(id, title); old.prepare('INSERT INTO album (id, proposal_id, title, film) VALUES (?,?,?,?)').run(id, id, title, film); shots.forEach((s, i) => old.prepare('INSERT INTO album_shot VALUES (?,?,?)').run(s, id, i)); };
+  old.exec("INSERT INTO run (id, name, folder) VALUES (1, 't', '/t')"); for (let i = 1; i <= 14; i++) { old.prepare("INSERT INTO photo (id, name, width, height, facts) VALUES (?, 'P', 3, 2, '{}')").run(`p${i}`); old.prepare('INSERT INTO shot (id, lead_id) VALUES (?,?)').run(i, `p${i}`); old.prepare('INSERT INTO shot_photo VALUES (?,?)').run(`p${i}`, i); old.prepare('INSERT INTO run_shot VALUES (1,?,?)').run(i, i); }
+  add(1, 'Film', 'x', range(1, 14)); add(2, 'Shortlist', '', range(1, 4)); add(3, 'Waiting', '', range(1, 5)); add(4, 'Previews', '', range(1, 3)); add(5, 'Choosing', '', [1, 2]); add(6, 'Empty', '', []); old.exec("INSERT INTO film_kept VALUES (2, 'L'), (6, 'L'); INSERT INTO film_queue (proposal_id) VALUES (3); INSERT INTO film_photo VALUES (4, 1, 0); DROP TABLE album_cut; ALTER TABLE album DROP COLUMN target; ALTER TABLE album DROP COLUMN narrowed");
+  // A step from then, which Undo can still go back to.
+  old.prepare("INSERT INTO event (action, detail, before) VALUES ('add', '{\"what\":\"adding\"}', ?)").run(JSON.stringify({ album: old.prepare('SELECT * FROM album').all(), album_shot: old.prepare('SELECT * FROM album_shot').all(), album_crop: [] })); old.close();
+  for (let i = 0; i < 2; i++) { const db = openDb(file), now = () => pickerState(db, 1).proposals.sort((a, b) => a.id - b.id).map((p) => [p.album!.shots.length, p.album!.target, p.album!.narrowed]), want = [[14, 14, true], [4, 4, true], [5, 5, true], [3, 3, true], [2, 10, false], [0, 10, false]]; assert.deepEqual(now(), want); if (i) { act(db, { do: 'undo' }, rev(db)); assert.deepEqual(now(), want); } db.close(); }
 });

@@ -28,7 +28,7 @@ async function trip(name: string, seed: number) {
   act(db, { do: 'pick', proposal }, rev(db));
   const album = pickerState(db, id).proposals[0].album!.id, shots = runShots(db, id);
   for (const s of shots.slice(0, 2)) act(db, { do: 'add', album, shot: s.id }, rev(db));
-  act(db, { do: 'film', album, film: 'Some film' }, rev(db)); act(db, { do: 'upload', album, on: true }, rev(db));
+  act(db, { do: 'narrowed', album }, rev(db)); act(db, { do: 'film', album, film: 'Some film' }, rev(db)); act(db, { do: 'upload', album, on: true }, rev(db));
   const run = () => getRun(db, name), copy = async () => { for (const p of await planExport(db, run(), out)) await exportAlbum(log, run(), p); finishStage(db, id, 'export', { albums: 1, home: out }); };
   return { folder, id, album, shots, run, copy };
 }
