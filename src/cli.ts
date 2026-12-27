@@ -10,6 +10,7 @@ import { importAnswers, readAnswers } from './import.ts';
 import { Jobs } from './jobs.ts';
 import { Log } from './log.ts';
 import { n, next, planCopies, planFilmPreviews, planGather, planLook, planPrepare, planReady, planSteer, planSuggest } from './plans.ts';
+import { planReset, resetTrip } from './reset.ts';
 import { serve } from './server.ts';
 import { wholeLooks } from './previews.ts';
 import { films } from './stages/films.ts';
@@ -35,18 +36,19 @@ const HELP = `Finds Instagram album ideas in a folder of holiday photos.
   films                     Lightroom Classic puts every film in your pack on three photos of an album. No Claude.
   export                    Copy the photos you chose for each album into folders, with film and edit notes.
   finish                    Move the trip's originals to the Bin. Your decisions and a picture of every photo are kept.
+  reset                     Forget a trip, so you can start it again. The originals stay, and a copy of the rest goes to the Bin.
   status                    Show each trip and what to do next.
   import <file>             Load marks and places you already gave, matched by file name.
 
-  prepare, look, suggest, gather, steer, ready, films, export, finish and import only show their plan until you add --go.
+  prepare, look, suggest, gather, steer, ready, films, export, finish, reset and import only show their plan until you add --go.
 
   --go           do it
-  --trip <name>  which trip (default: the newest)
+  --trip <name>  which trip (default: the newest; reset always needs it)
   --album <name> which album, for films
   --whole        for films: the whole album, in the films on your shortlist and the one you chose
   --name <name>  name for a new trip (default: the folder's name)
   --sure         for finish: your albums are in Lightroom, and the originals are safe somewhere else
-  --albums-too   for finish: move the copied album folders to the Bin as well
+  --albums-too   for finish and reset: move the copied album folders to the Bin as well
   --to <folder>  where export puts albums (default: ~/Pictures/Photo albums/<trip>)
 `;
 const run = promisify(execFile);
@@ -99,7 +101,7 @@ async function main(): Promise<void> {
     for (const { name } of runs) { const r = getRun(db, name), done = stagesDone(r), shots = runShots(db, r.id); say(`${r.name}: ${n(shots.length, 'photo')} after grouping, ${shots.filter((s) => s.mark).length} marked`, `  finished: ${Object.entries(done).map(([k, v]) => `${k} (${v.at.slice(0, 16).replace('T', ' ')} UTC)`).join(', ') || 'nothing yet'}`, `  next: ${next(db, r).command}`); }
     return say(`Data: ${config.home}`, `Logs: ${paths.logs()}`);
   }
-  if (!['serve', 'look', 'suggest', 'gather', 'steer', 'films', 'ready', 'export', 'finish', 'import'].includes(command)) throw new Error(`There is no command called "${command}". Run it with --help to see them all.`);
+  if (!['serve', 'look', 'suggest', 'gather', 'steer', 'films', 'ready', 'export', 'finish', 'reset', 'import'].includes(command)) throw new Error(`There is no command called "${command}". Run it with --help to see them all.`);
   if (command === 'serve') {
     const log = new Log('serve'), jobs = new Jobs(log), copying = new Jobs(log), lightroom = new Jobs(log), seen = { change: 0 }, server = await serve(db, log, config.port, jobs, seen, copying, lightroom);
     say('', `Open http://localhost:${(server.address() as { port: number }).port}`, 'Press Ctrl+C to stop.', `Logs: ${log.dir}`);
@@ -135,6 +137,12 @@ async function main(): Promise<void> {
     if (p.problem || !o.go) return p.problem ? say(...p.lines, p.problem) : plan(...p.lines, 'It also needs --sure, which says the albums you want are in Lightroom and the originals are safe somewhere else.');
     if (!o.sure) throw new Error('Add --sure once the albums you want are in Lightroom and the originals are safe somewhere else, such as Photos.');
     return logged('finish', (log) => finishTrip(db, log, r.id, !!o['albums-too']));
+  }
+  if (command === 'reset') {
+    if (!o.trip) throw new Error('Say which trip to reset with --trip.');
+    const p = await planReset(db, r);
+    if (!o.go) return plan(...p.lines, ...(p.albums.length ? [`Its copied album folders stay, unless you add --albums-too: ${p.albums.join(', ')}`] : []));
+    return logged('reset', (log) => resetTrip(db, log, r.id, !!o['albums-too']));
   }
   if (command === 'export') {
     const { home, albums, lines, problem } = await planCopies(db, r, o.to, o.album ? albumNamed().id : undefined);

@@ -51,7 +51,7 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
   await page.goto(at); await page.evaluate("localStorage.setItem('panel', 'on')");
   act(db, { do: 'film', album, film: 'Made-up Slide 4' }, rev(db)); act(db, { do: 'upload', album, on: true }, rev(db)); // so the strip along the bottom is there
-  for (const panel of ['on', 'off']) for (const name of ['album', 'films', 'whole', 'upload', 'places', 'finish']) for (const width of [390, 820, 1000, 1530, 2200]) {
+  for (const panel of ['on', 'off']) for (const name of ['album', 'films', 'whole', 'upload', 'places', 'finish', 'reset']) for (const width of [390, 820, 1000, 1530, 2200]) {
     await page.setViewportSize({ width, height: 900 }); await page.evaluate(`localStorage.setItem('panel', '${panel}')`); await page.goto(`${at}#${name}/${run}/${proposal}`); await page.reload(); await page.waitForSelector('main > :not(.quiet)');
     if (width < 900 && panel === 'on') { await page.locator('#unfold').click(); await page.waitForSelector('#side a'); }
     assert.equal(await page.locator("#side").isVisible(), panel === "on", `${name} at ${width}`);

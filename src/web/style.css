@@ -16,6 +16,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); }
 @media (min-height: 640px) { #side { overflow: hidden; } #side > .flow { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; } .stage { flex: none; } .stage:has(.items) { flex: 0 1 auto; min-height: calc(56px + min(2, var(--albums)) * 72px); display: flex; flex-direction: column; } .stage .items { min-height: 0; overflow-y: auto; overscroll-behavior: contain; align-content: start; } #side > #status { flex: 0 1 auto; max-height: 42%; overflow-y: auto; overscroll-behavior: contain; } }
 #side p { margin: 0; } #side > :not(.flow) { margin-inline: 9px; }
 .who { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; } .who h2 { font-size: 1.4rem; overflow-wrap: anywhere; } .who button, #unfold { min-height: 32px; padding: 3px 10px; flex: none; }
+.leave { display: flex; flex-wrap: wrap; gap: 2px 16px; } .leave [aria-current] { color: var(--ink); font-weight: 600; }
 .soft { color: var(--soft); font-size: .875rem; text-underline-offset: 3px; } .soft:hover { color: var(--ink); }
 /* The status: always there, and says so when nothing runs. */
 #status { display: grid; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); overflow: hidden; } main #status { max-width: 460px; margin: 12px 0 20px; } #status p { margin: 0; max-width: none; }

@@ -178,7 +178,7 @@ test('the pages answer only to this Mac and their own requests', async () => {
   assert.equal((await send('new', { folder: small, name: '--go' })).job.state, 'running'); const waits = (await send('run', { trip: run, step: 'look' })).queue.asked.items; assert.deepEqual(waits.map((q: any) => [q.step, q.trip]), [['look', run]]); assert.deepEqual((await send('asked', { remove: waits[0].id })).queue.asked.items, []);
   let job; for (let i = 0; i < 200 && (job = JSON.parse((await get('/api/job')).body).job).state === 'running'; i++) await new Promise((r) => setTimeout(r, 100));
   assert.equal(job.state, 'done', job.error); assert.ok(existsSync(join(job.logs, 'journal.jsonl')));
-  const made = JSON.parse((await get('/api/trips')).body).trips[0]; assert.equal(made.name, '--go'); assert.equal(made.photos, 3); assert.equal((await get(`/photo/${made.covers[0]}/360`)).code, 200);
+  const made = JSON.parse((await get('/api/trips')).body).trips[0]; assert.equal(made.name, '--go'); assert.equal(made.photos, 3); assert.equal((await get(`/frame/${made.covers[0]}/360`)).code, 200);
   assert.ok((await send('plan', { trip: made.id, step: 'export' })).problem);
   const shot = runShots(db, run)[0].id, mark = (headers: Record<string, string>) => get('/api/mark', { method: 'POST', headers, body: JSON.stringify({ trip: run, shot, mark: 'no' }) });
   assert.equal((await get(`/photo/${shot}/360`)).type, 'image/jpeg'); assert.equal((await get(`/photo/${shot}/99999`)).code, 404);

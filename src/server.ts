@@ -21,6 +21,7 @@ import { editPlace, readOutings } from './places.ts';
 import { folderPath, next, planCopies, planFilmPreviews, planGather, planSteer, planLook, planPrepare, planReady, planSuggest, STEPS, type Step } from './plans.ts';
 import { filmPath, isSetUp, keepFilm, looksFound, setFilmPhotos } from './previews.ts';
 import { FilmQueue } from './queue.ts';
+import { planReset } from './reset.ts';
 import { Preparer, readySecs } from './ready.ts';
 import { when } from './stages/look.ts';
 import { pageVersion } from './update.ts';
@@ -40,15 +41,37 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
   /** What a theme or direction needs from Claude. It is saved either way, so a refusal here is no reason to say it failed. */
   const also = (step: Waits, run: Run) => asked.ask(step, run.id, run.name).catch((e: Error) => { if (!(e instanceof Refused)) throw e; });
   // Three lanes run side by side: Claude, Lightroom and copying. In Lightroom's, what you asked for goes first, then previews for picked themes, then getting photos ready.
+  /** The trip being reset, from the moment you press it. Nothing else can be done to it. */
+  let leaving: number | null = null;
+  const waiting: { lane: Jobs; go: () => void }[] = [], over = (lane: Jobs) => { for (const w of waiting.splice(0)) if (w.lane === lane) w.go(); else waiting.push(w); };
+  /** Stops what this lane is doing for a trip. Resolves once it has let go. */
+  const halt = async (lane: Jobs, trip: number) => { if (!lane.busy || lane.current!.trip !== trip) return; const gone = new Promise<void>((go) => waiting.push({ lane, go })); lane.stop(); await gone; };
+  /** Stops and takes out everything that runs or waits for a trip, then resets it. */
+  async function reset(run: Run, albumsToo: boolean) {
+    const now = jobs.busy ? jobs.current! : null;
+    if (now && (now.trip !== run.id || now.step === 'finish')) throw new Refused(`Wait for ${now.name} to finish first, or stop it.`);
+    if (copying.busy && copying.current!.trip === run.id) throw new Refused('Wait until the album being copied is finished.');
+    leaving = preparer.hold = run.id; asked.hold = true;
+    try {
+      db.prepare('DELETE FROM asked WHERE run_id = ?').run(run.id);
+      db.prepare('DELETE FROM film_queue WHERE proposal_id IN (SELECT id FROM proposal WHERE run_id = ?)').run(run.id);
+      await Promise.all([halt(jobs, run.id), halt(lightroom, run.id)]);
+      preparer.hold = run.id; // a step that was just about to start may have let go of it
+      return jobs.start({ step: 'reset', trip: run.id, name: run.name, albumsToo });
+    } catch (e) { leaving = preparer.hold = null; background(); throw e; } finally { asked.hold = false; if (!jobs.busy) wake(); }
+  }
+  /** A page may still ask about a trip that has just been reset. */
+  const known = (trip: string | null) => (trip && db.prepare('SELECT 1 FROM run WHERE id = ?').get(Number(trip)) ? Number(trip) : undefined);
   const background = preparer.wake = () => { early.next(); preparer.next(); };
-  lightroom.onEnd = (job) => { queue.ended(job); preparer.ended(job); early.ended(job); queue.next(); background(); wake(); };
+  lightroom.onEnd = (job) => { queue.ended(job); preparer.ended(job); early.ended(job); queue.next(); background(); wake(); over(lightroom); };
   copying.onEnd = () => wake();
   jobs.onEnd = (job) => {
-    if (job.step === 'prepare' || job.step === 'finish') { preparer.hold = null; background(); }
+    if (job.step === 'reset') leaving = null;
+    if (['prepare', 'finish', 'reset'].includes(job.step) && leaving === null) { preparer.hold = null; background(); }
     // As soon as a trip's photos are read, Lightroom starts on them in the background.
     if (job.step === 'prepare' && job.state === 'done') { const run = getRun(db, job.trip === null ? job.name : String(job.trip)); if (isSetUp()) preparer.set(run.id, true); }
     if (job.step === 'gather') background(); // there may be photos to stand in now
-    asked.ended(job); wake();
+    asked.ended(job); wake(); over(jobs);
   };
   /** Lightroom's part of what the pages show: film previews being made, what waits, and the photos being got ready. */
   const films = (trip?: number) => ({ filming: lightroom.current?.step === 'films' ? lightroom.current : null, queue: { ...queue.state, early: early.state, ready: preparer.state(trip), asked: asked.state } });
@@ -73,7 +96,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         if (film) return await sendPicture(filmPath(film[1], film[2]), `film-${film[1]}-${film[2]}`, Number(film[3]), 'private, max-age=600');
         if (url.pathname === '/api/trips') return send(200, { trips: trips(), job: jobs.current, ...films(), canChoose: process.platform === 'darwin', atLogin: process.platform === 'darwin' ? startsAtLogin() : null });
         if (url.pathname === '/api/version') return send(200, { version: pageVersion() });
-        if (url.pathname === '/api/job') return send(200, { job: jobs.current, last: jobs.last, lastFilms: lightroom.last?.step === 'films' ? lightroom.last : null, ...films(Number(url.searchParams.get('trip')) || undefined), copy: copying.current });
+        if (url.pathname === '/api/job') return send(200, { job: jobs.current, last: jobs.last, lastFilms: lightroom.last?.step === 'films' ? lightroom.last : null, ...films(known(url.searchParams.get('trip'))), copy: copying.current });
         if (url.pathname === '/api/names') return send(200, names.find(db, getRun(db, url.searchParams.get('trip') ?? '').id, Number(url.searchParams.get('start')), (url.searchParams.get('q') ?? '').slice(0, 120)));
         if (url.pathname === '/api/state') return send(200, await state(url.searchParams.get('trip') ?? undefined));
         return send(404, { error: 'Not found' });
@@ -101,6 +124,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       }
       if (what === 'asked') { if (b.remove) asked.remove(Number(b.remove)); else await asked.go(Number(b.start)); return send(200, { job: jobs.current, ...films(Number(b.trip) || undefined) }); }
       const run = getRun(db, String(b.trip));
+      if (leaving === run.id) throw new Refused(`${run.name} is being reset.`);
       if (what === 'plan' || what === 'run') {
         const step = b.step as Step; if (!STEPS.includes(step)) throw new Refused('Unknown step.');
         if (what === 'run' && step === 'finish' && b.sure !== true) throw new Refused('Say that your albums are in Lightroom first.');
@@ -120,6 +144,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           log.event('change', { what: 'asked', step, trip: run.id });
           return send(200, { job: jobs.current, ...films(run.id) });
         }
+        if (what === 'run' && step === 'reset') return send(200, { job: await reset(run, b.albumsToo === true), ...films() });
         const originals = step === 'finish';
         if (what === 'run' && originals && copying.busy) throw new Refused('Wait until the album being copied is finished.');
         if (what === 'run' && originals && lightroom.busy && lightroom.current!.step === 'films' && !lightroom.current!.early && lightroom.current!.trip === run.id) throw new Refused('Wait until the film previews being made are finished, or stop them first.');
@@ -132,8 +157,8 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           return send(200, { copy: copying.start({ step, trip: run.id, name: run.name, album, title: p.albums.length === 1 ? p.albums[0].title : undefined }) });
         }
         if (what === 'run') return send(200, { job: jobs.start({ step, trip: run.id, name: run.name, albumsToo: step === 'finish' && b.albumsToo === true }) });
-        const p = step === 'prepare' ? await planPrepare(run.folder) : step === 'look' ? planLook(db, run) : step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'films' ? await planFilmPreviews(db, run, Number(b.album)) : step === 'ready' ? planReady(db, run) : step === 'finish' ? await planFinish(db, run) : await planCopies(db, run, undefined, b.album ? Number(b.album) : undefined);
-        return send(200, { lines: p.lines, problem: p.problem ?? null, albums: (p as { albums?: unknown[] }).albums?.length ?? 0 });
+        const p = step === 'prepare' ? await planPrepare(run.folder) : step === 'look' ? planLook(db, run) : step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'films' ? await planFilmPreviews(db, run, Number(b.album)) : step === 'ready' ? planReady(db, run) : step === 'finish' ? await planFinish(db, run) : step === 'reset' ? await planReset(db, run) : await planCopies(db, run, undefined, b.album ? Number(b.album) : undefined);
+        return send(200, { lines: p.lines, problem: p.problem ?? null, again: (p as { again?: boolean }).again ?? false, albums: (p as { albums?: unknown[] }).albums?.length ?? 0 });
       }
       if (what === 'mark') {
         if (![null, 'yes', 'maybe', 'no'].includes(b.mark)) throw new Refused('Unknown mark.');
@@ -194,7 +219,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
   function trips() {
     return (db.prepare('SELECT * FROM run ORDER BY id DESC').all() as Run[]).map((r) => {
       const t = db.prepare('SELECT MIN(p.taken) a, MAX(p.taken) b, COUNT(*) n FROM run_shot x JOIN shot s ON s.id = x.shot_id JOIN photo p ON p.id = s.lead_id WHERE x.run_id = ?').get(r.id) as { a: number | null; b: number | null; n: number };
-      const covers = (db.prepare("SELECT x.shot_id id FROM run_shot x LEFT JOIN taste t ON t.shot_id = x.shot_id WHERE x.run_id = ? ORDER BY t.mark = 'yes' DESC, t.predicted DESC, x.position LIMIT 4").all(r.id) as { id: number }[]).map((x) => x.id);
+      const covers = (db.prepare("SELECT s.lead_id id FROM run_shot x JOIN shot s ON s.id = x.shot_id LEFT JOIN taste t ON t.shot_id = x.shot_id WHERE x.run_id = ? ORDER BY t.mark = 'yes' DESC, t.predicted DESC, x.position LIMIT 4").all(r.id) as { id: string }[]).map((x) => x.id);
       const picked = (db.prepare('SELECT COUNT(*) n FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ?').get(r.id) as { n: number }).n;
       return { id: r.id, name: r.name, folder: r.folder, photos: (stagesDone(r).prepare as { photos?: number } | undefined)?.photos ?? t.n, from: when(t.a), to: when(t.b), covers, picked, finished: !!stagesDone(r).finish, next: next(db, r).words };
     });
