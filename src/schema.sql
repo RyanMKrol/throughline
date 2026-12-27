@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS album (
   film TEXT NOT NULL DEFAULT '',
   shape TEXT NOT NULL DEFAULT '',     -- portrait or landscape, once you say which
   upload INTEGER NOT NULL DEFAULT 0,  -- 1 once you choose it to upload, which needs photos and a film
+  final INTEGER NOT NULL DEFAULT 0,   -- 1 once you finalize it, which needs photos and a film
   target INTEGER NOT NULL DEFAULT 0,  -- how many photos you want it to end up with. 0 is the size you last set for any album
   narrowed INTEGER NOT NULL DEFAULT 0 -- 1 once you say these are the photos. Until then they are candidates, and there can be more than fit a post
 );

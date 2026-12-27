@@ -321,7 +321,7 @@ test('albums in the side panel: the most left to do first, your turn before what
   for (const title of names) if (title !== 'Not begun') for (const s of shots) act(db, { do: 'add', album: albumOf(title), shot: s.id }, rev(db));
   for (const title of names) act(db, { do: 'shape', album: albumOf(title), shape: 'portrait' }, rev(db));
   for (const title of names) if (title !== 'Not begun' && title !== 'To narrow down') act(db, { do: 'narrowed', album: albumOf(title) }, rev(db)); act(db, { do: 'target', album: albumOf('To narrow down'), size: 1 }, rev(db));
-  act(db, { do: 'film', album: albumOf('Finished one'), film: looks[0].name }, rev(db)); keepFilm(db, id['On the whole album'], looks[1].id, true);
+  act(db, { do: 'film', album: albumOf('Finished one'), film: looks[0].name }, rev(db)); act(db, { do: 'final', album: albumOf('Finished one'), on: true }, rev(db)); keepFilm(db, id['On the whole album'], looks[1].id, true);
   class Never extends Jobs { start(what: any) { return this.current = { ...what, folder: null, state: 'done', stage: '', done: 0, total: 0, started: new Date().toISOString(), error: '', logs: '' }; } }
   const server = await serve(db, log, 0, new Never(log)), browser = await chromium.launch(), page = await browser.newPage({ viewport: { width: 1530, height: 1210 }, colorScheme: 'dark' }), at = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
   t.after(async () => { await page.unrouteAll({ behavior: 'ignoreErrors' }); await browser.close(); server.closeAllConnections(); server.close(); });
@@ -353,6 +353,16 @@ test('albums in the side panel: the most left to do first, your turn before what
   for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
   // Next album is the first one in the list that waits for you.
   await page.goto(`${at}#whole/${run}/${id['Finished one']}`); await page.locator('#bar').getByRole('link', { name: 'Next album' }).click(); await page.waitForURL((u: URL) => u.hash === `#album/${run}/${id['Not begun']}`);
+  // A film alone finishes nothing. Finalize album does, and goes on to the next album. Uploading is no way on while any is left.
+  const bar = page.locator('#bar'), upload = bar.getByRole('link', { name: 'Choose what to upload' }), on = (title: string) => page.waitForURL((u: URL) => u.hash.endsWith(`/${run}/${id[title]}`)), done = (title: string) => state().find((p) => p.id === id[title])!.album!.final, stage = page.locator('.flow > li').nth(3), ready = (title: string) => { if (!state().find((p) => p.id === id[title])!.album!.shots.length) act(db, { do: 'add', album: albumOf(title), shot: shots[0].id }, rev(db)); act(db, { do: 'narrowed', album: albumOf(title) }, rev(db)); act(db, { do: 'film', album: albumOf(title), film: looks[0].name }, rev(db)); };
+  ready('Ready to compare'); await page.goto(`${at}#films/${run}/${id['Ready to compare']}`); await page.reload(); await row('Ready to compare').getByText('Film chosen. Finalize it').waitFor(); assert.equal(await kind('Ready to compare'), 'you'); assert.equal(await upload.count(), 0);
+  await bar.getByRole('button', { name: 'Finalize album' }).click(); await on('Not begun'); assert.equal(done('Ready to compare'), true); await row('Ready to compare').getByText('Finalized').waitFor(); assert.equal(await stage.locator('.next').count(), 0);
+  await page.locator('#toast').getByRole('button', { name: 'Undo' }).click(); await on('Ready to compare'); assert.equal(done('Ready to compare'), false); await bar.getByRole('button', { name: 'Finalize album' }).waitFor();
+  // With nothing left that waits for you, it goes to the one still being made.
+  for (const title of names) if (title !== 'Being made') { ready(title); if (title !== 'Ready to compare') act(db, { do: 'final', album: albumOf(title), on: true }, rev(db)); }
+  mock = { filming: film('Being made'), items: [line(1, 'Being made')] }; await page.reload(); await row('Being made').locator('.say', { hasText: /film/i }).waitFor(); await bar.getByRole('button', { name: 'Finalize album' }).click(); await on('Being made'); assert.equal(done('Ready to compare'), true); assert.equal(await kind('Being made'), 'work'); assert.equal(await upload.count(), 0);
+  // After the last one you stay, and only then is uploading the way on.
+  mock = { filming: null, items: [line(2, 'Ready to compare')] }; /* finalized, so its last previews hold nothing up */ ready('Being made'); await page.reload(); await bar.getByRole('button', { name: 'Finalize album' }).click(); await bar.getByText('Every album is finalized').waitFor(); await on('Being made'); await upload.click(); await page.waitForURL((u: URL) => u.hash === `#upload/${run}`); await page.locator('.picks > *').nth(names.length - 1).waitFor();
   assert.equal(wrong.join('\n'), '');
 });
 

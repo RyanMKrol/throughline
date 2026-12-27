@@ -95,11 +95,11 @@ export function next(db: Db, r: Run): { command: string; words: string } {
     ? { command: `serve, then mark photos (${marked} marked so far${unsure ? `, ${n(unsure, 'place')} to confirm` : ''})`, words: unsure ? 'check the places, then mark some photos' : 'mark some photos' }
     : { command: 'suggest --go', words: unsure ? 'check the places' : g.have < g.need ? own : done.held ? 'let Claude carry on with its themes' : "wait for Claude's themes" };
   if (g.hidden) return { command: `serve, then write your own themes (${g.have} of ${g.need})`, words: own };
-  const [picked, chosen, filmed, upload] = (['', ' AND a.id IN (SELECT album_id FROM album_shot)', " AND a.film != '' AND a.id IN (SELECT album_id FROM album_shot)", ' AND a.upload = 1'] as const).map((and) => (db.prepare(`SELECT COUNT(*) n FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ?${and}`).get(r.id) as { n: number }).n);
+  const [picked, chosen, final, upload] = (['', ' AND a.id IN (SELECT album_id FROM album_shot)', ' AND a.final = 1', ' AND a.upload = 1'] as const).map((and) => (db.prepare(`SELECT COUNT(*) n FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ?${and}`).get(r.id) as { n: number }).n);
   if (picked && !chosen && !shortlisted(db, r.id)) return { command: 'serve, then finish your shortlist of themes', words: 'finish your shortlist of themes' };
   if (picked && !chosen) return { command: 'serve, then choose photos for your albums', words: 'choose photos for your albums' };
   if (done.finish) return { command: 'nothing, this trip is finished', words: 'nothing, this trip is finished' };
   if (picked && done.export) return { command: 'finish', words: 'carry on with your albums, or finish the trip' };
-  if (picked && !upload) return { command: filmed ? 'serve, then choose which albums to upload' : 'serve, then choose a film for your albums', words: filmed ? 'carry on with your albums, or choose which to upload' : 'carry on with your albums' };
+  if (picked && !upload) return final === picked ? { command: 'serve, then choose which albums to upload', words: 'choose which albums to upload' } : { command: 'serve, then finalize your albums', words: 'carry on with your albums' };
   return picked ? { command: 'export --go', words: 'carry on with your albums, or copy the ones you chose to folders' } : { command: 'serve, then shortlist themes', words: 'shortlist themes' };
 }
