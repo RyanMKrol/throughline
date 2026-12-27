@@ -126,7 +126,7 @@ function follow() {
 function ended(over) {
   if (over.step === 'advise') return; // you find out on the way to your whole album
   if (over.step === 'export') { if (over.state === 'done') toast(`${over.title ?? over.name}: ${over.title ? 'copied to its folder' : 'your albums are copied to folders'}.`); return; }
-  if (over.step === 'films' && over.state === 'stopped') toast(`${over.title}: ${over.kind === 'whole' ? 'the whole album stopped. Its "Whole album" step' : 'the film previews stopped. Its "Compare films" step'} says why.`);
+  if (over.step === 'films' && over.state === 'stopped') toast(`${over.title}: ${over.kind === 'whole' ? 'the whole album stopped. Its "Pick the film" step' : 'the film previews stopped. Its "Compare films" step'} says why.`);
   if (over.state === 'done') {
     // A new trip only has a page once its photos are read.
     const made = over.step === 'prepare' && over.trip === null && T.trips.find((t) => t.name === over.name);
@@ -675,7 +675,8 @@ const STEPS = [
   { id: 'narrow', t: 'Narrow down', to: (p) => narrowLink(p), pages: ['narrow'], done: (a) => a.narrowed },
   { id: 'made', t: 'Film previews', to: (p) => filmLink(p), pages: [], auto: true, done: (a) => !!a.film || a.previews.kept.length > 0 || a.previews.status === 'ready' && !a.previews.photos.some((x) => x.stand) },
   { id: 'films', t: 'Compare films', to: (p) => filmLink(p), pages: ['films', 'missed'], done: (a) => !!a.film || a.previews.kept.length > 0 },
-  { id: 'whole', t: 'Whole album', to: (p) => wholeLink(p), pages: ['whole'], done: (a) => a.whole.looks.length > 0 && a.whole.photos.length > 0 && !missing(a.whole, a.whole.looks).pictures }];
+  { id: 'album', t: 'Album previews', to: (p) => wholeLink(p), pages: [], auto: true, done: (a) => !!a.film || a.whole.looks.length > 0 && a.whole.photos.length > 0 && !missing(a.whole, a.whole.looks).pictures },
+  { id: 'whole', t: 'Pick the film', to: (p) => wholeLink(p), pages: ['whole'], done: (a) => !!a.film }];
 const stepAt = (id) => STEPS.findIndex((s) => s.id === id), stepDone = (p, id) => STEPS[stepAt(id)].done(p.album);
 const albumsNow = () => S.picker.proposals.filter((p) => p.album).sort((a, b) => a.album.id - b.album.id);
 const stepLink = (p, id) => STEPS[stepAt(id)].to(p);
@@ -691,12 +692,14 @@ function sending(p) {
 const uploads = () => albumsNow().filter((p) => p.album.upload), candidates = () => albumsNow().filter((p) => p.album.final && !p.album.upload);
 /** The step an album is on, in words, and its `kind`: `you` when it waits for you, `work` while it is being worked on, `queued` when that has yet to start, `done` once you finalized it. Worked out each time, never stored. */
 function standing(p) {
-  const a = p.album, w = a.whole, v = a.previews, mine = queue.items.filter((x) => x.album === p.id), live = mine.find(making), wait = mine.find((x) => !x.problem), is = (at, kind, say) => ({ at, kind, say }), end = a.whole.looks.length ? 'whole' : 'films', film = (q) => (q.kind === 'whole' ? 'whole' : v.kept.length ? 'films' : 'made');
+  const a = p.album, w = a.whole, v = a.previews, mine = queue.items.filter((x) => x.album === p.id), live = mine.find(making), wait = mine.find((x) => !x.problem), is = (at, kind, say) => ({ at, kind, say }), end = a.whole.looks.length ? 'whole' : 'films', film = (q) => (q.kind === 'whole' ? 'album' : v.kept.length ? 'films' : 'made');
+  // Films that are on every photo can be looked at while the others are made.
+  const some = w.photos.length ? w.looks.filter((l) => w.photos.every((x) => x.done.includes(l))).length : 0, so = (q, say) => (q.kind === 'whole' && some ? `${some} of ${count(w.looks.length, 'film')} ready to see` : say);
   // Until you say these are the ones, that is what waits for you, whatever is being made meanwhile.
   if (a.shots.length && !a.narrowed && !S.done.finish) { const n = a.shots.length, over = n - a.target; return over > 0 ? is('narrow', 'you', `${n} chosen, ${over} to cut`) : a.cut.length ? is('narrow', 'you', `Down to ${n}. Happy?`) : is('photos', 'you', `${n} chosen so far`); }
   if (a.final && !needsShape(p) && !S.done.finish) return is(end, 'done', a.upload ? 'Chosen to upload' : 'Finalized'); // also while its last previews are still being made
-  if (live && !(a.film && live.kind === 'whole')) return is(film(live), 'work', doing(filming));
-  if (wait && !(a.film && wait.kind === 'whole') && !queue.held) return is(film(wait), 'queued', `Waiting its turn${wait.kind === 'whole' ? `, ${count(wait.looks.length, 'film')}` : ''}`);
+  if (live && !(a.film && live.kind === 'whole')) return is(film(live), 'work', so(live, doing(filming)));
+  if (wait && !(a.film && wait.kind === 'whole') && !queue.held) return is(film(wait), 'queued', so(wait, `Waiting its turn${wait.kind === 'whole' ? `, ${count(wait.looks.length, 'film')}` : ''}`));
   if (mine.length && !(a.film && mine[0].kind === 'whole' && !mine[0].problem)) return is(film(mine[0]), 'you', mine[0].kind === 'whole' ? 'The whole album stopped' : 'Film previews stopped');
   const ask = needsShape(p), which = 'Portrait or landscape?';
   if (S.done.finish) return is(candidate(p) ? end : 'photos', 'done', a.upload ? 'Copied' : 'Not copied');
@@ -1486,7 +1489,7 @@ async function verdict(p, v, note) {
 }
 
 // ---- frame ----
-const PAGES = { trips: ['Your trips', trips], home: ['Trip', null], albums: ['Trip', null], setup: ['Set-up', null], read: ['Set-up', readPage], look: ['Set-up', lookPage], places: ['Places', places], mark: ['Mark', marking], ideas: ['Your ideas', ownFirst], themes: ['Themes', themes], album: ['Choose photos', albumPage], narrow: ['Narrow down', narrowPage], films: ['Compare films', filmsPage], missed: ['What about these?', missedPage], shortlist: ['Whole album', () => location.replace(location.hash.replace('#shortlist', '#whole'))], whole: ['Whole album', wholePage], upload: ['Choose what to upload', uploadPage], finish: ['Finish', finishPage], reset: ['Reset', resetPage] };
+const PAGES = { trips: ['Your trips', trips], home: ['Trip', null], albums: ['Trip', null], setup: ['Set-up', null], read: ['Set-up', readPage], look: ['Set-up', lookPage], places: ['Places', places], mark: ['Mark', marking], ideas: ['Your ideas', ownFirst], themes: ['Themes', themes], album: ['Choose photos', albumPage], narrow: ['Narrow down', narrowPage], films: ['Compare films', filmsPage], missed: ['What about these?', missedPage], shortlist: ['Whole album', () => location.replace(location.hash.replace('#shortlist', '#whole'))], whole: ['Pick the film', wholePage], upload: ['Choose what to upload', uploadPage], finish: ['Finish', finishPage], reset: ['Reset', resetPage] };
 const SETUP = ['read', 'look', 'places', 'mark', 'ideas'], ALBUM = Object.fromEntries(STEPS.flatMap((s) => s.pages.map((page) => [page, s.id])));
 /** Where a trip opens: set-up until that is done, then the first album that waits for you. */
 function landing(page) {
@@ -1771,11 +1774,11 @@ function jobWords() {
 function header(page) {
   const p = ALBUM[page] && album_(), on = p && standing(p), hidden = page !== 'trips' && folded(), now = hidden && jobWords();
   $('nav').replaceChildren(...[hidden && h('button', { id: 'unfold', className: 'small', onclick: () => fold(false) }, 'Show trip'), p && h('h1', {}, p.title), p && renameButton(p),
-    p && h('ol', { className: 'five', 'aria-label': 'Steps of this album' }, STEPS.map((x, i) => { const done = x.done(p.album), words = [h('span', { 'aria-hidden': 'true' }, done ? '✓' : i + 1), x.t], cls = done ? 'done' : on.at === x.id && ['work', 'queued'].includes(on.kind) ? 'work' : '';
+    p && h('ol', { className: 'albumsteps', 'aria-label': 'Steps of this album' }, STEPS.map((x, i) => { const done = x.done(p.album), words = [h('span', { 'aria-hidden': 'true' }, done ? '✓' : i + 1), x.t], cls = done ? 'done' : on.at === x.id && ['work', 'queued'].includes(on.kind) ? 'work' : '';
       return h('li', {}, x.auto ? h('div', { className: cls, title: 'This happens by itself.' }, words) : h('a', { href: x.to(p), className: cls, 'aria-current': ALBUM[page] === x.id ? 'step' : null }, words)); })),
     hidden && !chatting() && chatButton(),
     now && h('button', { id: 'jobsay', className: `plain small ${now.busy ? 'machine' : ''} ${now.back ? 'back' : ''}`, 'aria-haspopup': 'dialog', title: 'All jobs', onclick: openJobs }, now.say)].filter(Boolean));
-  const five = document.querySelector('.five'), here = five?.querySelector('[aria-current]'); if (here) five.scrollLeft = here.offsetLeft + here.offsetWidth - five.offsetLeft - five.clientWidth + 20;
+  const bar = document.querySelector('.albumsteps'), here = bar?.querySelector('[aria-current]'); if (here) bar.scrollLeft = here.offsetLeft + here.offsetWidth - bar.offsetLeft - bar.clientWidth + 20;
   $('top').hidden = !$('nav').children.length && $('fresh').hidden;
   main.style.setProperty('--top', `${$('top').offsetHeight}px`);
 }
