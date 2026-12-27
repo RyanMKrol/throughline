@@ -99,10 +99,17 @@ test('your own theme: kept in your words, filled by Claude, and left alone by th
   assert.throws(() => addTheme(db, run, 'quiet corners, nobody in them; a bit LONELY'), /already have/); assert.throws(() => addTheme(db, run, ' ... '), /few words/);
   assert.ok(titleOf('one two three '.repeat(12)).length <= 60);
   // It is looked for without being picked, its photos stand for it, and nothing is chosen.
-  const claude = fakeClaude(); await gather(db, log, new Claude(log, claude.send), run); assert.deepEqual(claude.asked, ['fits']);
+  const claude = fakeClaude(); await gather(db, log, new Claude(log, claude.send), run); assert.deepEqual(claude.asked, ['fits']); assert.equal(see().title, 'Lonely corners'); assert.equal(see().detail.same, words); // its title comes with the photos, in the same question
   assert.ok(see().gathered); assert.equal(see().examples.length, 6); assert.ok(see().fitting > 6); assert.equal(see().album, null);
   assert.equal(verdictText(readVerdicts(db, run), []).includes('Quiet corners'), false);
   await suggest(db, log, new Claude(log, fakeClaude().send), run); assert.ok(see().gathered);
+  // A title you gave is never changed, also not one typed while Claude was looking, or the first words themselves.
+  const again = async () => { db.prepare('DELETE FROM gathered WHERE proposal_id = ?').run(id); const c = fakeClaude(); await gather(db, log, new Claude(log, c.send), run); return c.asked; };
+  renameTheme(db, run, id, 'Mine'); assert.deepEqual(await again(), []); assert.equal(see().title, 'Mine'); /* the answer was kept, so nothing is asked */ renameTheme(db, run, id, 'Quiet corners'); await again(); assert.equal(see().title, 'Quiet corners');
+  // One from before Claude gave titles gets one without looking at a photo, once. Short words are their own title.
+  db.prepare("UPDATE proposal SET detail = json_remove(detail, '$.named') WHERE id = ?").run(id); const short = addTheme(db, run, 'red doors'); db.prepare('INSERT INTO gathered (proposal_id) VALUES (?)').run(short);
+  for (const asked of [['title'], []]) { const c = fakeClaude(); await gather(db, log, new Claude(log, c.send), run); assert.deepEqual(c.asked, asked); assert.equal(see().title, 'A working title'); }
+  assert.equal(pickerState(db, run).proposals.find((p) => p.id === short)!.title, 'Red doors'); db.prepare('DELETE FROM gathered WHERE proposal_id = ?').run(short); db.prepare('DELETE FROM proposal WHERE id = ?').run(short);
   // Put away, it is not looked for again.
   setVerdict(db, id, 'no', ''); assert.ok(see().cleared); db.prepare('DELETE FROM gathered WHERE proposal_id = ?').run(id);
   const quiet = fakeClaude(); await gather(db, log, new Claude(log, quiet.send), run); assert.deepEqual(quiet.asked, []);

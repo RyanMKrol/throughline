@@ -1,6 +1,6 @@
 import { finishStage, getRun, runShots, stagesDone, type Db, type Run } from './db.ts';
 import type { Early } from './early.ts';
-import { unasked } from './ideas.ts';
+import { titleOf, unasked, untitled } from './ideas.ts';
 import type { Job, Jobs } from './jobs.ts';
 import { markingOrder } from './marking.ts';
 import { ungathered } from './picker.ts';
@@ -55,7 +55,7 @@ export class AskedQueue {
   list(): Asked[] {
     const rows = this.db.prepare('SELECT q.id, q.step, q.run_id trip, COALESCE(r.name, q.name) name, q.folder, q.problem FROM asked q LEFT JOIN run r ON r.id = q.run_id ORDER BY q.id').all() as Omit<Asked, 'about'>[];
     return rows.flatMap((q) => {
-      const about = q.step === 'gather' ? ungathered(this.db, q.trip!).map((x) => x.title) : q.step === 'steer' ? unasked(this.db, q.trip!).map((x) => x.text) : [];
+      const about = q.step === 'gather' ? [...ungathered(this.db, q.trip!).map((x) => x.title), ...untitled(this.db, q.trip!).map((x) => titleOf(x.same))].filter((x, i, all) => all.indexOf(x) === i) : q.step === 'steer' ? unasked(this.db, q.trip!).map((x) => x.text) : [];
       return (q.step === 'gather' || q.step === 'steer') && !about.length ? [] : [{ ...q, about }]; // the theme was put away, or its photos are found
     });
   }
@@ -95,6 +95,10 @@ export class AskedQueue {
   private blocked(q: Asked): boolean {
     const l = this.lightroom.busy ? this.lightroom.current! : null;
     return q.step === 'prepare' && q.trip !== null && (this.copying.busy || l?.step === 'films' && !l.early && l.trip === q.trip);
+  }
+  /** Themes you wrote before Claude gave titles get one when the pages start. It is asked for once, so a failure waits for the next start. */
+  nameThemes(): void {
+    for (const r of this.db.prepare('SELECT * FROM run').all() as Run[]) if (!stagesDone(r).finish && untitled(this.db, r.id).length && !this.list().some((q) => q.step === 'gather' && q.trip === r.id)) this.db.prepare("INSERT INTO asked (step, run_id, name) VALUES ('gather',?,?)").run(r.id, r.name);
   }
   /** Starts the next one, if it can. Called whenever something ends. */
   async next(first?: number): Promise<void> {

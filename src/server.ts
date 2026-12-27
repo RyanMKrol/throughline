@@ -61,10 +61,9 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       return jobs.start({ step: 'reset', trip: run.id, name: run.name, albumsToo });
     } catch (e) { leaving = preparer.hold = null; background(); throw e; } finally { asked.hold = false; if (!jobs.busy) wake(); }
   }
-  /** What is being done for a theme goes by its new title from now on. */
-  function retitled(trip: number, theme: number, { was, now }: { was: string; now: string }) {
-    for (const j of [lightroom.current, lightroom.last, copying.current, copying.last]) if (j?.album === theme && j.title) j.title = now;
-    const j = jobs.current; if (j?.step === 'gather' && j.trip === trip && j.stage === `find photos for ${was}`) j.stage = `find photos for ${now}`;
+  /** What Lightroom and copying are doing for a theme goes by the title it has now, also when Claude has just given it one. */
+  function retitled() {
+    for (const j of [lightroom.current, lightroom.last, copying.current, copying.last]) if (j?.album && j.title) j.title = (db.prepare('SELECT title FROM proposal WHERE id = ?').get(j.album) as { title: string } | undefined)?.title ?? j.title;
   }
   /** A page may still ask about a trip that has just been reset. */
   const known = (trip: string | null) => (trip && db.prepare('SELECT 1 FROM run WHERE id = ?').get(Number(trip)) ? Number(trip) : undefined);
@@ -77,7 +76,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
     if (['prepare', 'finish', 'reset'].includes(job.step) && leaving === null) { preparer.hold = null; background(); }
     // As soon as a trip's photos are read, Lightroom starts on them in the background.
     if (job.step === 'prepare' && job.state === 'done') { const run = getRun(db, job.trip === null ? job.name : String(job.trip)); if (isSetUp()) preparer.set(run.id, true); }
-    if (job.step === 'gather') background(); // there may be photos to stand in now
+    if (job.step === 'gather') retitled(), background(); // there may be photos to stand in now
     asked.ended(job); wake(); over(jobs);
   };
   /** How many seconds Lightroom takes for a film on one photo, and to get a photo ready. */
@@ -181,8 +180,8 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       } else if (what === 'place') editPlace(db, run.id, b.edit);
       else if (what === 'place-list') await names.get(db, run.id);
       else if (what === 'album') { act(db, b.action, Number(b.rev)); if (b.action.do === 'pick') { early.clear(Number(b.action.proposal)); early.clear(Number(b.action.proposal), 'whole'); if (ungathered(db, run.id).length) await also('gather', run); } if (['add', 'remove'].includes(b.action.do)) early.touch(Number(b.action.album)); if (b.action.do === 'narrowed') early.settle(Number(b.action.album)); }
-      else if (what === 'theme') { addTheme(db, run.id, b.text, b.title); reopen(db, run.id); await also('gather', run); }
-      else if (what === 'theme-title') retitled(run.id, Number(b.proposal), renameTheme(db, run.id, Number(b.proposal), b.title));
+      else if (what === 'theme') { addTheme(db, run.id, b.text); reopen(db, run.id); await also('gather', run); }
+      else if (what === 'theme-title') { const { was, now } = renameTheme(db, run.id, Number(b.proposal), b.title), j = jobs.current; if (j?.step === 'gather' && j.trip === run.id && j.stage === `find photos for ${was}`) j.stage = `find photos for ${now}`; retitled(); }
       else if (what === 'shortlisted') settle(db, run.id);
       else if (what === 'direction') { if (gate(db, run.id).hidden) throw new Refused('Write your own themes first. Then you can ask Claude for more.'); addDirection(db, run.id, b.text); reopen(db, run.id); await also('steer', run); }
       else if (what === 'frame') setFrame(db, Number(b.shot), String(b.photo));
@@ -258,7 +257,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
     };
   }
 
-  return new Promise((resolve, reject) => { server.once('error', (e: NodeJS.ErrnoException) => reject(e.code === 'EADDRINUSE' ? new Error(`Port ${port} is in use. The tool may already be open at http://localhost:${port}. To use another port, set ALBUMS_PORT.`) : e)); server.listen(port, '127.0.0.1', () => { resolve(server); early.shortlists(); queue.next(); background(); wake(); }); });
+  return new Promise((resolve, reject) => { server.once('error', (e: NodeJS.ErrnoException) => reject(e.code === 'EADDRINUSE' ? new Error(`Port ${port} is in use. The tool may already be open at http://localhost:${port}. To use another port, set ALBUMS_PORT.`) : e)); server.listen(port, '127.0.0.1', () => { resolve(server); early.shortlists(); queue.next(); background(); asked.nameThemes(); wake(); }); });
 }
 
 async function readJson(req: IncomingMessage): Promise<any> {

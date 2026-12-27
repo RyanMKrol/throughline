@@ -7,7 +7,8 @@ import { after, test } from 'node:test';
 const pack = join(home, 'pack');
 process.env.ALBUMS_PACK_FOLDERS = pack; process.env.ALBUMS_LIGHTROOM = join(home, 'lightroom');
 const { config } = await import('../src/config.ts');
-const { getRun, openDb, runShots } = await import('../src/db.ts');
+const { finishStage, getRun, openDb, runShots } = await import('../src/db.ts');
+const { addTheme, renameTheme } = await import('../src/ideas.ts');
 const { planFinish } = await import('../src/finish.ts');
 const { Jobs } = await import('../src/jobs.ts');
 const { Log } = await import('../src/log.ts');
@@ -148,7 +149,7 @@ test("themes: Claude's own search waits for what is running, survives a restart,
   try {
     one.claude.start({ step: 'gather', trip: run, name: 'A trip' }); const r = await ask(); assert.equal(r.job.step, 'gather'); assert.deepEqual(r.queue.asked.items.map((x: any) => [x.step, x.trip, x.name]), [['suggest', run, 'A trip']]); await ask(); assert.deepEqual(await waits(), [run]);
     await one.post('asked', { remove: (await one.post('film-queue', { remove: 999 })).queue.asked.items[0].id }); one.claude.end('done'); assert.deepEqual(one.claude.started, ['gather']); // taken out
-    one.claude.start({ step: 'gather', trip: run, name: 'A trip' }); await ask(); const mine0 = (await one.post('theme', { text: 'I keep seeing red doors. All of them', title: ' Red  doors ' })).picker.proposals.find((p: any) => p.own); assert.deepEqual([mine0.title, mine0.detail.same], ['Red doors', 'I keep seeing red doors. All of them']); assert.match((await one.post('theme', { text: 'More', title: ' ' })).error, /title/); const mine = mine0.id;
+    one.claude.start({ step: 'gather', trip: run, name: 'A trip' }); await ask(); const mine0 = (await one.post('theme', { text: 'Red doors' })).picker.proposals.find((p: any) => p.own); assert.equal(mine0.title, 'Red doors'); const mine = mine0.id;
     one.claude.current!.stage = 'find photos for Red doors'; const at = one.claude.started.length, named = (await one.post('theme-title', { proposal: mine, title: 'Doors' })); assert.equal(named.picker.proposals.find((p: any) => p.id === mine).title, 'Doors'); assert.equal(named.job.stage, 'find photos for Doors'); assert.equal(one.claude.started.length, at);
     one.claude.end('done'); assert.equal(one.claude.current!.step, 'gather'); assert.deepEqual(await waits(), [run]); // photos for what you wrote come first
     db.prepare('INSERT INTO gathered (proposal_id) VALUES (?)').run(mine); one.claude.end('done'); assert.equal(one.claude.current!.step, 'suggest'); assert.deepEqual(await waits(), []); assert.match((await ask()).error, /Wait for/); one.claude.end('done');
@@ -158,6 +159,15 @@ test("themes: Claude's own search waits for what is running, survives a restart,
     one.claude.start({ step: 'finish', trip: run, name: 'A trip' }); assert.match((await ask()).error, /Wait for/); assert.deepEqual(await waits(), []); one.claude.end('stopped');
     one.claude.start({ step: 'gather', trip: run, name: 'A trip' }); await ask(); one.claude.onEnd = () => {}; const two = await open(); assert.deepEqual(two.claude.started, ['suggest']); two.claude.end('done');
   } finally { (config.taste as any).minMarks = was; db.exec("DELETE FROM film_ready; DELETE FROM asked; UPDATE shot SET note = NULL"); }
+});
+
+test('themes: long ones without a title get one when the pages start, once, and never in a finished trip', async () => {
+  const id = addTheme(db, run, 'I keep seeing red doors, on nearly every street we walked'), stages = getRun(db, String(run)).stages, look = db.prepare('INSERT INTO gathered (proposal_id) VALUES (?)');
+  try {
+    look.run(id); const one = await open(); assert.deepEqual(one.claude.started, ['gather']); one.claude.end('stopped'); assert.deepEqual(one.claude.started, ['gather']);
+    finishStage(db, run, 'finish'); assert.deepEqual((await open()).claude.started, []); db.prepare('UPDATE run SET stages = ? WHERE id = ?').run(stages, run);
+    renameTheme(db, run, id, 'Doors'); assert.deepEqual((await open()).claude.started, []);
+  } finally { db.prepare('UPDATE run SET stages = ? WHERE id = ?').run(stages, run); db.exec('DELETE FROM asked'); for (const t of ['gathered WHERE proposal_id', 'proposal WHERE id']) db.prepare(`DELETE FROM ${t} = ?`).run(id); }
 });
 
 test("themes: Claude's first search starts by itself once places and marks are done, and makes way for what you ask", async () => {

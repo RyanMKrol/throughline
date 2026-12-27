@@ -14,7 +14,7 @@ function read(text: unknown): string {
   return t;
 }
 
-const LONG = 60;
+const LONG = 60, SHORT = 30;
 /** The title you gave a theme. It is only a label: Claude goes by your words, never by this. */
 function readTitle(typed: unknown): string {
   const t = String(typed ?? '').replace(/\s+/g, ' ').trim();
@@ -23,7 +23,7 @@ function readTitle(typed: unknown): string {
   return t;
 }
 
-/** What a theme is called when you didn't say: your first line or sentence, cut at a word if it is long. */
+/** What a theme is called until Claude has given it a title, and for good when it is short: your first line or sentence, cut at a word if it is long. */
 export function titleOf(text: string): string {
   const first = text.split(/\n|(?<=[.!?:;])\s/)[0].replace(/[.:;,\s]+$/, '') || text;
   const name = first[0].toUpperCase() + first.slice(1);
@@ -33,18 +33,30 @@ export function titleOf(text: string): string {
 export const ownThemes = (db: Db, runId: number) => db.prepare("SELECT id, title, detail FROM proposal WHERE run_id = ? AND axis = 'own' ORDER BY id").all(runId) as { id: number; title: string; detail: string }[];
 
 /** Your own theme becomes a theme like any other. It has no examples: those come from the photos Claude finds. */
-export function addTheme(db: Db, runId: number, typed: unknown, title?: unknown): number {
-  const text = read(typed), name = title === undefined ? titleOf(text) : readTitle(title);
+export function addTheme(db: Db, runId: number, typed: unknown): number {
+  const text = read(typed);
   if (ownThemes(db, runId).some((p) => same((JSON.parse(p.detail) as Detail).same) === same(text))) throw new Refused('You already have that theme.');
   const detail: Detail = { same: text, different: '', weakest: '', lookInWords: '', place: false, scores: { obvious: 0, variety: 0, cohesion: 0, strength: 0, interest: 0 }, strangerSaid: [], pack: '', films: [], fixes: [], failedWhy: '' };
-  return Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?,?,'own',1,0,?)").run(runId, name, JSON.stringify(detail)).lastInsertRowid);
+  return Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?,?,'own',1,0,?)").run(runId, titleOf(text), JSON.stringify(detail)).lastInsertRowid);
+}
+
+/** Whether what you wrote is too long to be its own title. Then Claude is asked for one. */
+export const wordy = (text: string) => text.length > SHORT;
+/** Your own themes that still go by their first words, although those are long. One you named yourself is never among them, and nor is one you put away. */
+export const untitled = (db: Db, runId: number) => ownThemes(db, runId).filter((p) => { const d = JSON.parse(p.detail) as Detail; return wordy(d.same) && !d.named && p.title === titleOf(d.same); })
+  .filter((p) => !db.prepare("SELECT 1 FROM verdict WHERE proposal_id = ? AND verdict = 'no'").get(p.id)).map((p) => ({ id: p.id, same: (JSON.parse(p.detail) as Detail).same }));
+const setTitle = (db: Db, id: number, title: string) => { for (const at of ['proposal SET title = ? WHERE id', 'album SET title = ? WHERE proposal_id']) db.prepare(`UPDATE ${at} = ?`).run(title, id); };
+/** Puts Claude's title on a theme of yours, unless you named it meanwhile. A title that can't be used is left out: your words do until you rename it. */
+export function placeTitle(db: Db, runId: number, id: number, title: string): void {
+  const t = title.replace(/\s+/g, ' ').replace(/^["“'\s]+|["”'.\s]+$/g, '');
+  db.transaction(() => { if (same(t) && t.length <= LONG && untitled(db, runId).some((p) => p.id === id)) setTitle(db, id, t); }).immediate();
 }
 
 /** Gives a theme you wrote another title. Your words stay, so what Claude found, and everything you chose and made since, stays too. */
 export function renameTheme(db: Db, runId: number, id: number, typed: unknown): { was: string; now: string } {
   const p = ownThemes(db, runId).find((x) => x.id === id), now = readTitle(typed);
   if (!p) throw new Refused('Only themes you wrote yourself can be renamed.');
-  db.transaction(() => { for (const at of ['proposal SET title = ? WHERE id', 'album SET title = ? WHERE proposal_id']) db.prepare(`UPDATE ${at} = ?`).run(now, id); }).immediate();
+  db.transaction(() => { setTitle(db, id, now); db.prepare("UPDATE proposal SET detail = json_set(detail, '$.named', 1) WHERE id = ?").run(id); }).immediate(); // named: Claude never changes it after this
   return { was: p.title, now };
 }
 
