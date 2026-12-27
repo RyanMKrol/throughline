@@ -1,9 +1,11 @@
-import { failure, fakeClaude, home, photo } from './helpers.ts';
+import { failure, fakeClaude, home, photo, reply } from './helpers.ts';
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { promisify } from 'node:util';
 const { Claude, PlanLimit } = await import('../src/claude.ts');
 const { getRun, openDb, runShots } = await import('../src/db.ts');
 const { copies, exportAlbum, planExport } = await import('../src/export.ts');
@@ -113,6 +115,16 @@ test('your own theme: kept in your words, filled by Claude, and left alone by th
   // Put away, it is not looked for again.
   setVerdict(db, id, 'no', ''); assert.ok(see().cleared); db.prepare('DELETE FROM gathered WHERE proposal_id = ?').run(id);
   const quiet = fakeClaude(); await gather(db, log, new Claude(log, quiet.send), run); assert.deepEqual(quiet.asked, []);
+});
+
+test('your own theme: the command the pages run gives a long one its title, also when its photos are already found', async () => {
+  const id = addTheme(db, run, 'I think something with a lot of empty chairs in it would be good'), title = () => (db.prepare('SELECT title FROM proposal WHERE id = ?').get(id) as { title: string }).title;
+  const bin = join(home, 'bin', 'claude'); mkdirSync(join(home, 'bin')); writeFileSync(bin, `#!${process.execPath}\nprocess.stdin.resume().on('end', () => process.stdout.write(${JSON.stringify(reply({ title: 'Empty chairs' }))}));\n`, { mode: 0o755 });
+  const command = (...more: string[]) => promisify(execFile)(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'gather', '--trip', String(run), ...more], { env: { ...process.env, PATH: `${join(home, 'bin')}:${process.env.PATH}` } }).then((r) => r.stdout);
+  for (const p of ungathered(db, run)) db.prepare('INSERT INTO gathered (proposal_id) VALUES (?)').run(p.id);
+  assert.match(await command(), /short title for 1 theme you wrote/); assert.match(title(), /^I think/); // the plan alone changes nothing
+  await command('--go'); assert.equal(title(), 'Empty chairs'); assert.match(await command('--go'), /already looked/);
+  db.prepare('DELETE FROM gathered WHERE proposal_id = ?').run(id); db.prepare('DELETE FROM proposal WHERE id = ?').run(id);
 });
 
 test('a direction: adds checked themes to the ones you have, and says when there were none', async () => {
