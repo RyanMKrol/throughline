@@ -46,6 +46,14 @@ export const config = {
     retries: 3,
     retryWaitMs: 5_000,
   },
+  chat: {
+    looks: 2, // times Claude may ask to see more before it has to answer
+    films: 12, // films it can see at once, each on the photos the album compares films on
+    photos: 40, // photos it can see at once
+    remember: 24, // messages it is given back, so a long chat doesn't get slower and slower
+    longest: 2_000, // characters in one question
+    timeoutMs: 180_000, // nobody waits longer than this for a reply
+  },
   taste: {
     markTarget: 140,
     enough: 0.9, // of the target. A skipped photo or two shouldn't keep you from being done
@@ -102,6 +110,7 @@ export const paths = {
   previews: () => join(config.home, 'previews'),
   copies: () => join(config.home, 'copies'),
   calls: () => join(config.home, 'claude-calls'),
+  chats: () => join(config.home, 'chats'), // Claude's raw replies in the chat, a folder for each trip, so a reset can take them
   logs: () => join(config.home, 'logs'),
   films: () => join(config.home, 'films'),
   placeList: () => join(config.home, 'places.sqlite'), // names from GeoNames, shared by every trip

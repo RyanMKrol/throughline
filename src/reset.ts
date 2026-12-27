@@ -46,7 +46,7 @@ export async function planReset(db: Db, run: Run): Promise<Plan & { albums: stri
   return {
     albums, again: there && !finished,
     lines: [
-      `Is cleared: ${run.name}, with ${[n(marks, 'mark'), ...(places ? [n(places, 'confirmed place')] : []), n(proposals.length, 'theme')].join(', ')} and ${n(picked, 'album')}. Also Claude's notes, the small pictures and the film previews of ${n(photos.length, 'photo')} (${gb(await size(await pictures(photos)))}).`,
+      `Is cleared: ${run.name}, with ${[n(marks, 'mark'), ...(places ? [n(places, 'confirmed place')] : []), n(proposals.length, 'theme')].join(', ')} and ${n(picked, 'album')}. Also your chat with Claude about it, Claude's notes, the small pictures and the film previews of ${n(photos.length, 'photo')} (${gb(await size(await pictures(photos)))}).`,
       finished ? 'You finished this trip, so its originals already went to the Bin. To read it again, you would have to put them back first.'
         : there ? `Stays as it is: the photos themselves, in ${run.folder}. Nothing in that folder is touched, so you can read it again straight away.` : `The folder ${run.folder} is not there now. You would need it to start again.`,
       ...(shared.length ? [`${n(shared.length, 'photo')} of this trip ${shared.length === 1 ? 'is' : 'are'} also in ${others.join(', ') || 'another trip'}, and ${shared.length === 1 ? 'stays' : 'stay'} there with ${shared.length === 1 ? 'its mark' : 'their marks'}.`] : []),
@@ -86,6 +86,8 @@ const resets = () => join(config.home, 'resets');
 export async function clearForgotten(db: Db): Promise<void> {
   // The copy meant for the Bin, from a reset that was stopped before it cleared anything. A recent one may still be going on.
   const s = await stat(resets()).catch(() => null); if (s && Date.now() - s.mtimeMs > 3_600_000) await rm(resets(), { recursive: true, force: true });
+  // Numbers of trips are never used again, so a chat without its trip is one that was reset.
+  for (const trip of await readdir(paths.chats()).catch(() => [])) if (!db.prepare('SELECT 1 FROM run WHERE id = ?').get(Number(trip))) await rm(join(paths.chats(), trip), { recursive: true, force: true });
   const row = db.prepare("SELECT value FROM meta WHERE key = 'forgotten'").get() as { value: string } | undefined; if (!row) return;
   // One you have read again since is in use.
   const gone = new Set((JSON.parse(row.value) as string[]).filter((p) => !db.prepare('SELECT 1 FROM photo WHERE id = ?').get(p)));
@@ -111,7 +113,7 @@ function forgetTrip(db: Db, run: Run, { shots, photos, proposals }: ReturnType<t
     const albums = ids(db, `SELECT id FROM album WHERE proposal_id IN ${HAS}`, JSON.stringify(proposals));
     for (const t of ['album_shot', 'album_cut', 'album_crop']) del(`${t} WHERE album_id`, albums);
     for (const t of ['album', 'proposal_shot', 'fit', 'gathered', 'verdict', 'film_photo', 'film_kept', 'film_aside', 'film_queue', 'film_early']) del(`${t} WHERE proposal_id`, proposals);
-    for (const t of ['proposal', 'direction', 'outing', 'run_shot', 'film_ready', 'asked']) db.prepare(`DELETE FROM ${t} WHERE run_id = ?`).run(run.id);
+    for (const t of ['proposal', 'direction', 'outing', 'run_shot', 'film_ready', 'asked', 'chat']) db.prepare(`DELETE FROM ${t} WHERE run_id = ?`).run(run.id);
     db.prepare('DELETE FROM run WHERE id = ?').run(run.id);
     for (const t of ['taste', 'shot_photo']) del(`${t} WHERE shot_id`, shots);
     del('shot WHERE id', shots);

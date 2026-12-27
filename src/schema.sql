@@ -178,4 +178,11 @@ CREATE TABLE IF NOT EXISTS asked (
   id INTEGER PRIMARY KEY AUTOINCREMENT, step TEXT NOT NULL, run_id INTEGER REFERENCES run(id) ON DELETE CASCADE,
   name TEXT NOT NULL, folder TEXT NOT NULL DEFAULT '', problem TEXT NOT NULL DEFAULT ''
 );
+-- What you and Claude said in the chat about a trip. spot is what you were looking at (JSON), show the films, photos and albums that go with an answer (JSON).
+-- problem says why a question got no answer. gone is 1 after "Start over", until the next time, so that can be undone.
+CREATE TABLE IF NOT EXISTS chat (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+  who TEXT NOT NULL CHECK (who IN ('you','claude')), text TEXT NOT NULL,
+  spot TEXT NOT NULL DEFAULT '{}', show TEXT NOT NULL DEFAULT '{}', problem TEXT NOT NULL DEFAULT '', gone INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);

@@ -1,9 +1,9 @@
 import { failure, home, reply } from './helpers.ts';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-const { Claude, lostPictures, obj, PlanLimit, str } = await import('../src/claude.ts');
+const { Claude, Halted, lostPictures, obj, PlanLimit, str } = await import('../src/claude.ts');
 const { Log } = await import('../src/log.ts');
 
 const file = join(home, 'x.jpg'); writeFileSync(file, 'picture');
@@ -24,6 +24,11 @@ test('an overloaded service is retried with growing waits, then stops', async ()
 test('a timeout is retried', async () => { const x = ask(['timed out', good]); assert.equal((await x.go()).a, 'yes'); });
 test('the plan limit pauses at once', async () => { const x = ask([failure("You've reached your usage limit. Resets 3pm")]); await assert.rejects(x.go, PlanLimit); assert.equal(x.sent.length, 1); });
 test('anything else stops at once', async () => { const x = ask([failure('Invalid model name')]); await assert.rejects(x.go, /Invalid model/); assert.equal(x.sent.length, 1); });
+test('a call told to stop is not tried again, and one with a folder of its own is kept there', async () => {
+  const stop = new AbortController(); let sent = 0; const c = new Claude(new Log('test', true), async (_, __, signal) => { sent++; if (sent > 1) return { stdout: good, stderr: '', code: 0 }; stop.abort(); assert.ok(signal!.aborted); return { stdout: '', stderr: 'timed out', code: 1 }; });
+  const q = { name: 'q', model: 'opus', effort: 'low' as const, system: '', text: 'stopped', schema: obj({ a: str }), folder: join(home, 'own') }; await assert.rejects(c.ask({ ...q, signal: stop.signal }), Halted); assert.equal(sent, 1);
+  await c.ask(q); assert.equal(sent, 2); assert.ok(readdirSync(join(home, 'own')).some((f) => f.endsWith('.json')));
+});
 test('too many bytes are refused before sending', async () => { const big = join(home, 'big.jpg'); writeFileSync(big, Buffer.alloc(16_000_000)); const x = ask([good]); await assert.rejects(x.c.ask({ name: 'q', model: 'opus', effort: 'low', system: '', text: '', pictures: [{ code: 'ACD', file: big }], schema: obj({ a: str }) }), /over the 15 MB limit/); assert.equal(x.sent.length, 0); });
 test('only a few calls run at once', async () => {
   let now = 0, most = 0;

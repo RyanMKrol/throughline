@@ -11,6 +11,8 @@ import type { Log } from './log.ts';
 export class PlanLimit extends Error { override name = 'PlanLimit'; }
 /** A photo did not reach Claude, or the answer broke the rules. Worth another try. */
 export class BadAnswer extends Error { override name = 'BadAnswer'; }
+/** It was told to stop. */
+export class Halted extends Error { override name = 'Halted'; }
 
 export interface Picture { code: string; file: string }
 export interface Ask<T> {
@@ -18,8 +20,12 @@ export interface Ask<T> {
   system: string; text: string; pictures?: Picture[]; schema: Record<string, any>;
   /** Extra rules the answer must meet. Returns what is wrong, or nothing. */
   check?: (answer: T) => string | undefined;
+  /** Where the answer is kept, when it isn't with the rest. */
+  folder?: string;
+  /** Stops it at once. Nothing is tried again after that. */
+  signal?: AbortSignal;
 }
-export type Send = (args: string[], message: string) => Promise<{ stdout: string; stderr: string; code: number | null }>;
+export type Send = (args: string[], message: string, signal?: AbortSignal) => Promise<{ stdout: string; stderr: string; code: number | null }>;
 
 // ---- small helpers for answer shapes ----
 export const str = { type: 'string' } as const;
@@ -37,19 +43,20 @@ export function kindOfError(text: string): 'limit' | 'temporary' | 'final' {
   return LIMIT.test(text) ? 'limit' : TEMPORARY.test(text) ? 'temporary' : 'final';
 }
 
-const spawnClaude: Send = (args, message) => new Promise((resolve, reject) => {
+const spawnClaude: Send = (args, message, signal) => new Promise((resolve, reject) => {
   const env = { ...process.env };
   delete env.ANTHROPIC_API_KEY; // use the plan sign-in; never bill an API key by accident
   delete env.ANTHROPIC_AUTH_TOKEN;
   delete env.CLAUDECODE; // set inside a Claude Code session, where it would block a second one
   const child = spawn(config.claudeBin, args, { cwd: tmpdir(), env, stdio: ['pipe', 'pipe', 'pipe'] });
   let stdout = '', stderr = '', late = false;
+  const halt = () => child.kill('SIGKILL'); signal?.addEventListener('abort', halt, { once: true });
   const timer = setTimeout(() => { late = true; child.kill('SIGKILL'); }, config.claude.timeoutMs);
   child.stdout.setEncoding('utf8').on('data', (d) => { stdout += d; });
   child.stderr.setEncoding('utf8').on('data', (d) => { stderr += d; });
   child.stdin.on('error', () => { /* it exited early; the exit says why */ });
   child.on('error', (e: NodeJS.ErrnoException) => { clearTimeout(timer); reject(e.code === 'ENOENT' ? new Error(`Can't find Claude Code ("${config.claudeBin}"). Install it and sign in, then try again.`) : e); });
-  child.on('close', (code) => { clearTimeout(timer); resolve(late ? { stdout: '', stderr: 'timed out', code: 1 } : { stdout, stderr, code }); });
+  child.on('close', (code) => { clearTimeout(timer); signal?.removeEventListener('abort', halt); resolve(late ? { stdout: '', stderr: 'timed out', code: 1 } : { stdout, stderr, code }); });
   child.stdin.end(message);
 });
 
@@ -85,8 +92,9 @@ export class Claude {
     const hash = createHash('sha256').update(JSON.stringify([q.model, q.effort, q.system, text, schema]));
     for (const i of images) hash.update(createHash('sha256').update(i).digest());
     const key = hash.digest('hex').slice(0, 24);
-    mkdirSync(paths.calls(), { recursive: true });
-    const saved = join(paths.calls(), `${key}.json`);
+    const folder = q.folder ?? paths.calls();
+    mkdirSync(folder, { recursive: true });
+    const saved = join(folder, `${key}.json`);
     if (existsSync(saved)) {
       this.used.cached++;
       this.log.event('claude-cached', { call: q.name });
@@ -101,11 +109,13 @@ export class Claude {
     for (let attempt = 1; ; attempt++) {
       // However the work is split up, only a few copies of Claude run at once.
       while (this.running >= config.claude.parallel) await new Promise<void>((go) => this.queue.push(go));
+      if (q.signal?.aborted) { this.queue.shift()?.(); throw new Halted(`${q.name}: stopped`); }
       this.running++;
       const t = Date.now();
       this.log.event('claude-start', { call: q.name, key, model: q.model, photos: pictures.length || undefined, mb: bytes ? Math.round(bytes / 1e5) / 10 : undefined, attempt });
-      const reply = await this.send(args, message).finally(() => { this.running--; this.queue.shift()?.(); });
-      const raw = join(paths.calls(), `${key}.reply-${attempt}.jsonl`);
+      const reply = await this.send(args, message, q.signal).finally(() => { this.running--; this.queue.shift()?.(); });
+      if (q.signal?.aborted) { this.log.event('claude-stopped', { call: q.name }); throw new Halted(`${q.name}: stopped`); }
+      const raw = join(folder, `${key}.reply-${attempt}.jsonl`);
       await writeAtomic(raw, reply.stdout || reply.stderr); // keep the raw reply before trying to read it
       try {
         const { answer, usage, model } = readReply<T & { codes_seen?: string[] }>(reply);

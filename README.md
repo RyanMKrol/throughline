@@ -27,7 +27,15 @@ It's also meant to be inspiration, not autopilot. Claude suggests themes and gat
 11. **Lets you choose what to upload.** Once an album has its film, press **Finalize album**. That finishes it and takes you to the next one, also when its previews are still being made. When every album is finalized, you go on to uploading. There you see all your finalized albums together, each in its own film. If two look too alike, "Change film" shows that album in the other films you considered, and brings you back when you have picked one. Its photos, crops and order stay as they are. If it was already copied to a folder, copy it again to update the recipe. Then choose the ones you want to upload. One button copies those to folders: numbered copies of the originals, with a contact sheet and a short recipe of the film and fixes. The copies are whole, and the contact sheet and recipe show the crop you chose for each photo. The editing is yours to do. The others stay as they are, and you can choose them later.
 12. **Finishes.** Once the albums you chose are in Lightroom, the last step moves the trip's originals to the Bin, where you can still put them back. It needs you to have them somewhere else, such as Photos. It checks that every album you chose to upload was copied, lists the ones you didn't choose, and leaves any file it didn't read. Your marks, themes, notes and film previews stay, with a 1620 pixel picture of every photo, so new trips go on learning from this one.
 
-To start a trip again, press "Reset this trip" under its name in the panel. It shows what goes before anything happens. Then it stops whatever runs or waits for that trip, and clears its marks, themes, albums, notes and pictures. Your originals and your other trips are left alone, and folders of copied albums stay unless you tick a box. The first page then has the folder and name filled in, so reading the photos again is one press. A copy of what was cleared goes to the Bin. There is no Undo button, but the trip can be put back from that copy by hand.
+To start a trip again, press "Reset this trip" under its name in the panel. It shows what goes before anything happens. Then it stops whatever runs or waits for that trip, and clears its marks, themes, albums, notes, pictures and chat. Your originals and your other trips are left alone, and folders of copied albums stay unless you tick a box. The first page then has the folder and name filled in, so reading the photos again is one press. A copy of what was cleared goes to the Bin. There is no Undo button, but the trip can be put back from that copy by hand.
+
+### Ask Claude
+
+There's a chat for when you're stuck. Press **Ask Claude** in the side panel and it opens beside the page, so what you're asking about stays in sight. Ask things like "These two albums look the same. Was there another film I liked earlier?" or "What's missing from this one?"
+
+Every question goes with a fresh summary of the trip: your themes and albums, how many photos each has, its film, the films you shortlisted and the ones you set aside, and the page you're on. If that isn't enough, Claude can look at film previews and photos before it answers. The films it suggests come with their previews, and pressing one takes you there. It only gives advice. It can't change an album.
+
+It answers while other work goes on, usually in 5 to 20 seconds, and uses your Claude plan. The conversation is kept with the trip, and resetting the trip clears it.
 
 ## What you need
 
@@ -78,7 +86,7 @@ That runs whatever is newest here without asking you, so it's off unless you tur
 ## What happens to your photos
 
 - Your originals are only ever read. Export makes copies. The one exception is the last step, Finish the trip, and only when you press it.
-- **Small copies of your photos are sent to Claude**, with all metadata removed. GPS positions stay on your Mac, but the names of places are sent.
+- **Small copies of your photos are sent to Claude**, with all metadata removed. In the chat, so are film previews, when it needs to see them. GPS positions stay on your Mac, but the names of places are sent.
 - **A list of real places is downloaded once per country**, the first time you open the places page. It comes from [GeoNames](https://www.geonames.org) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and is kept on your Mac, where all the looking up happens. GeoNames sees which country's list was asked for, and nothing about your photos. The page offers the nearest places and suggests names as you type, also when they are misspelled. Your own words always work.
 - Everything else stays in `~/Library/Application Support/photo-album-picker`. The pages answer only to your own Mac.
 
@@ -109,7 +117,7 @@ Each command shows its plan and changes nothing until you add `--go`. If one sto
 | `npm run albums -- tidy --go` | Clears what a stopped job left in the previews catalog. The pages do this by themselves. |
 | `npm run albums -- status` | Says where each trip is and what to do next. |
 
-Every run keeps its logs in the data folder, under `logs`: `run.log` is what the screen showed, and `journal.jsonl` has one line per event. Claude's raw replies, which describe your photos, are in `claude-calls` next to it.
+Every run keeps its logs in the data folder, under `logs`: `run.log` is what the screen showed, and `journal.jsonl` has one line per event. Claude's raw replies, which describe your photos, are in `claude-calls` next to it, and those from the chat in `chats`.
 
 ## How it's built
 
