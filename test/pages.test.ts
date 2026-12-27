@@ -9,7 +9,7 @@ import sharp from 'sharp';
 const { finishStage, openDb, runShots } = await import('../src/db.ts');
 const { Log } = await import('../src/log.ts');
 const { act, pickerState, rev } = await import('../src/picker.ts');
-const { addTheme } = await import('../src/ideas.ts');
+const { Jobs } = await import('../src/jobs.ts'); const { addTheme } = await import('../src/ideas.ts');
 const { filmPath, keepFilm } = await import('../src/previews.ts');
 const { prepare } = await import('../src/stages/prepare.ts');
 const { serve } = await import('../src/server.ts');
@@ -161,7 +161,7 @@ test('films pages: nothing covers anything else, at any width, size or place on 
 
   // Film previews made before you ask are under what you did ask for, and never look like your turn or hold you up.
   const mine = { ...now, step: 'films', stage: 'put the films on the photos', kind: 'three', album: proposal, title: 'Faces That Look Back' }, soon = { items: [{ album: 901, kind: 'three', looks: [], title: 'Red doors', trip: run }, { album: 902, title: 'One very long name for an album about the evening light', kind: 'three', looks: [], trip: run }], left: [], problem: '' };
-  for (const [name, set, says] of [['running', { filming: { ...mine, early: true }, early: soon }, /In the background[^]*theme you picked[^]*5 of 9|In the background[^]*theme you picked[^]*3 of 9[^]*2 more albums/], ['waiting', { filming: mine, items: [line(1, 'Circles')], early: soon }, /Making film previews[^]*Circles[^]*In the background[^]*waiting[^]*Red doors[^]*while what you asked for/], ['stopped', { early: { ...soon, problem: 'Lightroom Classic was closed.' } }, /In the background[^]*stopped[^]*was closed/]] as const) for (const width of [390, 1000, 1530]) {
+  for (const [name, set, says] of [['running', { filming: { ...mine, early: true }, early: soon }, /In the background[^]*theme you shortlisted[^]*5 of 9|In the background[^]*theme you shortlisted[^]*3 of 9[^]*2 more albums/], ['waiting', { filming: mine, items: [line(1, 'Circles')], early: soon }, /Making film previews[^]*Circles[^]*In the background[^]*waiting[^]*Red doors[^]*while what you asked for/], ['stopped', { early: { ...soon, problem: 'Lightroom Classic was closed.' } }, /In the background[^]*stopped[^]*was closed/]] as const) for (const width of [390, 1000, 1530]) {
     mock = { ...still, ...set }; await page.setViewportSize({ width, height: 900 }); await page.goto(`${at}#films/${run}/${proposal}`); await page.reload(); await page.waitForSelector('main > :not(.quiet)'); if (width < 900) await page.locator('#unfold').click();
     await box.locator('[data-of=early]').waitFor(); await box.locator('[data-of=early] summary').click(); assert.match(await box.innerText(), says, name); assert.equal(await box.locator('[data-of=films]').count(), name === 'waiting' ? 1 : 0);
     wrong.push(...(await page.evaluate(`(${CHECK})([0, 0, ${width < 900}])`) as string[]).map((f) => `early ${name}, ${width} wide: ${f}`));
@@ -260,7 +260,8 @@ test('themes page: Remove takes a theme off the list, and it can come back', { s
   const add = (title: string, rank: number, passed = 1) => { const id = Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?, ?, 'colour', ?, ?, ?)").run(run, title, passed, rank, JSON.stringify({ strangerSaid: [], same: `What links ${title}`, different: 'Near and far, day and night', scores: { obvious: 8, variety: 8, strength: 7, interest: 7 }, weakest: '' })).lastInsertRowid); shots.forEach((s, i) => db.prepare("INSERT INTO proposal_shot (proposal_id, shot_id, role, position) VALUES (?, ?, 'member', ?)").run(id, s.id, i)); return id; };
   const [one, two, three, four] = [add('Made-up reds', 4), add('Made-up circles', 3), add('A much longer made-up title about quiet corners and long shadows', 2), add('Made-up blur', 1, 0)];
   finishStage(db, run, 'suggest'); finishStage(db, run, 'reveal'); const own = addTheme(db, run, 'a theme in my own words');
-  const server = await serve(db, log, 0), browser = await chromium.launch(), page = await browser.newPage({ viewport: { width: 1530, height: 1210 } });
+  class Never extends Jobs { start(what: any) { return this.current = { ...what, folder: null, state: 'done', stage: '', done: 0, total: 0, started: new Date().toISOString(), error: '', logs: '' }; } } // nothing here may start Claude
+  const server = await serve(db, log, 0, new Never(log)), browser = await chromium.launch(), page = await browser.newPage({ viewport: { width: 1530, height: 1210 } });
   t.after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
   const wrong: string[] = []; page.on('pageerror', (e: Error) => wrong.push(e.message));
   const said = (id: number) => db.prepare('SELECT verdict, note FROM verdict WHERE proposal_id = ?').get(id) as { verdict: string; note: string } | undefined, listed = () => page.locator('article.album').evaluateAll((x: any[]) => x.filter((e) => !e.closest('details')).map((e) => Number(e.id.slice(1))));
@@ -283,6 +284,20 @@ test('themes page: Remove takes a theme off the list, and it can come back', { s
     for (const place of [0, 90, .5, 1]) { wrong.push(...(await page.evaluate(`(${CHECK})([0, ${place}])`) as string[]).map((f) => `themes, ${width} wide, panel ${panel}, scrolled ${place}: ${f}`)); if (process.env.SHOTS) { await page.waitForTimeout(150); await page.screenshot({ path: `${process.env.SHOTS}/themes-${panel}-${width}-${place}.png` }); } }
   }
   await gone(two).getByRole('button', { name: /^Bring back/ }).click(); await out(two).waitFor(); assert.deepEqual(await listed(), [one, two]); assert.deepEqual({ ...said(two) }, { verdict: '', note: 'too many circles' });
+
+  // Shortlisting keeps you on the page: the theme joins the shortlist, and the next one takes its place. The albums wait until you say you are done.
+  await page.evaluate("localStorage.setItem('panel', 'on')"); await page.setViewportSize({ width: 1530, height: 1210 }); await page.reload(); await out(one).scrollIntoViewIfNeeded();
+  const put = (id: number) => page.locator(`[data-list="${id}"]`), mine = page.locator('.listed li'), stages = page.locator('#side .stage'), hash = () => new URL(page.url()).hash, done = page.locator('#toalbums'), stage = () => JSON.parse((db.prepare('SELECT stages FROM run WHERE id = ?').get(run) as { stages: string }).stages);
+  assert.ok(await done.isDisabled()); assert.match(await stages.nth(2).innerText(), /After your shortlist/); const top = await spot(one);
+  await put(one).click(); await mine.nth(0).waitFor(); assert.equal(hash(), `#themes/${run}`); assert.deepEqual(await listed(), [two]); assert.ok(Math.abs(await spot(two) - top) <= 1); assert.equal(await page.evaluate('document.activeElement.dataset.remove'), String(two));
+  await put(two).click(); await mine.nth(1).waitFor(); assert.match(await stages.nth(1).innerText(), /2 shortlisted/); assert.match(await stages.nth(2).innerText(), /2 to go through next/); assert.equal(await page.locator('#side .item').count(), 0); assert.match(await page.locator('#bar').innerText(), /2 themes shortlisted/);
+  await page.getByRole('button', { name: 'Undo' }).click(); await put(two).waitFor(); assert.equal(await mine.count(), 1); await put(two).click(); await mine.nth(1).waitFor();
+  for (const width of [390, 1000, 1530, 2200]) { await page.setViewportSize({ width, height: 1210 }); await page.reload(); await mine.nth(1).waitFor(); for (const place of [0, .5, 1]) { wrong.push(...(await page.evaluate(`(${CHECK})([0, ${place}])`) as string[]).map((f) => `shortlist, ${width} wide, scrolled ${place}: ${f}`)); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/list-${width}-${place}.png` }); } }
+  await page.setViewportSize({ width: 1530, height: 1210 }); await page.goto(page.url().replace('#themes', '#home')); await done.waitFor(); // a trip opens on the shortlist until then
+  await done.click(); await page.waitForURL((u: URL) => u.hash === `#album/${run}/${one}`); assert.ok(stage().themes); assert.equal(await page.locator('#side .item').count(), 2); assert.match(await stages.nth(1).innerText(), /^✓/);
+  // Going back to add one is a press away, and taking one off leaves you there. A new idea of yours opens the shortlist again.
+  await stages.nth(1).getByRole('link', { name: /Themes/ }).click(); await page.getByRole('button', { name: `Take Made-up circles off the shortlist` }).click(); await put(two).waitFor(); assert.equal(hash(), `#themes/${run}`); assert.equal(await mine.count(), 1); assert.equal(await done.innerText(), 'Go to the albums');
+  await page.locator('#idea').fill('another of my own'); await page.getByRole('button', { name: 'Find photos for this' }).click(); await page.locator('#toalbums', { hasText: 'Done' }).waitFor(); assert.equal(stage().themes, undefined);
   assert.equal(wrong.join('\n'), '');
 });
 

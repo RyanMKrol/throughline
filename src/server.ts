@@ -14,7 +14,7 @@ import { copies, exportHome } from './export.ts';
 import { AskedQueue, WAITS, type Waits } from './asked.ts';
 import { Early } from './early.ts';
 import { planFinish } from './finish.ts';
-import { addDirection, addTheme, compare, directions, gate, reveal, unasked } from './ideas.ts';
+import { addDirection, addTheme, compare, directions, gate, reopen, reveal, settle, shortlisted, unasked } from './ideas.ts';
 import { markingOrder } from './marking.ts';
 import { act, pickerState, Refused, rev, setFrame, setVerdict, Stale, ungathered } from './picker.ts';
 import { editPlace, readOutings } from './places.ts';
@@ -167,9 +167,10 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       } else if (what === 'place') editPlace(db, run.id, b.edit);
       else if (what === 'place-list') await names.get(db, run.id);
       else if (what === 'album') { act(db, b.action, Number(b.rev)); if (b.action.do === 'pick') { early.clear(Number(b.action.proposal)); early.clear(Number(b.action.proposal), 'whole'); if (ungathered(db, run.id).length) await also('gather', run); } if (['add', 'remove'].includes(b.action.do)) early.touch(Number(b.action.album)); }
-      else if (what === 'theme') { addTheme(db, run.id, b.text); await also('gather', run); }
+      else if (what === 'theme') { addTheme(db, run.id, b.text); reopen(db, run.id); await also('gather', run); }
       else if (what === 'reveal') reveal(db, run.id);
-      else if (what === 'direction') { if (gate(db, run.id).hidden) throw new Refused("See Claude's themes first. Then you can ask for more."); addDirection(db, run.id, b.text); await also('steer', run); }
+      else if (what === 'shortlisted') settle(db, run.id);
+      else if (what === 'direction') { if (gate(db, run.id).hidden) throw new Refused("See Claude's themes first. Then you can ask for more."); addDirection(db, run.id, b.text); reopen(db, run.id); await also('steer', run); }
       else if (what === 'frame') setFrame(db, Number(b.shot), String(b.photo));
       else if (what === 'verdict') setVerdict(db, Number(b.proposal), String(b.verdict ?? ''), String(b.note ?? ''));
       else if (what === 'film-photos' || what === 'film-keep') {
@@ -238,7 +239,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       placeList: names.state(db, run.id),
       places: readOutings(db, run.id).map((o) => { const t = o.shots.map((s) => shots.find((x) => x.id === s)?.taken ?? null).filter((x) => x !== null); return { ...o, near: offers.get(o.start)?.near ?? [], meant: offers.get(o.start)?.meant ?? null, from: when(t[0] ?? null), to: when(t.at(-1) ?? null) }; }),
       marking: { ask: order.ask, enough: order.enough, order: order.order, marks: Object.fromEntries(shots.filter((s) => s.mark).map((s) => [s.id, s.mark])) },
-      picker: { ...picker, proposals: picker.proposals.map((p) => ({ ...p, album: p.album && { ...p.album, copy: at.get(p.album.id) ?? null } })) }, gate: g, compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), rev: rev(db),
+      picker: { ...picker, proposals: picker.proposals.map((p) => ({ ...p, album: p.album && { ...p.album, copy: at.get(p.album.id) ?? null } })) }, gate: g, shortlisted: shortlisted(db, run.id), compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), rev: rev(db),
     };
   }
 
