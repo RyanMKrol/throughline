@@ -85,6 +85,7 @@ test('queue: albums can change places, and one can go ahead of the one being mad
   assert.deepEqual((await move(C, 'up')).queue.items.map((q: any) => q.album), [A, C, B]); await move(C, 'up'); assert.deepEqual(await turns(), [A, C, B]); // never past the one being made
   await move(C, 'down'); await move(C, 'down'); assert.deepEqual(await turns(), [A, B, C]); assert.deepEqual(jobs.started, [A]);
   assert.match((await move(A, 'down')).error, /already being made/); assert.match((await post('film-queue', { move: 999, to: 'up' })).error, /no longer waiting/); assert.ok((await move(B, 'sideways')).error);
+  assert.deepEqual((await move(C, 'up')).queue.items.map((q: any) => q.photos), [3, 3, 3]); await move(C, 'down'); // the pages work out how long each takes
   jobs.current!.done = 1; const s = await move(C, 'now'); assert.deepEqual(jobs.started, [A, C]); assert.deepEqual(s.queue.items.map((q: any) => [q.album, q.togo, q.problem]), [[C, 0, ''], [A, 2, ''], [B, 0, '']]); assert.equal(s.queue.yielding, false);
   jobs.end('done'); assert.deepEqual(jobs.started, [A, C, A]); jobs.end('done'); jobs.end('done'); assert.deepEqual(jobs.started, [A, C, A, B]); assert.deepEqual(queue(), []);
   // While it is still stopping, pressing Stop drops it, and one that ended by itself in the meantime is just finished.

@@ -73,8 +73,10 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
     if (job.step === 'gather') background(); // there may be photos to stand in now
     asked.ended(job); wake(); over(jobs);
   };
+  /** How many seconds Lightroom takes for a film on one photo, and to get a photo ready. */
+  const secs = () => ({ picture: Number((db.prepare("SELECT value FROM meta WHERE key = 'film-secs'").get() as { value: string } | undefined)?.value ?? 0.63), photo: readySecs(db) });
   /** Lightroom's part of what the pages show: film previews being made, what waits, and the photos being got ready. */
-  const films = (trip?: number) => ({ filming: lightroom.current?.step === 'films' ? lightroom.current : null, queue: { ...queue.state, early: early.state, ready: preparer.state(trip), asked: asked.state } });
+  const films = (trip?: number) => ({ filming: lightroom.current?.step === 'films' ? lightroom.current : null, queue: { ...queue.state, early: early.state, ready: preparer.state(trip), asked: asked.state, secs: secs(), looks: looksFound(db).length } });
   const server = createServer(async (req, res) => {
     const send = (code: number, body: unknown) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
     try {
@@ -240,7 +242,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
     const offers = names.offers(db, run.id), at = await copies(db, run, (stagesDone(run).export as { home?: string } | undefined)?.home ?? exportHome(run));
     return {
       trips: runs, trip: { id: run.id, name: run.name, folder: run.folder }, job: jobs.current, copy: copying.current, ...films(run.id), done: stagesDone(run), costs: { look: planLook(db, run).calls, problem: planSuggest(db, run).problem ?? '' }, config: { minMarks: config.taste.minMarks },
-      films: filmPack().films.map((f) => ({ name: f.name, kind: f.kind })), pack: filmPack().pack, looks: looksFound(db), lightroom: isSetUp(), filmSecs: { picture: Number((db.prepare("SELECT value FROM meta WHERE key = 'film-secs'").get() as { value: string } | undefined)?.value ?? 0.63), photo: readySecs(db) },
+      films: filmPack().films.map((f) => ({ name: f.name, kind: f.kind })), pack: filmPack().pack, looks: looksFound(db), lightroom: isSetUp(), filmSecs: secs(),
       placeList: names.state(db, run.id),
       places: readOutings(db, run.id).map((o) => { const t = o.shots.map((s) => shots.find((x) => x.id === s)?.taken ?? null).filter((x) => x !== null); return { ...o, near: offers.get(o.start)?.near ?? [], meant: offers.get(o.start)?.meant ?? null, from: when(t[0] ?? null), to: when(t.at(-1) ?? null) }; }),
       marking: { ask: order.ask, enough: order.enough, order: order.order, marks: Object.fromEntries(shots.filter((s) => s.mark).map((s) => [s.id, s.mark])) },
