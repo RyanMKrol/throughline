@@ -19,6 +19,7 @@ export function openDb(file = paths.db()): Db {
   if (!db.prepare("SELECT 1 FROM pragma_table_info('album') WHERE name = 'upload'").get()) db.exec("ALTER TABLE album ADD COLUMN upload INTEGER NOT NULL DEFAULT 0"); // from before you chose which albums to upload
   if (!db.prepare("SELECT 1 FROM pragma_table_info('album') WHERE name = 'shape'").get()) db.exec("ALTER TABLE album ADD COLUMN shape TEXT NOT NULL DEFAULT ''"); // from before albums were portrait or landscape
   if (!db.prepare("SELECT 1 FROM pragma_table_info('album') WHERE name = 'narrowed'").get()) carryOver(db);
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('album') WHERE name = 'final'").get()) db.exec('ALTER TABLE album ADD COLUMN final INTEGER NOT NULL DEFAULT 0; UPDATE album SET final = upload'); // from before you finalized albums. One with a film waits for that, unless you chose it to upload
   db.exec('DROP TABLE IF EXISTS album_removed'); // from before albums started empty; it would block putting an album back
   return db;
 }
