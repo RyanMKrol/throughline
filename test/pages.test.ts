@@ -49,6 +49,12 @@ test('films pages: nothing covers anything else, at any width, size or place on 
       wrong.push(...found.map((f) => `${name}, ${width} wide, size ${size}, scrolled ${place}: ${f}`));
     }
   }
+  // Each kind of film has a ground of its own from edge to edge, and its name stays under the controls. Next goes to the start of the next kind.
+  await page.setViewportSize({ width: 1530, height: 900 }); await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/#films/${run}/${proposal}`); await page.locator('#size').fill('70');
+  const grounds: string[] = await page.locator('.kind').evaluateAll((x: any[]) => x.map((k) => (globalThis as any).getComputedStyle(k).backgroundColor)); assert.equal(grounds.length, kinds.length); assert.equal(new Set(grounds).size, kinds.length);
+  const pinned = () => page.evaluate(`(() => { const t = document.querySelector('.tools').getBoundingClientRect().bottom, k = [...document.querySelectorAll('.kindbar')].find((x) => Math.abs(x.getBoundingClientRect().top - t) < 2), b = k?.parentElement.getBoundingClientRect(), m = document.querySelector('main').getBoundingClientRect(); return [k?.querySelector('h2').textContent, k?.querySelector('.nth').textContent, !!b && b.left === m.left && b.right === m.right].join(); })()`);
+  await page.getByRole('button', { name: 'Next: Infrared' }).click(); assert.equal(await pinned(), 'Infrared,1 of 4,true'); await page.mouse.wheel(0, 500); await page.waitForFunction(() => (globalThis as any).document.querySelectorAll('.kind .nth')[1].textContent !== '1 of 4'); assert.match(String(await pinned()), /^Infrared,[23] of 4,true$/);
+  await page.locator('.outline summary').click(); await page.locator('.outline').getByRole('button', { name: 'Slide' }).click(); assert.equal(await pinned(), 'Slide,1 of 4,true'); assert.match(await page.locator('.outline [aria-current]').textContent() ?? '', /^Slide/);
   // The frame around every page: the side panel, the album's steps, and the panel folded away.
   const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
   await page.goto(at); await page.evaluate("localStorage.setItem('panel', 'on')");
@@ -446,13 +452,14 @@ const CHECK = `async ([size, place, over, sheet]) => {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const out = [], box = (x) => x.getBoundingClientRect(), name = (x) => x.id || x.innerText?.split('\\n')[0] || x.className, meet = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
   const seen = (x) => x.checkVisibility() && (!x.closest('details:not([open])') || x.matches('summary'));
-  for (const x of document.querySelectorAll(sheet ? '#jobs :is(a, button, summary)' : over ? '#side :is(a, button)' : '#side :is(a, button), #top :is(a, button), .tools :is(button, a, select, input, #kept), .outline.over summary, .outline button, .rows .head button, #bar :is(a, button)')) {
+  for (const x of document.querySelectorAll(sheet ? '#jobs :is(a, button, summary)' : over ? '#side :is(a, button)' : '#side :is(a, button), #top :is(a, button), .tools :is(button, a, select, input, #kept), .outline.over summary, .outline button, .kindbar button, .rows .head button, #bar :is(a, button)')) {
     if (!seen(x)) continue;
     if (sheet) x.scrollIntoView({ block: 'nearest', behavior: 'instant' }); // all jobs scrolls by itself
     const r = box(x);
     if (x.closest('#side') && r.bottom > innerHeight) continue; // the panel scrolls
     if (x.closest('.tools') && getComputedStyle(x.closest('.tools')).position === 'static' && r.top < box(document.getElementById('top')).bottom) continue; // in a narrow window the controls scroll away
-    const foot = document.getElementById('bar'); if (x.closest('.rows') && (r.bottom > (foot.hidden ? innerHeight : box(foot).top) || r.top < Math.max(box(document.querySelector('.tools')).bottom, box(document.getElementById('top')).bottom))) continue; // and the rows do, under the controls
+    const foot = document.getElementById('bar'); if (x.closest('.kindbar') && (r.top < box(document.querySelector('.tools')).bottom || r.bottom > (foot.hidden ? innerHeight : box(foot).top))) continue; // scrolled past, pushed out by the next kind, or still to come
+    if (x.closest('.rows') && (r.bottom > (foot.hidden ? innerHeight : box(foot).top) || r.top < Math.max(box(document.querySelector('.tools')).bottom, box(document.getElementById('top')).bottom))) continue; // and the rows do, under the controls
     if (['#side .items', '#side .flow', '#side #status'].some((q) => { const part = x.closest(q); if (!part) return false; const b = box(part); return r.top < b.top - 1 || r.bottom > b.bottom + 1; })) continue; // and so do its parts
     if (x.scrollWidth > x.clientWidth + 1 && !x.matches('select')) out.push(name(x) + ' has text cut off');
     if (r.left < 0 || r.right > innerWidth) out.push(name(x) + ' is cut off');
@@ -463,7 +470,7 @@ const CHECK = `async ([size, place, over, sheet]) => {
     }
   }
   const side = document.querySelector('.outline'), bar = document.querySelector('.tools'), tools = bar && box(bar);
-  if (side) for (const x of [document.querySelector('.tools'), ...document.querySelectorAll('main > p, main > h1' + (side.classList.contains('over') ? '' : ', .filmwall figure, .filmwall h2'))]) if (meet(box(side), box(x))) out.push('the outline overlaps ' + name(x));
+  if (side) for (const x of [document.querySelector('.tools'), ...document.querySelectorAll('main > p, main > h1' + (side.classList.contains('over') ? '' : ', .filmwall figure, .kindbar h2, .kindbar span, .kindbar button'))]) if (meet(box(side), box(x))) out.push('the outline overlaps ' + name(x));
   if (side) for (const x of document.querySelectorAll('.filmwall figcaption button')) if (box(side).left < box(x).right && box(x).left < box(side).right) out.push('the film types cover ' + name(x));
   for (const x of document.querySelectorAll('main > p, main > h1, .filmwall, .whole')) if (tools && place === 0 && meet(tools, box(x))) out.push('the controls overlap ' + name(x));
   if (document.documentElement.scrollWidth > innerWidth) out.push('the page is wider than the window');
