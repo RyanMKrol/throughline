@@ -5,7 +5,8 @@ CREATE TABLE IF NOT EXISTS photo (
   taken REAL,                     -- seconds on the camera's own clock; null when unknown
   lat REAL, lon REAL,             -- never leaves this Mac
   width INTEGER NOT NULL, height INTEGER NOT NULL,
-  facts TEXT NOT NULL             -- measured light, colour and sharpness (JSON)
+  facts TEXT NOT NULL,            -- measured light, colour and sharpness (JSON)
+  lens TEXT                       -- as the camera names it. '' when it doesn't say, null when it hasn't been looked up
 );
 CREATE TABLE IF NOT EXISTS photo_file (
   fingerprint TEXT PRIMARY KEY,
@@ -176,6 +177,12 @@ CREATE TABLE IF NOT EXISTS film_early (
 CREATE TABLE IF NOT EXISTS film_tip (
   proposal_id INTEGER PRIMARY KEY REFERENCES proposal(id) ON DELETE CASCADE,
   photos TEXT NOT NULL, picks TEXT NOT NULL DEFAULT '[]', shown TEXT NOT NULL DEFAULT ''
+);
+-- The post drafted for an album. text is yours to change. openings are the first lines Claude wrote (JSON), at the one in use, and shots the photos they are about.
+-- stats are the lines about film, lens, place and date as they were put in (JSON), so that those you didn't touch can follow the album.
+CREATE TABLE IF NOT EXISTS post (
+  proposal_id INTEGER PRIMARY KEY REFERENCES proposal(id) ON DELETE CASCADE,
+  text TEXT NOT NULL, stats TEXT NOT NULL, openings TEXT NOT NULL, at INTEGER NOT NULL DEFAULT 0, shots TEXT NOT NULL
 );
 -- Steps you asked for while something else was running in Claude's lane, in the order you asked. A new trip has no run_id yet.
 -- problem says why one could not start when its turn came. It then waits for you.

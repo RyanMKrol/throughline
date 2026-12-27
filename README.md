@@ -31,6 +31,8 @@ To start a trip again, press "Reset this trip" under its name in the panel. It s
 
 ### Ask Claude
 
+On the page where you choose what to upload, "Draft a post" writes something to go with an album. Claude looks at the photos in their film and writes a line or two. Below that the tool lists the film look, the lenses, the towns and the months. Change what you like, ask for another opening, and press Copy to paste it into Instagram. It's kept with the album, and if you change the film or the photos later, those lines follow. The tool never posts anything itself.
+
 There's a chat for when you're stuck. Press **Ask Claude** in the side panel and it opens beside the page, so what you're asking about stays in sight. Ask things like "These two albums look the same. Was there another film I liked earlier?" or "What's missing from this one?"
 
 Every question goes with a fresh summary of the trip: your themes and albums, how many photos each has, its film, the films you shortlisted and the ones you set aside, and the page you're on. If that isn't enough, Claude can look at film previews and photos before it answers. The films it suggests come with their previews, and pressing one takes you there. It only gives advice. It can't change an album.
@@ -86,7 +88,7 @@ That runs whatever is newest here without asking you, so it's off unless you tur
 ## What happens to your photos
 
 - Your originals are only ever read. Export makes copies. The one exception is the last step, Finish the trip, and only when you press it.
-- **Small copies of your photos are sent to Claude**, with all metadata removed. So are small copies of film previews: without the films' names when it looks for ones you missed, and in the chat when it needs to see them. GPS positions stay on your Mac, but the names of places are sent.
+- **Small copies of your photos are sent to Claude**, with all metadata removed. So are small copies of film previews: without the films' names when it looks for ones you missed, and in the chat or for a post when it needs to see them. GPS positions stay on your Mac, but the names of places are sent.
 - **A list of real places is downloaded once per country**, the first time you open the places page. It comes from [GeoNames](https://www.geonames.org) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and is kept on your Mac, where all the looking up happens. GeoNames sees which country's list was asked for, and nothing about your photos. The page offers the nearest places and suggests names as you type, also when they are misspelled. Your own words always work.
 - Everything else stays in `~/Library/Application Support/photo-album-picker`. The pages answer only to your own Mac.
 
@@ -118,7 +120,7 @@ Each command shows its plan and changes nothing until you add `--go`. If one sto
 | `npm run albums -- tidy --go` | Clears what a stopped job left in the previews catalog. The pages do this by themselves. |
 | `npm run albums -- status` | Says where each trip is and what to do next. |
 
-Every run keeps its logs in the data folder, under `logs`: `run.log` is what the screen showed, and `journal.jsonl` has one line per event. Claude's raw replies, which describe your photos, are in `claude-calls` next to it, and those from the chat in `chats`.
+Every run keeps its logs in the data folder, under `logs`: `run.log` is what the screen showed, and `journal.jsonl` has one line per event. Claude's raw replies, which describe your photos, are in `claude-calls` next to it, and those from the chat and for posts in `chats`.
 
 ## How it's built
 

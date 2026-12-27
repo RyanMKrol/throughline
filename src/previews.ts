@@ -80,7 +80,7 @@ export function wholeLooks(db: Db, proposal: number, film: string, looks = looks
   const kept = new Set((db.prepare('SELECT look_id FROM film_kept WHERE proposal_id = ?').all(proposal) as { look_id: string }[]).map((r) => r.look_id));
   return looks.filter((l) => kept.has(l.id) || named(l, film)).map((l) => l.id);
 }
-const named = (l: LookRow, film: string) => l.name === film || `${l.name} (${l.grp})` === film;
+export const named = (l: LookRow, film: string) => l.name === film || `${l.name} (${l.grp})` === film;
 /** The films you took off an album's shortlist, or had as its film before, latest first. One that is back on it, or is its film again, is not among them. */
 export function setAside(db: Db, proposal: number, film: string, looks = looksFound(db)): string[] {
   const now = wholeLooks(db, proposal, film, looks), known = new Set(looks.map((l) => l.id));

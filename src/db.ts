@@ -21,6 +21,7 @@ export function openDb(file = paths.db()): Db {
   if (!db.prepare("SELECT 1 FROM pragma_table_info('album') WHERE name = 'shape'").get()) db.exec("ALTER TABLE album ADD COLUMN shape TEXT NOT NULL DEFAULT ''"); // from before albums were portrait or landscape
   if (!db.prepare("SELECT 1 FROM pragma_table_info('album') WHERE name = 'narrowed'").get()) carryOver(db);
   if (!db.prepare("SELECT 1 FROM pragma_table_info('album') WHERE name = 'final'").get()) db.exec('ALTER TABLE album ADD COLUMN final INTEGER NOT NULL DEFAULT 0; UPDATE album SET final = upload'); // from before you finalized albums. One with a film waits for that, unless you chose it to upload
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('photo') WHERE name = 'lens'").get()) db.exec('ALTER TABLE photo ADD COLUMN lens TEXT'); // from before posts listed the lenses. Read from the originals when a post is drafted
   db.exec('DROP TABLE IF EXISTS album_removed'); // from before albums started empty; it would block putting an album back
   if (before) recall(db);
   return db;

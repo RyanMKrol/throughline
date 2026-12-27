@@ -58,7 +58,7 @@ const sumOf = (p, shots) => shots.reduce((n, s) => n + sits(p, s).r, 0);
 
 let toastTimer;
 function toast(text, undo) {
-  ([$('jobs'), $('naming')].find((d) => d.open) ?? document.body).append($('toast')); // over all jobs or a title being typed, when those are open
+  ([$('jobs'), $('naming'), $('post')].find((d) => d.open) ?? document.body).append($('toast')); // over all jobs, or a title or post being typed, when those are open
   $('toast').replaceChildren(h('p', { className: 'row' }, text, undo && h('button', { onclick: () => { $('toast').replaceChildren(); undo(); } }, 'Undo')));
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').replaceChildren(), undo ? 10000 : 6000);
 }
@@ -102,15 +102,16 @@ const toldReady = new Set(); // the trips whose photos were already said to be r
 /** Asks how the running step is getting on, and refreshes the page once it ends. */
 function follow() {
   clearTimeout(timer);
-  if (!running() && !making_() && !copying() && !readying()) return;
+  if (!running() && !making_() && !copying() && !readying() && !queue.writing?.length) return;
   timer = setTimeout(async () => {
     let now;
-    const were = [job, filming, copy].map((j) => (live(j) ? j : null)), had = queue.ready;
+    const were = [job, filming, copy].map((j) => (live(j) ? j : null)), had = queue.ready, wrote = queue.writing?.length ?? 0;
     try { now = await (await fetch(`/api/job${S && where().page !== 'trips' ? `?trip=${S.trip.id}` : ''}`)).json(); } catch { return follow(); }
     job = now.job; filming = now.filming; queue = now.queue; copy = now.copy;
     // The next one can have started already, so how the last one ended is in "last".
     const overs = were.flatMap((was, i) => { if (!was) return []; const is = [job, filming, copy][i], last = [now.last, now.lastFilms][i]; return is?.started === was.started ? (live(is) ? [] : [is]) : [last?.started === was.started ? last : was]; });
     const readied = had && had.state !== 'done' && queue.ready?.state === 'done' && had.trip === queue.ready.trip;
+    if (wrote > (queue.writing?.length ?? 0) && where().page === 'upload' && !$('post').open) { await load(); return draw(); }
     // One run finds photos for several themes, so each is shown as soon as its own are found.
     const another = live(were[0]) && live(job) && job.step === 'gather' && were[0].stage !== job.stage;
     if (!overs.length && !readied && !another && live(job) === !!were[0] && live(filming) === !!were[1] && had?.state === queue.ready?.state) { tick(); await fillIn(); return follow(); }
@@ -983,11 +984,65 @@ function pickRow(p, over) {
   return h('section', { className: a.upload ? 'picked' : '', 'aria-labelledby': id },
     h('div', { className: 'head' }, h('div', {}, h('h2', { id }, h('a', { href: stepLink(p, standing(p).at) }, p.title)), h('p', { className: 'inphotos small' }, h('span', { className: 'quiet' }, `${count(n, 'photo')}${a.shape && `, ${a.shape}`}${n > S.picker.max ? `. Instagram takes ${S.picker.max} at most.` : ''}`), !over && h('a', { href: `#narrow/${S.trip.id}/${p.id}/upload`, 'aria-label': `Change the photos of ${p.title}` }, 'Change photos')),
       h('p', { className: 'infilm' }, h('strong', {}, a.film), !over && h('a', { href: otherFilms(p), 'aria-label': `Change the film of ${p.title}` }, 'Change film')),
-      short > 0 && a.film && h('p', { className: 'small nofilm' }, h('span', { className: soon ? 'work' : 'quiet' }, soon ? `${short === n ? 'All' : short} on the way in this film.` : `${short === n ? 'Shown' : `${count(short, 'photo')} shown`} without the film, which isn't made yet.`), look && !soon && !over && h('a', { href: `#whole/${S.trip.id}/${p.id}/upload`, 'aria-label': `Make the film pictures of ${p.title}` }, short === 1 ? 'Make it' : 'Make them'))),
+      short > 0 && a.film && h('p', { className: 'small nofilm' }, h('span', { className: soon ? 'work' : 'quiet' }, soon ? `${short === n ? 'All' : short} on the way in this film.` : `${short === n ? 'Shown' : `${count(short, 'photo')} shown`} without the film, which isn't made yet.`), look && !soon && !over && h('a', { href: `#whole/${S.trip.id}/${p.id}/upload`, 'aria-label': `Make the film pictures of ${p.title}` }, short === 1 ? 'Make it' : 'Make them')),
+      h('p', { className: 'inpost' }, S.posts[p.id] && h('span', { className: 'small' }, S.posts[p.id]), h('button', { className: 'linked', 'data-post': p.id, 'aria-label': `${S.posts[p.id] ? 'See the post for' : 'Draft a post for'} ${p.title}`, onclick: () => openPost(p) }, S.posts[p.id] ? 'See the post' : 'Draft a post'))),
       ask && h('div', { className: 'row' }, h('span', { className: 'you small' }, 'Portrait or landscape?'), ['portrait', 'landscape'].map((s) => h('button', { 'data-shape': s, onclick: () => sayShape(p, s) }, s === 'portrait' ? 'Portrait' : 'Landscape'))),
       !over && (!ask || a.upload) && h('button', { className: 'choose', ariaPressed: String(a.upload), onclick: () => album({ do: 'upload', album: a.id, on: !a.upload }) }, a.upload ? 'Chosen to upload' : 'Choose')),
     strip, x && h('p', { className: 'small next' }, h('span', { className: x.kind }, x.say), !over && a.copy?.state === 'done' && x.kind !== 'work' && [' to ', h('code', {}, a.copy.dir)]));
 }
+
+// ---- a post to go with an album ----
+let posting = null, postTimer, postSave; // the post that is open: { album, trip, title, text, doing, problem, asks, unread }
+/** Opens an album's post over the page, and has Claude draft it when there is none yet. */
+async function openPost(p) {
+  posting = { album: p.id, trip: S.trip.id, title: p.title, text: null, doing: true, problem: '' }; const mine = posting;
+  const box = $('post'), text = h('textarea', { id: 'posttext', maxLength: 2200, spellCheck: true, 'aria-label': 'The post', oninput: () => { sized(); clearTimeout(postSave); postSave = setTimeout(savePost, 600); } });
+  const pics = p.album.shots.slice(0, 6).map((s) => { const b = shaped(h('span', {}), p, s); b.append(h('img', { src: inFilm(p, s, 360) || src(s), alt: '' })); return b; });
+  box.replaceChildren(h('div', { className: 'sheet' }, h('header', {}, h('div', {}, h('h1', { id: 'posthead' }, 'Say something nice'), h('p', { className: 'quiet' }, p.title)), h('button', { id: 'postclose', onclick: () => box.close() }, 'Close')),
+    h('div', { className: 'pics', 'aria-hidden': 'true' }, pics), h('div', { id: 'postbody' }), text,
+    h('div', { className: 'acts' }, h('span', { id: 'postsay', className: 'small quiet' }), h('button', { id: 'postmore', onclick: moreWords }, 'Another opening'), h('button', { id: 'postcopy', className: 'main', onclick: copyPost }, 'Copy'))));
+  box.onclose = () => { savePost(); document.body.append($('toast')); posting = null; draw(); document.querySelector(`[data-post="${p.id}"]`)?.focus({ preventScroll: true }); };
+  paintPost(); box.showModal(); $('postclose').focus();
+  try { const r = await fetch(`/api/post?trip=${mine.trip}&album=${mine.album}`), s = await r.json(); if (r.ok) heardPost(mine, s); } catch { /* the next step says so */ }
+  if (posting === mine && mine.text === null && !mine.asked) writePost();
+}
+/** Takes in what the server says about a post. What is being typed stays, unless Claude has just written. */
+function heardPost(mine, s) {
+  if (!s) { mine.doing = false; if (mine.text === null) mine.problem ||= 'That didn\'t work.'; if (posting === mine) paintPost(); return; }
+  const fresh = s.text !== null && (mine.text === null || mine.doing && !s.doing); mine.asked = s.doing;
+  Object.assign(mine, { doing: s.doing, problem: s.problem, asks: s.asks, unread: s.unread }); if (fresh) mine.text = s.text;
+  if (s.text !== null) S.posts[mine.album] = s.text.trim().split(/\n\s*\n/)[0];
+  queue.writing = [...(queue.writing ?? []).filter((x) => x.album !== mine.album), ...(s.doing ? [{ trip: mine.trip, album: mine.album, title: mine.title }] : [])]; tick();
+  if (posting === mine) paintPost(fresh); clearTimeout(postTimer);
+  if (s.doing) postTimer = setTimeout(async () => { try { heardPost(mine, await (await fetch(`/api/post?trip=${mine.trip}&album=${mine.album}`)).json()); } catch { heardPost(mine, null); } }, 800);
+  else if (posting !== mine && fresh && where().page === 'upload' && S?.trip?.id === mine.trip) { draw(); toast(`${mine.title}: your post is drafted.`); }
+}
+async function writePost(text) { const mine = posting; clearTimeout(postSave); mine.doing = true; mine.problem = ''; paintPost(); heardPost(mine, await post('post', { do: 'write', album: mine.album, text })); }
+function savePost() {
+  clearTimeout(postSave); const mine = posting, text = $('posttext')?.value; if (!mine || mine.doing || mine.text === null || text === mine.text) return;
+  mine.text = text; S.posts[mine.album] = text.trim().split(/\n\s*\n/)[0]; saving = saving.then(() => post('post', { do: 'save', album: mine.album, text, trip: mine.trip }));
+}
+/** Swaps the first lines for others. What you changed below them stays, and Undo brings the old ones back. */
+async function moreWords() {
+  const mine = posting, was = $('posttext').value; await writePost(was);
+  const undo = () => { if (posting !== mine) return; $('posttext').value = was; sized(); savePost(); };
+  const said = () => { if (posting !== mine) return; if (mine.doing) return setTimeout(said, 200); if (!mine.problem && mine.text !== was) toast('A new opening.', undo); }; said();
+}
+async function copyPost() {
+  const text = $('posttext').value.trim(); savePost();
+  try { await navigator.clipboard.writeText(text); } catch { $('posttext').select(); return toast('It is selected. Press Cmd+C to copy it.'); }
+  toast('Copied. Paste it into Instagram.');
+}
+function sized() { const n = $('posttext').value.length; $('postsay').textContent = n > 1900 ? `${2200 - n} characters left` : posting?.asks && posting.text !== null ? 'New openings use a little of your Claude plan' : ''; }
+function paintPost(fresh) {
+  const { text, doing, problem, unread } = posting, box = $('posttext'), first = text === null; if (fresh) box.value = text;
+  $('postbody').replaceChildren(...[doing && onIt(first ? 'Claude is looking through your album. About 20 seconds.' : 'Claude is thinking of others.'), problem && h('p', { className: 'warn' }, problem), first && !doing && h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => writePost() }, 'Try again')),
+    !first && !doing && unread > 0 && h('p', { className: 'small quiet' }, `Couldn't find the lens of ${count(unread, 'photo')}: the original isn't where it was.`)].filter(Boolean));
+  box.hidden = first; box.readOnly = doing; $('postmore').disabled = doing; $('postmore').hidden = $('postcopy').hidden = first; sized();
+}
+$('post').addEventListener('keydown', (e) => e.stopPropagation()); // letters and spaces are not shortcuts of the page below
+$('post').addEventListener('click', (e) => { if (e.target === $('post')) $('post').close(); });
+
 /** This photo in the album's own film, once that picture is made. */
 function inFilm(p, s, size) {
   const look = p.album.film && S.looks.find((l) => lookName(l) === p.album.film), x = look && p.album.whole.photos.find((y) => y.shot === s);
@@ -1594,10 +1649,11 @@ function earlyJob() {
   if (problem) return { of: 'early', kind: 'you', title: 'Film previews: stopped', about: () => name(one), list, warn: problem, actions: () => [small('Try again', () => post('early', ofTrip(one.trip)).then(after))] };
   return { of: 'early', kind: 'calm', title: whole(one) ? 'Your shortlist on the whole album: waiting' : 'Film previews ahead of time: waiting', about: () => name(one), list, say: queue.held ? 'Waiting until Lightroom can be opened.' : asked_() ? 'Waiting while what you asked for is made.' : 'It starts by itself once you have stopped choosing photos for a minute.', actions: () => [now(one), skip(one)] };
 }
+const writingJob = (x) => ({ of: `post-${x.album}`, kind: 'on', on: true, title: 'Claude is drafting a post', about: () => h('a', { className: 'about', href: link('upload', x.trip) }, x.title), say: 'Nothing waits for this.' });
 let earlyOpen = false;
 /** Everything there is to say: what you asked for that runs, what needs you, what waits, and the background, with what runs there first. */
 function allJobs() {
-  const r = queue.ready, now = [!early_() && filming, busy_() && job, copy].filter(live).map(jobOf);
+  const r = queue.ready, now = [...[!early_() && filming, busy_() && job, copy].filter(live).map(jobOf), ...(queue.writing ?? []).map(writingJob)];
   const back = [running() && job.early && jobOf(job), earlyJob(), r && r.state !== 'done' && readyJob(r), r?.other && r.state === 'done' && { of: 'other', kind: 'back', on: true, title: 'Getting another trip ready', say: `Lightroom is working on ${r.other}. Nothing here waits for it.` }, r?.state === 'done' && r.spares && r.spares.state !== 'done' && spareJob(r), queue.tidying && { of: 'tidy', kind: 'back', on: true, title: 'Tidying up in Lightroom', say: 'It takes out the copies it worked on. Your own photos and catalog stay as they are.' }, ...(queue.asked?.alone ?? []).map(aloneJob)].filter(Boolean);
   const stuck = [queue.held && waiting().length > 0 && { of: 'lightroom', kind: 'you', title: 'Lightroom needs you', warn: queue.held, actions: () => [small('Try again', () => queued(ofTrip(waiting()[0].trip)))] },
     ...queue.items.filter((q) => q.problem && !making(q)).map((q) => ({ of: `film-${q.id}`, kind: 'you', title: `${q.kind === 'whole' ? 'Whole album' : 'Film previews'}: stopped`, about: () => h('a', { className: 'about', href: toFilms(q) }, q.title), warn: q.problem, actions: () => [small('Try again', () => start('films', { album: q.album, trip: q.trip, looks: q.kind === 'whole' ? q.looks : undefined }), `Try ${q.title} again`), small('Take out', () => queued({ remove: q.id, ...ofTrip(q.trip) }), `Take ${q.title} out of the queue`)] })),
@@ -1658,7 +1714,7 @@ function jobsSheet() {
   const secs = [asked_() ? secsLeft(filming) : 0, ...films.map((q) => secsFor(q) || null)], total = (asked_() || films.length) && !queue.held && secs.every((x) => x !== null) ? secs.reduce((a, b) => a + b, 0) : 0;
   const sum = !now.length && !waits ? (stuck.length ? 'Something needs you.' : back.some((x) => x.on) ? 'Nothing of yours is waiting. The background work goes on.' : 'All quiet in here.') : `${now.length ? `${now.length} on the go` : 'Nothing on the go'}${waits ? `, ${waits} waiting` : ''}.${total ? ` Your films are done in about ${span(toMins(total))}.` : ''}`;
   return h('div', { className: 'sheet' }, h('header', {}, h('div', {}, h('h1', { id: 'jobshead' }, 'In the darkroom'), h('p', {}, sum)), h('button', { id: 'jobsclose', onclick: () => $('jobs').close() }, 'Close')),
-    h('div', { className: 'mine' }, stuck.map((x) => jobCard(x)), now.map((x, i) => jobCard(x, i ? meter : strip)), !now.length && !stuck.length && h('p', { className: 'rest', 'data-of': 'rest' }, waits ? 'Starting the next one.' : 'Nothing on. Shortlist something, and it turns up here.'), films.length > 0 && filmQueue(films), claude.length > 0 && claudeQueue(claude)),
+    h('div', { className: 'mine' }, stuck.map((x) => jobCard(x)), now.map((x, i) => jobCard(x, i || !x.job ? meter : strip)), !now.length && !stuck.length && h('p', { className: 'rest', 'data-of': 'rest' }, waits ? 'Starting the next one.' : 'Nothing on. Shortlist something, and it turns up here.'), films.length > 0 && filmQueue(films), claude.length > 0 && claudeQueue(claude)),
     h('aside', { 'aria-label': 'In the background' }, h('h2', {}, 'In the background'), h('p', { className: 'small quiet' }, 'What you ask for always goes first.'),
       ready && h('div', { className: 'filmsready', 'data-of': 'done' }, h('strong', {}, '✓ Films ready'), tripName(ready), h('p', { className: 'small' }, bad ? `${ready.done} photos are ready. ${count(bad, 'photo')} could not be, and ${bad === 1 ? 'is' : 'are'} tried again when you use ${bad === 1 ? 'it' : 'them'}.` : 'Every photo is ready, so film previews start right away.')),
       back.map((x) => jobCard(x, meter)), !back.length && !ready && h('p', { className: 'small quiet', 'data-of': 'none' }, 'Nothing right now.')));
@@ -1864,7 +1920,7 @@ async function checkVersion() {
     $('fresh').hidden = now === version; if (S || T.trips.length) header(where().page);
   } catch { /* restarting, or stopped */ }
 }
-const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '') || $('big').open || $('jobs').open || $('sure').open || $('naming').open;
+const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '') || $('big').open || $('jobs').open || $('sure').open || $('naming').open || $('post').open;
 $('fresh').addEventListener('click', loadAgain);
 document.addEventListener('visibilitychange', async () => { if (document.hidden) return; await checkVersion(); if (!$('fresh').hidden && !typing()) loadAgain(); });
 checkVersion(); setInterval(checkVersion, 30_000);
