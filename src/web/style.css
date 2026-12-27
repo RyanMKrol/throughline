@@ -204,6 +204,9 @@ progress { width: min(420px, 100%); height: 8px; accent-color: var(--gold); } .m
 .offswitch.offswitch { gap: 8px; font-weight: 600; } .offswitch kbd { font: inherit; font-size: .75rem; padding: 0 6px; border: 1px solid currentColor; border-radius: 4px; opacity: .6; } .offswitch.offswitch[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--bg); box-shadow: none; } dialog .offswitch.offswitch[aria-pressed=true] { background: #fff; border-color: #fff; color: #1d1b19; }
 .filmwall figcaption button { min-height: 34px; padding: 3px 10px; font-size: .875rem; }
 .using .shots { outline: 4px solid var(--red); outline-offset: 3px; }
+/* Films you might have missed: up to three on one screen, the photos beside what is said about them. */
+.missed { gap: 26px; margin-top: 18px; } .missed.missed figure { --tall: max(24vh, 190px); --wide: calc(var(--tall) * var(--sum) + var(--gaps) * 4px); width: 100%; display: grid; grid-template-columns: minmax(0, var(--wide)) minmax(220px, 340px); gap: 22px; align-items: center; } .missed.missed .shots { container-type: inline-size; } .missed .pic { flex: none; width: auto; height: min(var(--tall), (100cqw - var(--gaps) * 4px) / var(--sum)); }
+.missed.missed figcaption { flex-direction: column; align-items: flex-start; gap: 12px; margin: 0; padding: 0; } .missed figcaption strong { font-size: 1.2rem; display: block; } .missed .why { display: block; margin-top: 8px; }
 dialog .shots { display: flex; gap: 6px; min-height: 0; padding: 8px; container-type: size; align-items: center; justify-content: center; }
 /* As large as the window allows, all at one height, each in its album's shape. */
 dialog .shots .pic { flex: none; width: auto; height: min(100cqh, (100cqw - var(--gaps) * 6px) / var(--sum)); aspect-ratio: var(--r); } dialog .shots .pic img { object-fit: cover; object-position: var(--at); }
@@ -343,6 +346,7 @@ aside .job { gap: 7px; } aside .job + .job, .filmsready + .job { border-top: 1px
 @media (hover: none), (max-width: 640px) { .keys { display: none; } }
 @container page (max-width: 1100px) { main:has(.filmwall) .tools input[type=range] { width: 100px; } }
 @container page (max-width: 760px) { .hero { grid-template-columns: minmax(0, 1fr); min-height: 0; } .pile { width: min(300px, 80%); margin: 8px auto; } }
+@container page (max-width: 760px) { .missed.missed figure { grid-template-columns: minmax(0, var(--wide)); gap: 10px; } }
 @container page (max-width: 560px) { .removed li { grid-template-columns: minmax(0, 1fr) auto; } .removed .thumbs { grid-column: 1 / -1; max-width: 240px; } }
 @container page (max-width: 860px) { .one { grid-template-columns: minmax(0, 1fr); } .spread { grid-template-columns: minmax(0, 1fr); gap: 12px; } .post { max-width: 540px; } }
 /* In a narrow window the panel lies over the page. */

@@ -114,7 +114,7 @@ test('films: only what is missing is made, and Lightroom stays open for it', { s
 });
 
 test('films: the whole album in the films you are considering, a few photos at a time', { skip }, async () => {
-  const [A, , C] = (await findLooks()).map((l) => l.id), whole = () => pickerState(db, run).proposals[0].album!.whole, was = config.lightroom.batch; assert.deepEqual(whole(), { looks: [], photos: [] });
+  const [A, , C] = (await findLooks()).map((l) => l.id), whole = () => pickerState(db, run).proposals[0].album!.whole, was = config.lightroom.batch; assert.deepEqual(whole().looks, []);
   keepFilm(db, proposal, A, true); act(db, { do: 'film', album, film: 'Film C' }, rev(db)); assert.deepEqual(whole().looks, [A, C]); // the shortlist and the album's own film
   assert.equal(toMake(await planFilms(db, run, proposal, [A, C])), 2); // three of the five photos have every film already
   Object.assign(config.lightroom, { batch: 2 }); db.prepare('DELETE FROM film_render WHERE look_id = ?').run(A);

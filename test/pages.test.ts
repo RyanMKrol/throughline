@@ -37,6 +37,8 @@ test('films pages: nothing covers anything else, at any width, size or place on 
     if (id === 'base') db.prepare("INSERT INTO film_base (photo_id, base) VALUES (?, '{}')").run(lead); else db.prepare("INSERT INTO film_render (photo_id, look_id, problem) VALUES (?, ?, '')").run(lead, id);
   }
   for (const id of ['BW2', 'Instant1', 'Negative3', 'Slide4']) keepFilm(db, proposal, id, true);
+  const tip = (look: string) => ({ look, why: 'Warm light on the wood, with calm and slightly faded shadows behind it', like: [look] });
+  db.prepare("INSERT INTO film_tip (proposal_id, photos, picks) VALUES (?, '[]', ?)").run(proposal, JSON.stringify(['Vintage2', 'BW2', 'Infrared3', 'Slide1'].map(tip)));
 
   const server = await serve(db, log, 0), browser = await chromium.launch(), page = await browser.newPage();
   done = async () => { await browser.close(); server.closeAllConnections(); server.close(); };
@@ -55,11 +57,16 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   const pinned = () => page.evaluate(`(() => { const t = document.querySelector('.tools').getBoundingClientRect().bottom, k = [...document.querySelectorAll('.kindbar')].find((x) => Math.abs(x.getBoundingClientRect().top - t) < 2), b = k?.parentElement.getBoundingClientRect(), m = document.querySelector('main').getBoundingClientRect(); return [k?.querySelector('h2').textContent, k?.querySelector('.nth').textContent, !!b && b.left === m.left && b.right === m.right].join(); })()`);
   await page.getByRole('button', { name: 'Next: Infrared' }).click(); assert.equal(await pinned(), 'Infrared,1 of 4,true'); await page.mouse.wheel(0, 500); await page.waitForFunction(() => (globalThis as any).document.querySelectorAll('.kind .nth')[1].textContent !== '1 of 4'); assert.match(String(await pinned()), /^Infrared,[23] of 4,true$/);
   await page.locator('.outline summary').click(); await page.locator('.outline').getByRole('button', { name: 'Slide' }).click(); assert.equal(await pinned(), 'Slide,1 of 4,true'); assert.match(await page.locator('.outline [aria-current]').textContent() ?? '', /^Slide/);
+  // Compare my shortlist stops once at the films you might have missed. Adding one keeps it there, and the next time the way is straight on.
+  const go = page.locator('#short a', { hasText: 'Compare my shortlist' }), cards = page.locator('.missed figure'); await go.click(); await page.waitForURL(/#missed/); await cards.first().waitFor(); assert.deepEqual(await cards.locator('strong').allInnerTexts(), ['Made-up Vintage 2', 'Made-up Infrared 3', 'Made-up Slide 1']);
+  await cards.first().getByRole('button', { name: 'Shortlist' }).click(); await cards.first().getByRole('button', { name: 'On my shortlist' }).waitFor(); assert.equal(await cards.count(), 3); await page.locator('#bar').getByText('5 on your shortlist').waitFor();
+  await page.locator('#bar').getByRole('link', { name: 'Compare my shortlist' }).click(); await page.waitForURL(/#whole/); await page.locator('.whole').first().waitFor(); keepFilm(db, proposal, 'Vintage2', false); db.exec('DELETE FROM film_aside');
+  await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/#films/${run}/${proposal}`); await page.reload(); await page.getByRole('link', { name: "See Claude's picks again" }).waitFor(); assert.match(await go.getAttribute('href') ?? '', /^#whole/);
   // The frame around every page: the side panel, the album's steps, and the panel folded away.
   const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
   await page.goto(at); await page.evaluate("localStorage.setItem('panel', 'on')");
   act(db, { do: 'narrowed', album }, rev(db)); act(db, { do: 'film', album, film: 'Made-up Slide 4' }, rev(db)); act(db, { do: 'upload', album, on: true }, rev(db)); // so the strip along the bottom is there
-  for (const panel of ['on', 'off']) for (const name of ['album', 'narrow', 'films', 'whole', 'upload', 'places', 'finish', 'reset']) for (const width of [390, 820, 1000, 1530, 2200]) {
+  for (const panel of ['on', 'off']) for (const name of ['album', 'narrow', 'films', 'missed', 'whole', 'upload', 'places', 'finish', 'reset']) for (const width of [390, 820, 1000, 1530, 2200]) {
     await page.setViewportSize({ width, height: 900 }); await page.evaluate(`localStorage.setItem('panel', '${panel}')`); await page.goto(`${at}#${name}/${run}/${proposal}`); await page.reload(); await page.waitForSelector('main > :not(.quiet)');
     if (width < 900 && panel === 'on') { await page.locator('#unfold').click(); await page.waitForSelector('#side a'); }
     assert.equal(await page.locator("#side").isVisible(), panel === "on", `${name} at ${width}`);
