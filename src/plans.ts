@@ -4,7 +4,7 @@ import { basename, resolve } from 'node:path';
 import { config } from './config.ts';
 import { otherMarks, runShots, stagesDone, type Db, type Run } from './db.ts';
 import { copies, exportHome, planExport } from './export.ts';
-import { gate, unasked, shortlisted } from './ideas.ts';
+import { gate, unasked, shortlisted, untitled } from './ideas.ts';
 import { markingOrder } from './marking.ts';
 import { ungathered } from './picker.ts';
 import { readOutings } from './places.ts';
@@ -12,11 +12,12 @@ import { planFilms, toMake } from './stages/films.ts';
 import { scan } from './stages/prepare.ts';
 import { isSetUp } from './previews.ts';
 import { readyOrder, readySecs } from './ready.ts';
+import { adviseDue } from './tips.ts';
 import { placeGroups } from './stages/suggest.ts';
 
 /** What each step would do, in words. Terminal and the pages show the same plan before anything runs. */
 export interface Plan { lines: string[]; problem?: string }
-export const STEPS = ['prepare', 'look', 'suggest', 'gather', 'steer', 'films', 'ready', 'export', 'finish', 'reset'] as const;
+export const STEPS = ['prepare', 'look', 'suggest', 'gather', 'steer', 'advise', 'films', 'ready', 'export', 'finish', 'reset'] as const;
 export type Step = (typeof STEPS)[number];
 
 export const n = (x: number, one: string, many = `${one}s`) => `${x.toLocaleString('en-GB')} ${x === 1 ? one : many}`;
@@ -56,12 +57,20 @@ export function planSuggest(db: Db, r: Run): Plan {
 
 export function planGather(db: Db, r: Run): Plan {
   const left = ungathered(db, r.id), calls = Math.ceil(runShots(db, r.id).length / config.albums.gatherBatch);
-  return { lines: left.length ? [`Would ask Claude which photos could fit ${left.map((x) => x.title).join(', ')}. Up to ${n(calls, 'call')} each, on your plan.`] : [], problem: left.length ? undefined : 'Claude has already looked for photos for every theme you picked or wrote.' };
+  const names = untitled(db, r.id).filter((p) => !left.some((x) => x.id === p.id)); // the others get theirs with their photos
+  return { lines: [...(left.length ? [`Would ask Claude which photos could fit ${left.map((x) => x.title).join(', ')}. Up to ${n(calls, 'call')} each, on your plan.`] : []),
+    ...(names.length ? [`Would ask Claude for a short title for ${n(names.length, 'theme')} you wrote, in one small call each.`] : [])],
+    problem: left.length || names.length ? undefined : 'Claude has already looked for photos for every theme you picked or wrote.' };
 }
 
 export function planSteer(db: Db, r: Run): Plan {
   const left = unasked(db, r.id);
   return { lines: left.length ? [`Would ask Claude for themes in ${n(left.length, 'direction')} you gave: ${left.map((d) => d.text).join('; ')}. One call each, then 4 for every theme it finds (up to 3), on your plan.`, 'They are added to the themes you have.'] : [], problem: left.length ? undefined : 'Write what you would like more of in the box on the Themes page first.' };
+}
+
+export function planAdvise(db: Db, r: Run): Plan {
+  const left = adviseDue(db, r);
+  return { lines: left.length ? [`Would show Claude the film previews of ${left.map((a) => a.title).join(', ')}, with small copies of the photos in ${left.length === 1 ? 'it' : 'them'}, and ask which films you shouldn't miss. ${n(left.length, 'call')}, on your plan.`] : [], problem: left.length ? undefined : 'No album is waiting for this. It needs to be narrowed down, with its film previews made and no film chosen yet.' };
 }
 
 export async function planFilmPreviews(db: Db, r: Run, proposal: number, only?: string[]): Promise<Plan> {

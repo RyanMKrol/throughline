@@ -4,6 +4,7 @@ import { filmLeft, filmState, looksFound, readyIn, setAside, wholeLooks, wholeSt
 import { Refused } from './refused.ts';
 import { when } from './stages/look.ts';
 import { SHAPES, type Shape } from './shape.ts';
+import { missed } from './tips.ts';
 import type { Detail } from './stages/suggest.ts';
 
 /** The page showed an older state than the database holds. Reload and look again. */
@@ -184,6 +185,7 @@ export function pickerState(db: Db, runId: number) {
   const looked = new Set((db.prepare('SELECT proposal_id FROM gathered').all() as { proposal_id: number }[]).map((r) => r.proposal_id));
   const frames = new Map<number, { id: string; name: string; ratio: number }[]>();
   for (const f of db.prepare('SELECT x.shot_id, p.id, p.name, p.width, p.height FROM run_shot r JOIN shot_photo x ON x.shot_id = r.shot_id JOIN photo p ON p.id = x.photo_id WHERE r.run_id = ? ORDER BY p.taken, p.name').all(runId) as { shot_id: number; id: string; name: string; width: number; height: number }[]) frames.set(f.shot_id, [...(frames.get(f.shot_id) ?? []), { id: f.id, name: f.name, ratio: f.width / f.height }]);
+  const keptIn = (id: number) => (db.prepare('SELECT look_id FROM film_kept WHERE proposal_id = ?').all(id) as { look_id: string }[]).map((r) => r.look_id);
   const proposals = (db.prepare('SELECT * FROM proposal WHERE run_id = ? ORDER BY passed DESC, rank DESC, id').all(runId) as { id: number; title: string; axis: string; passed: number; detail: string }[]).map((p) => {
     const ps = proposed(db, p.id), album = [...all.values()].find((a) => a.proposal_id === p.id), said = verdicts.get(p.id), own = p.axis === 'own', aside = album ? setAside(db, p.id, album.film, looks) : [];
     const members = ps.filter((r) => r.role === 'member').map((r) => r.shot), fits = album || own ? pool(db, p.id, byId) : null;
@@ -191,7 +193,7 @@ export function pickerState(db: Db, runId: number) {
       id: p.id, title: p.title, axis: p.axis, passed: !!p.passed, detail: JSON.parse(p.detail) as Detail,
       own, gathered: looked.has(p.id), members, examples: own ? oneEach(fits!.strong, byId) : members, fitting: fits?.strong.length ?? 0, spares: ps.filter((r) => r.role === 'spare').map((r) => r.shot),
       state: album ? 'picked' as const : 'available' as const,
-      album: album ? { id: album.id, film: album.film, shape: album.shape, crops: cropsIn(db, album.id), upload: !!album.upload, final: !!album.final, target: album.target || usualSize(db), narrowed: !!album.narrowed, cut: cutFrom(db, album.id), shots: shotsIn(db, album.id), gathered: looked.has(p.id), previews: filmState(db, p.id, shotsIn(db, album.id), byId, looks), ready: readyIn(shotsIn(db, album.id), byId), whole: wholeState(db, shotsIn(db, album.id), byId, wholeLooks(db, p.id, album.film, looks), aside), aside, ...fits!, standouts: standouts(members, fits!.strong, db, p.id, album.shape, byId) } : null,
+      album: album ? { id: album.id, film: album.film, shape: album.shape, crops: cropsIn(db, album.id), upload: !!album.upload, final: !!album.final, target: album.target || usualSize(db), narrowed: !!album.narrowed, cut: cutFrom(db, album.id), shots: shotsIn(db, album.id), gathered: looked.has(p.id), previews: filmState(db, p.id, shotsIn(db, album.id), byId, looks), ready: readyIn(shotsIn(db, album.id), byId), whole: wholeState(db, shotsIn(db, album.id), byId, wholeLooks(db, p.id, album.film, looks), aside), aside, tips: missed(db, p.id, keptIn(p.id), aside), ...fits!, standouts: standouts(members, fits!.strong, db, p.id, album.shape, byId) } : null,
       // "No" clears a theme off the page. It is worked out from the verdict, so taking the verdict back brings it back.
       cleared: !album && said?.verdict === 'no', verdict: said?.verdict ?? '', note: said?.note ?? '',
     };

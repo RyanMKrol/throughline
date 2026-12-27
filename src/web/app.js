@@ -89,7 +89,7 @@ async function post(what, body) {
 }
 
 // ---- running a step ----
-const DOING = { prepare: 'Reading the photos', look: 'Claude is looking', suggest: 'Finding albums', gather: 'Finding photos', steer: 'Finding more themes', films: 'Making film previews', finish: 'Finishing the trip', reset: 'Resetting the trip' };
+const DOING = { prepare: 'Reading the photos', look: 'Claude is looking', suggest: 'Finding albums', gather: 'Finding photos', steer: 'Finding more themes', advise: 'Claude is trying films', films: 'Making film previews', finish: 'Finishing the trip', reset: 'Resetting the trip' };
 const running = () => job?.state === 'running';
 const copying = () => copy?.state === 'running';
 /** A step of Claude's or a read that you asked for. Claude's own search for themes is background work: it makes way for these. */
@@ -114,13 +114,16 @@ function follow() {
     // One run finds photos for several themes, so each is shown as soon as its own are found.
     const another = live(were[0]) && live(job) && job.step === 'gather' && were[0].stage !== job.stage;
     if (!overs.length && !readied && !another && live(job) === !!were[0] && live(filming) === !!were[1] && had?.state === queue.ready?.state) { tick(); await fillIn(); return follow(); }
-    await load(); draw();
+    await load();
+    // What Claude found among the films changes one button there, so a wall of pictures you are going through stays as it is.
+    if (overs.length && overs.every((x) => x.step === 'advise') && !another && !readied && where().page === 'films' && album_() && $('short')) { frameUp(); shortTools(album_()); wayOn(album_()); } else draw();
     if (readied && !toldReady.has(had.trip)) { toldReady.add(had.trip); toast(`${queue.ready.name}: every photo is ready for films.`); }
     for (const over of overs) ended(over);
   }, running() || making_() || copying() ? 1000 : 4000);
 }
 /** Says how a step ended. */
 function ended(over) {
+  if (over.step === 'advise') return; // you find out on the way to your whole album
   if (over.step === 'export') { if (over.state === 'done') toast(`${over.title ?? over.name}: ${over.title ? 'copied to its folder' : 'your albums are copied to folders'}.`); return; }
   if (over.step === 'films' && over.state === 'stopped') toast(`${over.title}: ${over.kind === 'whole' ? 'the whole album stopped. Its "Whole album" step' : 'the film previews stopped. Its "Compare films" step'} says why.`);
   if (over.state === 'done') {
@@ -670,7 +673,7 @@ const STEPS = [
   { id: 'photos', t: 'Choose photos', to: (p) => albumLink(p), pages: ['album'], done: (a) => a.shots.length > 0 },
   { id: 'narrow', t: 'Narrow down', to: (p) => narrowLink(p), pages: ['narrow'], done: (a) => a.narrowed },
   { id: 'made', t: 'Film previews', to: (p) => filmLink(p), pages: [], auto: true, done: (a) => !!a.film || a.previews.kept.length > 0 || a.previews.status === 'ready' && !a.previews.photos.some((x) => x.stand) },
-  { id: 'films', t: 'Compare films', to: (p) => filmLink(p), pages: ['films'], done: (a) => !!a.film || a.previews.kept.length > 0 },
+  { id: 'films', t: 'Compare films', to: (p) => filmLink(p), pages: ['films', 'missed'], done: (a) => !!a.film || a.previews.kept.length > 0 },
   { id: 'whole', t: 'Whole album', to: (p) => wholeLink(p), pages: ['whole'], done: (a) => a.whole.looks.length > 0 && a.whole.photos.length > 0 && !missing(a.whole, a.whole.looks).pictures }];
 const stepAt = (id) => STEPS.findIndex((s) => s.id === id), stepDone = (p, id) => STEPS[stepAt(id)].done(p.album);
 const albumsNow = () => S.picker.proposals.filter((p) => p.album).sort((a, b) => a.album.id - b.album.id);
@@ -925,6 +928,7 @@ function wayOn(p) {
   if (S.done.finish) return void ($('bar').hidden = true);
   if (goingBack(p) && p.album.final) return foot(`${p.album.film} is this album's film.`, h('a', { className: 'btn main', href: link('upload') }, 'Back to upload'));
   const next = nextAlbum(p), on = next && h('a', { className: 'btn main', href: stepLink(next, standing(next).at), title: next.title }, 'Next album');
+  if (where().page === 'missed') return foot(`${p.album.previews.kept.length} on your shortlist.`, h('a', { className: 'btn main', href: wholeLink(p), onclick: allFilms }, 'Compare my shortlist'));
   if (p.album.shots.length && !p.album.narrowed) return foot('Not narrowed down yet.', h('a', { className: 'btn main', href: narrowLink(p) }, 'Narrow down'));
   const listing = where().page === 'films' && p.album.previews.kept.length > 0; // with a shortlist, the way on is to compare it
   if (!candidate(p)) return next && standing(next).kind === 'you' && !listing && ['work', 'queued'].includes(standing(p).kind) ? foot(standing(p).kind === 'work' ? 'Lightroom is working on this album.' : 'This album is in the queue.', on) : void ($('bar').hidden = true);
@@ -936,7 +940,7 @@ function wayOn(p) {
 let trying = null; // the photos being chosen for an album's previews: { album, shots, order }
 /** You came from the upload page to give this album another film or other photos, and go back there. The address says so, so it lasts from one of its pages to the other. */
 const goingBack = (p) => where().from === 'upload' && where().id === p.id;
-const narrowLink = (p) => `#narrow/${S.trip.id}/${p.id}${goingBack(p) ? '/upload' : ''}`, filmLink = (p) => `#films/${S.trip.id}/${p.id}${goingBack(p) ? '/upload' : ''}`, wholeLink = (p) => `#whole/${S.trip.id}/${p.id}${goingBack(p) ? '/upload' : ''}`, onFilms = (page) => page === 'films' || page === 'whole';
+const narrowLink = (p) => `#narrow/${S.trip.id}/${p.id}${goingBack(p) ? '/upload' : ''}`, filmLink = (p) => `#films/${S.trip.id}/${p.id}${goingBack(p) ? '/upload' : ''}`, wholeLink = (p) => `#whole/${S.trip.id}/${p.id}${goingBack(p) ? '/upload' : ''}`, missedLink = (p) => `#missed/${S.trip.id}/${p.id}`, onFilms = (page) => ['films', 'missed', 'whole'].includes(page);
 const filmSrc = (photo, look, size = 900) => `/film/${photo}/${look}/${size}`;
 const filmJob = (p, kind = 'three') => filming?.kind === kind && filming.trip === S.trip.id && filming.album === p.id;
 const lookName = (l) => (S.looks.filter((x) => x.name === l.name).length > 1 ? `${l.name} (${l.grp})` : l.name);
@@ -999,9 +1003,10 @@ const madeWords = (v) => { const n = S.looks.filter((l) => v.photos.every((x) =>
 const picking = (p) => trying?.album === p.id && !(filmJob(p) && making_());
 /** The film the album has, and other ways to name one. */
 const filmNamed = (p, a) => [a.film && h('p', { className: 'chosenfilm' }, h('strong', {}, a.film), h('span', { className: 'quiet small' }, ' is the film for this album.'), h('button', { className: 'plain', onclick: () => album({ do: 'film', album: a.id, film: '' }) }, 'Clear')),
-    h('details', { className: 'byname', open: byName, ontoggle: (e) => { byName = e.target.open; } }, h('summary', {}, "Pick by name, or see Claude's ideas"), h('p', { className: 'small quiet' }, 'This saves the name for your edit. No preview.'),
+    h('details', { className: 'byname', open: byName, ontoggle: (e) => { byName = e.target.open; } }, h('summary', {}, S.looks.length ? 'Pick by name' : "Pick by name, or see Claude's ideas"), h('p', { className: 'small quiet' }, 'This saves the name for your edit. No preview.'),
       h('p', {}, h('label', {}, 'Film: ', h('select', { onchange: (e) => album({ do: 'film', album: a.id, film: e.target.value }) }, h('option', { value: '' }, 'Not chosen'), names(a.film).map((f) => h('option', { value: f, selected: f === a.film }, f))))),
-      h('p', { className: 'small quiet' }, p.detail.lookInWords), h('div', { className: 'films' }, p.detail.films.map((f) => h('button', { ariaPressed: String(f.film === a.film), onclick: () => album({ do: 'film', album: a.id, film: f.film }) }, f.film, h('span', {}, f.reason, f.variant && ` Try the ${f.variant} variant.`)))))];
+      // With previews to look at, Claude keeps its films to itself until you have a shortlist. Those come from the pictures, and these are only names.
+      !S.looks.length && h('p', { className: 'small quiet' }, p.detail.lookInWords), !S.looks.length && h('div', { className: 'films' }, p.detail.films.map((f) => h('button', { ariaPressed: String(f.film === a.film), onclick: () => album({ do: 'film', album: a.id, film: f.film }) }, f.film, h('span', {}, f.reason, f.variant && ` Try the ${f.variant} variant.`)))))];
 let byName = false;
 const names = (now) => { const all = S.looks.length ? S.looks.map(lookName) : S.films.map((f) => f.name); return now && !all.includes(now) ? [now, ...all] : all; };
 /** Every photo of the album, to choose the ones that show the films. */
@@ -1016,6 +1021,8 @@ function tryOn(p, a) {
 const filmsMade = (p) => S.looks.filter((l) => p.album.previews.photos.some((x) => x.done.includes(l.id)));
 const shortlisted = (p) => filmsMade(p).filter((l) => p.album.previews.kept.includes(l.id));
 /** A kind of film in plain words: "RNI FILMS 5 BW - Pro" is "Black and white". */
+/** The background a kind of film has on every page that shows films. */
+const groundOf = (grp) => `var(--ground-${[...new Set(S.looks.map((l) => l.grp))].indexOf(grp) % 6})`;
 const kindName = (grp) => { const short = grp.replace(/^RNI\s+(All\s+)?Films\s*\d*/i, '').replace(/\bPro\b/i, '').replace(/^[\s–-]+|[\s–-]+$/g, ''); return /^BW$/i.test(short) ? 'Black and white' : short || grp; };
 let filmGroup = '';
 let filmOrder = null; // the order the films are in for this visit: { album, ids }
@@ -1034,7 +1041,7 @@ function filmsPage() {
   if (!groups.includes(filmGroup)) filmGroup = '';
   const list = groups.flatMap((g) => (!filmGroup || g === filmGroup ? mixed.filter((l) => l.grp === g) : []));
   const bad = v.photos.reduce((n, x) => n + x.failed.length, 0), pick = picking(p);
-  show(filmPanel(p, p.album), bad > 0 && !live && h('p', { className: 'warn' }, `Lightroom could not do ${count(bad, 'preview')}.`), filmNamed(p, p.album),
+  show(filmPanel(p, p.album), bad > 0 && !live && h('p', { className: 'warn' }, `Lightroom could not do ${count(bad, 'preview')}.`), filmNamed(p, p.album), p.album.tips.seen && !p.album.film && h('p', {}, h('a', { href: missedLink(p) }, "See Claude's picks again")),
     made.length > 0 && !pick && [h('p', { className: 'quiet' }, 'Shortlist the ones you like, and they go on the whole album by themselves. Press one to see it large.'), h('div', { className: 'row tools' }, sizeTool(),
       groups.length > 1 && h('select', { 'aria-label': 'Kind of film', onchange: (e) => { filmGroup = e.target.value; draw(); } }, h('option', { value: '' }, `All ${made.length} films${made.length < S.looks.length ? ' so far' : ''}`), groups.map((g) => h('option', { value: g, selected: g === filmGroup }, `${kindName(g)} (${made.filter((l) => l.grp === g).length})`))), offSwitch(), h('span', { id: 'short', className: 'row' })),
       !filmGroup && groups.length > 1 && outline(groups, made), filmWall(p, list)]);
@@ -1048,12 +1055,12 @@ function sizeTool() {
   return [h('label', { htmlFor: 'size' }, 'Size'), size];
 }
 let held = null; // the film to keep in view while the slider moves
-const pinned = () => document.querySelector('.tools').getBoundingClientRect().top <= $('top').offsetHeight + 1;
+const pinned = () => document.querySelector('.tools')?.getBoundingClientRect().top <= $('top').offsetHeight + 1;
 function filmWall(p, list) {
   const ready = p.album.previews.photos.filter((x) => x.base);
-  const kinds = [...new Set(S.looks.map((l) => l.grp))], shown = [...new Set(list.map((l) => l.grp))];
+  const shown = [...new Set(list.map((l) => l.grp))];
   return h('div', { className: 'filmwall' }, ready.length > 0 && h('figure', { 'data-at': 'base' }, h('div', { className: 'shots' }, ready.map((x) => filmImg(x, 'base', 'Without a film'))), h('figcaption', {}, h('span', {}, h('strong', {}, 'Without a film'), h('span', { className: 'small quiet' }, ' Only the brightness is evened out')))),
-    shown.map((g, i) => { const films = list.filter((l) => l.grp === g), next = shown[i + 1]; return h('section', { className: 'kind', 'data-kind': g, style: `--ground: var(--ground-${kinds.indexOf(g) % 6})` },
+    shown.map((g, i) => { const films = list.filter((l) => l.grp === g), next = shown[i + 1]; return h('section', { className: 'kind', 'data-kind': g, style: `--ground: ${groundOf(g)}` },
       h('div', { className: 'kindbar' }, h('div', {}, h('h2', {}, kindName(g)), h('span', { className: 'quiet nth' }, `1 of ${films.length}`), next && h('button', { className: 'small', onclick: () => goToKind(next) }, `Next: ${kindName(next)}`))),
       films.map((l) => filmCard(p, l, list))); }));
 }
@@ -1085,7 +1092,20 @@ addEventListener('scroll', () => requestAnimationFrame(markKind), { passive: tru
 function shortTools(p) {
   const n = shortlisted(p).length;
   $('short')?.replaceChildren(...[h('span', { id: 'kept', className: n ? '' : 'quiet' }, n ? `${n} on your shortlist` : 'Nothing on your shortlist yet'), n > 0 && h('span', { id: 'going', className: 'small quiet' }, goingWords(p)),
-    n > 0 && h('a', { className: 'btn main', href: wholeLink(p), onclick: () => { wholeSide = true; remember('whole-side', 'on'); } }, 'Compare my shortlist')].filter(Boolean));
+    n > 0 && h('a', { className: 'btn main', href: news(p).length ? missedLink(p) : wholeLink(p), onclick: allFilms }, 'Compare my shortlist')].filter(Boolean));
+}
+const allFilms = () => { wholeSide = true; remember('whole-side', 'on'); };
+/** Films Claude would have you look at, that you haven't been shown yet. Empty until you have a shortlist, and when it has nothing to add. */
+const news = (p) => (p.album.tips.seen || p.album.film || S.done.finish ? [] : p.album.tips.list);
+/** On the way to the whole album, once: a few films that are not on your shortlist. Adding one or not, the way on is one press. */
+function missedPage() {
+  const p = album_();
+  if (!p) return location.replace(link('home'));
+  const { list, seen } = p.album.tips, all = list.map((t) => S.looks.find((l) => l.id === t.look)).filter(Boolean);
+  if (!all.length) return location.replace(wholeLink(p));
+  if (!seen) post('film-tips', { proposal: p.id }).then((s) => { if (s && album_()?.id === p.id) { S = s; job = s.job; filming = s.filming; queue = s.queue; } }); // it stops you once
+  show(h('h1', {}, all.length === 1 ? 'What about this one?' : 'What about these?'), h('p', { className: 'quiet' }, `Not on your shortlist, but Claude would give ${all.length === 1 ? 'it' : 'them'} a second look. Take what you like, or just carry on.`), h('div', { className: 'row' }, offSwitch()),
+    h('div', { className: 'filmwall missed' }, all.map((l) => { const card = filmCard(p, l, all), on = p.album.previews.photos.filter((x) => x.done.includes(l.id)); card.style.setProperty('--sum', sumOf(p, on.map((x) => x.shot))); card.style.setProperty('--gaps', on.length - 1); card.querySelector('figcaption > span').append(h('span', { className: 'why' }, list.find((t) => t.look === l.id).why)); return card; })));
 }
 /** Whether the whole album is being made in the shortlist, or will be without you doing anything. */
 const coming = (p) => { const q = queue.items.find((x) => x.album === p.id && x.kind === 'whole'); return q ? !q.problem && !queue.held : early_ahead(p, 'whole') && !ahead().problem; };
@@ -1116,7 +1136,7 @@ addEventListener('resize', fit);
 /** The film in the middle of the window and which part of it, to come back to it when the rows change size or the page loads again. */
 const middle = () => ($('top').offsetHeight + document.querySelector('.tools').offsetHeight + (document.querySelector('.kindbar')?.offsetHeight ?? 0) + innerHeight) / 2;
 function filmAt() {
-  if (!document.querySelector('.filmwall') || scrollY === 0) return null;
+  if (!document.querySelector('.filmwall') || !document.querySelector('.tools') || scrollY === 0) return null; // Claude's picks have no controls above them
   const mid = middle(), far = (r) => Math.max(r.top - mid, mid - r.bottom, 0);
   const [x, r] = [...document.querySelectorAll('.filmwall [data-at]')].map((f) => [f, f.getBoundingClientRect()]).reduce((a, b) => (far(b[1]) < far(a[1]) ? b : a));
   return { film: x.dataset.at, part: (mid - r.top) / r.height };
@@ -1165,7 +1185,7 @@ function filmButtons(p, l) {
   const kept = p.album.previews.kept.includes(l.id), using = p.album.film === lookName(l);
   const aside = p.album.aside.includes(l.id);
   if (where().page === 'whole') return [kept && !using && h('button', { 'aria-label': `Take ${lookName(l)} off the shortlist`, onclick: () => takeOff(p, l) }, 'Take off'), aside && h('button', { 'aria-label': `Bring back ${lookName(l)}`, onclick: () => bringBack(p, l) }, 'Bring back'), useFilm(p, l, using)].filter(Boolean);
-  return [h('button', { ariaPressed: String(kept), onclick: () => changeFilm('film-keep', { proposal: p.id, look: l.id, keep: !kept }) }, kept ? 'On my shortlist' : aside ? 'Shortlist again' : 'Shortlist'), useFilm(p, l, using)].filter(Boolean);
+  return [h('button', { ariaPressed: String(kept), onclick: () => changeFilm('film-keep', { proposal: p.id, look: l.id, keep: !kept }) }, kept ? 'On my shortlist' : aside ? 'Shortlist again' : 'Shortlist'), where().page !== 'missed' && useFilm(p, l, using)].filter(Boolean);
 }
 const useFilm = (p, l, using) => h('button', { ariaPressed: String(using), onclick: () => changeFilm('album', { action: { do: 'film', album: p.album.id, film: using ? '' : lookName(l) }, rev: S.rev }).then((ok) => { if (ok && using) toast(`${p.title} has no film now${p.album.upload ? ', so it is no longer chosen to upload' : ''}.`); }) }, using ? "This album's film" : 'Use this film');
 /** Changes the page in place, so a wall of pictures never jumps. */
@@ -1228,6 +1248,7 @@ function setWhole(l) {
   document.querySelectorAll('.stack [data-film]').forEach((i) => i.classList.toggle('on', i.dataset.film === l));
   document.querySelectorAll('[data-to-film]').forEach((b) => { b.ariaPressed = String(b.dataset.toFilm === l); });
   const p = album_(), look = S.looks.find((x) => x.id === l); $('wholeuse')?.replaceChildren(...filmButtons(p, look));
+  const one = document.querySelector('.whole.one'); if (one && look) { one.style.setProperty('--ground', groundOf(look.grp)); one.querySelector('.kindname').textContent = kindName(look.grp); }
 }
 const filmTabs = (looks) => h('div', { className: 'row filmtabs', role: 'group', 'aria-label': 'Film' }, looks.map((l, i) => h('button', { 'data-to-film': l, title: i < 9 ? `Press ${i + 1}` : '', onclick: () => setWhole(l) }, lookName(S.looks.find((x) => x.id === l)), i < 9 && looks.length > 1 && h('kbd', {}, i + 1))));
 
@@ -1251,27 +1272,28 @@ function wholePage() {
       readyHere(p, w.photos), h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => enqueue(p, looks) }, untried(w) ? 'Make them' : 'Try those again'))] : null;
   const anything = coming(p) || w.photos.some((x) => x.done.length), side = wholeSide && looks.length > 1, flip = (on) => { wholeSide = on; remember('whole-side', on ? 'on' : 'off'); draw(); };
   show(h('p', { className: 'quiet' }, 'Previews for picking a film. The real edit is yours, in Lightroom.'), box && h('div', { className: 'found' }, box),
-    anything && [h('div', { className: 'row tools' }, looks.length > 1 && h('div', { className: 'row', role: 'group', 'aria-label': 'Show' }, h('button', { ariaPressed: String(!side), onclick: () => flip(false) }, 'One film'), h('button', { ariaPressed: String(side), onclick: () => flip(true) }, 'All films')), side ? rowTools() : filmTabs(looks), offSwitch(), h('a', { className: 'btn', href: filmLink(p) }, 'Find more films'), !side && h('span', { id: 'wholeuse', className: 'row' })),
+    anything && [h('div', { className: 'row tools' }, looks.length > 1 && h('div', { className: 'row', role: 'group', 'aria-label': 'Show' }, h('button', { ariaPressed: String(!side), onclick: () => flip(false) }, 'One film'), h('button', { ariaPressed: String(side), onclick: () => flip(true) }, 'All films')), side ? rowTools() : filmTabs(looks), offSwitch(), h('a', { className: 'btn', href: filmLink(p) }, 'Find more films'), news(p).length > 0 && h('a', { className: 'btn', href: missedLink(p) }, `${news(p).length} more from Claude`), !side && h('span', { id: 'wholeuse', className: 'row' })),
       side ? albumRows(p, w) : oneFilm(p, w)], setAside(p, w));
   setWhole(wholeFilm); fit();
 }
 function oneFilm(p, w) {
   const list = w.photos.map((x) => x.shot), of = new Map(w.photos.map((x) => [x.shot, x]));
   const post = post45(p, list, { key: 'whole', start: wholeAt, draw: (s) => filmStack(of.get(s), w.looks), open: (i) => wholeView(p, i), moved: (i) => { wholeAt = i; document.querySelectorAll('.whole .overview .ph').forEach((b, k) => b.setAttribute('aria-current', String(k === i))); } });
-  const box = h('div', { className: 'whole one' }, post, h('div', { className: 'overview' }, w.photos.map((x, i) => h('button', { className: 'ph', 'aria-label': `Show ${info(x.shot).name}`, 'aria-current': String(i === wholeAt), onclick: () => post.go(i) }, filmStack(x, w.looks, 360)))));
+  const box = h('div', { className: 'whole one' }, h('h2', { className: 'kindname' }), post, h('div', { className: 'overview' }, w.photos.map((x, i) => h('button', { className: 'ph', 'aria-label': `Show ${info(x.shot).name}`, 'aria-current': String(i === wholeAt), onclick: () => post.go(i) }, filmStack(x, w.looks, 360)))));
   if (p.album.shape) box.style.setProperty('--post', RATIO[p.album.shape]);
   return box;
 }
-/** A row for every film, with the whole album from left to right. All rows scroll sideways as one, so each photo stays under itself. */
+/** A row for every film, with the whole album from left to right. Each kind of film is together, on its own ground. All rows scroll sideways as one, so each photo stays under itself. */
 function albumRows(p, w, kind = '') {
   const row = (l) => {
     const look = S.looks.find((x) => x.id === l), name = lookName(look);
     return h('section', { className: p.album.film === name ? 'using' : '', 'aria-label': name, 'data-look': l }, h('div', { className: 'head' }, h('strong', {}, name), h('span', { className: 'row' }, filmButtons(p, look))),
       h('div', { className: 'along' }, w.photos.map((x, i) => { const s = filmStack(x, [l], 900); s.querySelector('[data-film]:not(.without)').classList.add('stay'); return h('button', { className: 'ph', 'aria-label': `See ${info(x.shot).name} large in ${name}`, onclick: () => wholeView(p, i, l) }, s); })));
   };
+  const grpOf = (l) => S.looks.find((x) => x.id === l).grp, kinds = [...new Set(w.looks.map(grpOf))];
   // The films set aside go along with the others, so a photo stays under itself there too.
   const along = () => { markAlong(); for (const x of document.querySelectorAll('.rows')) if (x !== box && Math.abs(x.scrollLeft - box.scrollLeft) > 1) x.scrollTo({ left: box.scrollLeft, behavior: 'instant' }); };
-  const box = h('div', { className: `whole rows ${kind}`, tabIndex: 0, role: 'group', 'aria-label': kind ? 'The whole album in each film you set aside' : 'The whole album in each film', 'data-keep': `rows-${kind}${p.id}`, onscroll: along }, w.looks.map(row));
+  const box = h('div', { className: `whole rows ${kind}`, tabIndex: 0, role: 'group', 'aria-label': kind ? 'The whole album in each film you set aside' : 'The whole album in each film', 'data-keep': `rows-${kind}${p.id}`, onscroll: along }, kinds.map((g) => h('div', { className: 'family', 'data-kind': g, style: `--ground: ${groundOf(g)}` }, h('h2', { className: 'kindname' }, kindName(g)), w.looks.filter((l) => grpOf(l) === g).map(row))));
   box.style.setProperty('--sum', sumOf(p, w.photos.map((x) => x.shot))); box.style.setProperty('--gaps', w.photos.length - 1); return box;
 }
 /** How tall the rows are: at the least, all of the album fits the width, unless that makes the photos too small to judge. */
@@ -1281,8 +1303,8 @@ function fitRows() {
 }
 function fitRow(box, size) {
   if (!box.clientWidth) return; // folded away
-  const all = (box.clientWidth - 8 - 6 * Number(box.style.getPropertyValue('--gaps'))) / Number(box.style.getPropertyValue('--sum')), least = Math.min(Math.max(all, 110), innerHeight * .45), most = Math.max(least, innerHeight * .75);
-  box.style.setProperty('--wide', `${box.clientWidth - 8}px`); box.style.setProperty('--h', `${Math.floor(least + (most - least) * size / 100)}px`);
+  const wide = box.clientWidth - 2 * parseFloat(getComputedStyle(box.firstChild).paddingLeft), all = (wide - 6 * Number(box.style.getPropertyValue('--gaps'))) / Number(box.style.getPropertyValue('--sum')), least = Math.min(Math.max(all, 110), innerHeight * .45), most = Math.max(least, innerHeight * .75);
+  box.style.setProperty('--wide', `${wide}px`); box.style.setProperty('--h', `${Math.floor(least + (most - least) * size / 100)}px`);
 }
 function markAlong() {
   const box = document.querySelector('.rows'), on = $('along'); if (!box || !on) return;
@@ -1318,7 +1340,7 @@ async function verdict(p, v, note) {
 }
 
 // ---- frame ----
-const PAGES = { trips: ['Your trips', trips], home: ['Trip', null], albums: ['Trip', null], setup: ['Set-up', null], read: ['Set-up', readPage], look: ['Set-up', lookPage], places: ['Places', places], mark: ['Mark', marking], ideas: ['Your ideas', ownFirst], themes: ['Themes', themes], album: ['Choose photos', albumPage], narrow: ['Narrow down', narrowPage], films: ['Compare films', filmsPage], shortlist: ['Whole album', () => location.replace(location.hash.replace('#shortlist', '#whole'))], whole: ['Whole album', wholePage], upload: ['Choose what to upload', uploadPage], finish: ['Finish', finishPage], reset: ['Reset', resetPage] };
+const PAGES = { trips: ['Your trips', trips], home: ['Trip', null], albums: ['Trip', null], setup: ['Set-up', null], read: ['Set-up', readPage], look: ['Set-up', lookPage], places: ['Places', places], mark: ['Mark', marking], ideas: ['Your ideas', ownFirst], themes: ['Themes', themes], album: ['Choose photos', albumPage], narrow: ['Narrow down', narrowPage], films: ['Compare films', filmsPage], missed: ['What about these?', missedPage], shortlist: ['Whole album', () => location.replace(location.hash.replace('#shortlist', '#whole'))], whole: ['Whole album', wholePage], upload: ['Choose what to upload', uploadPage], finish: ['Finish', finishPage], reset: ['Reset', resetPage] };
 const SETUP = ['read', 'look', 'places', 'mark', 'ideas'], ALBUM = Object.fromEntries(STEPS.flatMap((s) => s.pages.map((page) => [page, s.id])));
 /** Where a trip opens: set-up until that is done, then the first album that waits for you. */
 function landing(page) {
@@ -1399,17 +1421,18 @@ function waitsFor(j) {
   if (j.step === 'look') return here && S.done.look ? "Claude's other steps wait for this." : 'Checking the places and finding themes wait for this.';
   if (j.step === 'suggest') return "Only Claude's themes wait for this.";
   if (j.step === 'gather') return "Only this theme's photos wait for it.";
+  if (j.step === 'advise') return 'Nothing waits for this. If you missed a good one, you hear about it when you compare your shortlist.';
   if (j.step === 'steer') return 'Only the new themes wait for this.';
   if (j.step === 'films') return j.kind === 'whole' ? 'Only the whole-album pictures of this album wait for it.' : "Only this album's film previews wait for it.";
   if (ALONE.includes(j.step)) return 'Leave the rest of this trip until this has finished.';
   return 'Nothing waits for this.';
 }
 const carryOn = (j) => (j.step === 'look' && !(where().page !== 'trips' && S.done.look) ? ' You can already mark photos.' : '');
-const toJob = (j) => (j.step === 'films' ? toFilms(j) : j.step === 'export' ? link('upload', j.trip) : j.trip === null ? '#trips' : link({ prepare: 'read', look: 'look', suggest: 'ideas', finish: 'finish', reset: 'reset' }[j.step] ?? 'themes', j.trip));
+const toJob = (j) => (j.step === 'advise' ? `#films/${j.trip}/${j.album}` : j.step === 'films' ? toFilms(j) : j.step === 'export' ? link('upload', j.trip) : j.trip === null ? '#trips' : link({ prepare: 'read', look: 'look', suggest: 'ideas', finish: 'finish', reset: 'reset' }[j.step] ?? 'themes', j.trip));
 /** What a step is for. It leads to its page, and is only text on that page: a trip still being read has no page of its own, only the start page. */
 const aboutLink = (j, text) => { const to = toJob(j); return (to === '#trips' ? where().page === 'trips' : to === location.hash) ? h('span', { className: 'about' }, text) : h('a', { className: 'about', href: to }, text); };
 const small = (label, onclick, about) => h('button', { className: 'small', onclick, 'aria-label': about ?? null }, label);
-const titleOf = (j) => (j.step === 'export' ? (j.album ? 'Copying an album to its folder' : 'Copying albums to their folders') : j.step === 'films' && j.kind === 'whole' ? 'Making the whole album in film' : j.step === 'suggest' ? 'Claude is finding themes' : j.step === 'gather' ? 'Claude is finding photos' : j.step === 'steer' ? 'Claude is finding more themes' : DOING[j.step]);
+const titleOf = (j) => (j.step === 'export' ? (j.album ? 'Copying an album to its folder' : 'Copying albums to their folders') : j.step === 'films' && j.kind === 'whole' ? 'Making the whole album in film' : j.step === 'suggest' ? 'Claude is finding themes' : j.step === 'gather' ? 'Claude is finding photos' : j.step === 'steer' ? 'Claude is finding more themes' : j.step === 'advise' ? 'Claude is looking at your films' : DOING[j.step]);
 
 // How long things take. Lightroom's speed is known from what it did before; any other stage is timed as it goes.
 const span = (mins) => (mins < 90 ? count(mins, 'minute') : `${Math.round(mins / 30) / 2} hours`);
@@ -1443,7 +1466,7 @@ function jobOf(j) {
 /** A step of Claude's that stopped by itself. You may have been away when it did. */
 function stoppedJob(j) {
   if (live(j) || where().page === 'trips' || j?.trip !== S.trip.id || j.step === 'suggest' && S.search.held || !['paused', 'stopped'].includes(j.state)) return null;
-  return { of: 'ended', kind: 'you', title: `${titleOf(j)}: ${j.state === 'paused' ? 'paused' : 'stopped'}`, say: j.state === 'paused' ? "Your Claude plan's allowance is used up for now." : 'It ended before it was done. Finished work is kept.', actions: () => [h('a', { className: 'btn small', href: toJob(j) }, 'See why, and try again')] };
+  return { of: 'ended', kind: 'you', title: `${titleOf(j)}: ${j.state === 'paused' ? 'paused' : 'stopped'}`, say: j.state === 'paused' ? "Your Claude plan's allowance is used up for now." : 'It ended before it was done. Finished work is kept.', warn: j.step === 'advise' && j.state === 'stopped' && j.error, actions: () => [j.step === 'advise' ? small('Try again', () => start('advise')) : h('a', { className: 'btn small', href: toJob(j) }, 'See why, and try again')] };
 }
 const heldSays = (x) => (x.state === 'paused' ? "Your Claude plan's allowance is used up for now." : x.state === 'stopped' ? 'It ended before it was done. Finished work is kept.' : 'You stopped it. Finished work is kept.');
 /** Claude's own first search for themes, after it stopped, or while it waits for its turn. */

@@ -23,7 +23,7 @@ interface Answer { look: Look[]; say: string; show: { films: { album: number; fi
 
 const PAGES: Record<string, string> = {
   read: 'Set-up: reading the photos', look: "Set-up: Claude's first look", places: 'Set-up: naming the places', mark: 'Set-up: marking photos', ideas: 'Set-up: writing their own ideas', themes: 'Themes',
-  album: 'Choose photos', narrow: 'Narrow down', films: 'Compare films', whole: 'Whole album', upload: 'Choose what to upload', finish: 'Finish the trip', reset: 'Reset the trip',
+  album: 'Choose photos', narrow: 'Narrow down', films: 'Compare films', missed: 'Compare films: films Claude would give a second look', whole: 'Whole album', upload: 'Choose what to upload', finish: 'Finish the trip', reset: 'Reset the trip',
 };
 const SYSTEM = `You are the chat in Throughline, a tool that helps one photographer turn holiday photos into Instagram albums. You give advice. They choose.
 

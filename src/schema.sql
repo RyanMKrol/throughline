@@ -172,6 +172,11 @@ CREATE TABLE IF NOT EXISTS film_early (
   proposal_id INTEGER PRIMARY KEY REFERENCES proposal(id) ON DELETE CASCADE,
   stand TEXT NOT NULL DEFAULT '[]', off INTEGER NOT NULL DEFAULT 0, problem TEXT NOT NULL DEFAULT '', logs TEXT NOT NULL DEFAULT ''
 );
+-- The films Claude would have you look at for an album (JSON), judged on these photos. shown is what you were shown, once you were.
+CREATE TABLE IF NOT EXISTS film_tip (
+  proposal_id INTEGER PRIMARY KEY REFERENCES proposal(id) ON DELETE CASCADE,
+  photos TEXT NOT NULL, picks TEXT NOT NULL DEFAULT '[]', shown TEXT NOT NULL DEFAULT ''
+);
 -- Steps you asked for while something else was running in Claude's lane, in the order you asked. A new trip has no run_id yet.
 -- problem says why one could not start when its turn came. It then waits for you.
 CREATE TABLE IF NOT EXISTS asked (
