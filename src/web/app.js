@@ -1002,6 +1002,8 @@ function tryOn(p, a) {
 const filmsMade = (p) => S.looks.filter((l) => p.album.previews.photos.some((x) => x.done.includes(l.id)));
 const shortlisted = (p) => filmsMade(p).filter((l) => p.album.previews.kept.includes(l.id));
 /** A kind of film in plain words: "RNI FILMS 5 BW - Pro" is "Black and white". */
+/** The background a kind of film has on every page that shows films. */
+const groundOf = (grp) => `var(--ground-${[...new Set(S.looks.map((l) => l.grp))].indexOf(grp) % 6})`;
 const kindName = (grp) => { const short = grp.replace(/^RNI\s+(All\s+)?Films\s*\d*/i, '').replace(/\bPro\b/i, '').replace(/^[\s–-]+|[\s–-]+$/g, ''); return /^BW$/i.test(short) ? 'Black and white' : short || grp; };
 let filmGroup = '';
 let filmOrder = null; // the order the films are in for this visit: { album, ids }
@@ -1037,9 +1039,9 @@ let held = null; // the film to keep in view while the slider moves
 const pinned = () => document.querySelector('.tools')?.getBoundingClientRect().top <= $('top').offsetHeight + 1;
 function filmWall(p, list) {
   const ready = p.album.previews.photos.filter((x) => x.base);
-  const kinds = [...new Set(S.looks.map((l) => l.grp))], shown = [...new Set(list.map((l) => l.grp))];
+  const shown = [...new Set(list.map((l) => l.grp))];
   return h('div', { className: 'filmwall' }, ready.length > 0 && h('figure', { 'data-at': 'base' }, h('div', { className: 'shots' }, ready.map((x) => filmImg(x, 'base', 'Without a film'))), h('figcaption', {}, h('span', {}, h('strong', {}, 'Without a film'), h('span', { className: 'small quiet' }, ' Only the brightness is evened out')))),
-    shown.map((g, i) => { const films = list.filter((l) => l.grp === g), next = shown[i + 1]; return h('section', { className: 'kind', 'data-kind': g, style: `--ground: var(--ground-${kinds.indexOf(g) % 6})` },
+    shown.map((g, i) => { const films = list.filter((l) => l.grp === g), next = shown[i + 1]; return h('section', { className: 'kind', 'data-kind': g, style: `--ground: ${groundOf(g)}` },
       h('div', { className: 'kindbar' }, h('div', {}, h('h2', {}, kindName(g)), h('span', { className: 'quiet nth' }, `1 of ${films.length}`), next && h('button', { className: 'small', onclick: () => goToKind(next) }, `Next: ${kindName(next)}`))),
       films.map((l) => filmCard(p, l, list))); }));
 }
@@ -1227,6 +1229,7 @@ function setWhole(l) {
   document.querySelectorAll('.stack [data-film]').forEach((i) => i.classList.toggle('on', i.dataset.film === l));
   document.querySelectorAll('[data-to-film]').forEach((b) => { b.ariaPressed = String(b.dataset.toFilm === l); });
   const p = album_(), look = S.looks.find((x) => x.id === l); $('wholeuse')?.replaceChildren(...filmButtons(p, look));
+  const one = document.querySelector('.whole.one'); if (one && look) { one.style.setProperty('--ground', groundOf(look.grp)); one.querySelector('.kindname').textContent = kindName(look.grp); }
 }
 const filmTabs = (looks) => h('div', { className: 'row filmtabs', role: 'group', 'aria-label': 'Film' }, looks.map((l, i) => h('button', { 'data-to-film': l, title: i < 9 ? `Press ${i + 1}` : '', onclick: () => setWhole(l) }, lookName(S.looks.find((x) => x.id === l)), i < 9 && looks.length > 1 && h('kbd', {}, i + 1))));
 
@@ -1257,20 +1260,21 @@ function wholePage() {
 function oneFilm(p, w) {
   const list = w.photos.map((x) => x.shot), of = new Map(w.photos.map((x) => [x.shot, x]));
   const post = post45(p, list, { key: 'whole', start: wholeAt, draw: (s) => filmStack(of.get(s), w.looks), open: (i) => wholeView(p, i), moved: (i) => { wholeAt = i; document.querySelectorAll('.whole .overview .ph').forEach((b, k) => b.setAttribute('aria-current', String(k === i))); } });
-  const box = h('div', { className: 'whole one' }, post, h('div', { className: 'overview' }, w.photos.map((x, i) => h('button', { className: 'ph', 'aria-label': `Show ${info(x.shot).name}`, 'aria-current': String(i === wholeAt), onclick: () => post.go(i) }, filmStack(x, w.looks, 360)))));
+  const box = h('div', { className: 'whole one' }, h('h2', { className: 'kindname' }), post, h('div', { className: 'overview' }, w.photos.map((x, i) => h('button', { className: 'ph', 'aria-label': `Show ${info(x.shot).name}`, 'aria-current': String(i === wholeAt), onclick: () => post.go(i) }, filmStack(x, w.looks, 360)))));
   if (p.album.shape) box.style.setProperty('--post', RATIO[p.album.shape]);
   return box;
 }
-/** A row for every film, with the whole album from left to right. All rows scroll sideways as one, so each photo stays under itself. */
+/** A row for every film, with the whole album from left to right. Each kind of film is together, on its own ground. All rows scroll sideways as one, so each photo stays under itself. */
 function albumRows(p, w, kind = '') {
   const row = (l) => {
     const look = S.looks.find((x) => x.id === l), name = lookName(look);
     return h('section', { className: p.album.film === name ? 'using' : '', 'aria-label': name, 'data-look': l }, h('div', { className: 'head' }, h('strong', {}, name), h('span', { className: 'row' }, filmButtons(p, look))),
       h('div', { className: 'along' }, w.photos.map((x, i) => { const s = filmStack(x, [l], 900); s.querySelector('[data-film]:not(.without)').classList.add('stay'); return h('button', { className: 'ph', 'aria-label': `See ${info(x.shot).name} large in ${name}`, onclick: () => wholeView(p, i, l) }, s); })));
   };
+  const grpOf = (l) => S.looks.find((x) => x.id === l).grp, kinds = [...new Set(w.looks.map(grpOf))];
   // The films set aside go along with the others, so a photo stays under itself there too.
   const along = () => { markAlong(); for (const x of document.querySelectorAll('.rows')) if (x !== box && Math.abs(x.scrollLeft - box.scrollLeft) > 1) x.scrollTo({ left: box.scrollLeft, behavior: 'instant' }); };
-  const box = h('div', { className: `whole rows ${kind}`, tabIndex: 0, role: 'group', 'aria-label': kind ? 'The whole album in each film you set aside' : 'The whole album in each film', 'data-keep': `rows-${kind}${p.id}`, onscroll: along }, w.looks.map(row));
+  const box = h('div', { className: `whole rows ${kind}`, tabIndex: 0, role: 'group', 'aria-label': kind ? 'The whole album in each film you set aside' : 'The whole album in each film', 'data-keep': `rows-${kind}${p.id}`, onscroll: along }, kinds.map((g) => h('div', { className: 'family', 'data-kind': g, style: `--ground: ${groundOf(g)}` }, h('h2', { className: 'kindname' }, kindName(g)), w.looks.filter((l) => grpOf(l) === g).map(row))));
   box.style.setProperty('--sum', sumOf(p, w.photos.map((x) => x.shot))); box.style.setProperty('--gaps', w.photos.length - 1); return box;
 }
 /** How tall the rows are: at the least, all of the album fits the width, unless that makes the photos too small to judge. */
@@ -1280,8 +1284,8 @@ function fitRows() {
 }
 function fitRow(box, size) {
   if (!box.clientWidth) return; // folded away
-  const all = (box.clientWidth - 8 - 6 * Number(box.style.getPropertyValue('--gaps'))) / Number(box.style.getPropertyValue('--sum')), least = Math.min(Math.max(all, 110), innerHeight * .45), most = Math.max(least, innerHeight * .75);
-  box.style.setProperty('--wide', `${box.clientWidth - 8}px`); box.style.setProperty('--h', `${Math.floor(least + (most - least) * size / 100)}px`);
+  const wide = box.clientWidth - 2 * parseFloat(getComputedStyle(box.firstChild).paddingLeft), all = (wide - 6 * Number(box.style.getPropertyValue('--gaps'))) / Number(box.style.getPropertyValue('--sum')), least = Math.min(Math.max(all, 110), innerHeight * .45), most = Math.max(least, innerHeight * .75);
+  box.style.setProperty('--wide', `${wide}px`); box.style.setProperty('--h', `${Math.floor(least + (most - least) * size / 100)}px`);
 }
 function markAlong() {
   const box = document.querySelector('.rows'), on = $('along'); if (!box || !on) return;
