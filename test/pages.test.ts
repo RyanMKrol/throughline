@@ -393,6 +393,7 @@ const CHECK = `async ([size, place, over, sheet]) => {
   const seen = (x) => x.checkVisibility() && (!x.closest('details:not([open])') || x.matches('summary'));
   for (const x of document.querySelectorAll(sheet ? '#jobs :is(a, button, summary)' : over ? '#side :is(a, button)' : '#side :is(a, button), #top :is(a, button), .tools :is(button, a, select, input, #kept), .outline.over summary, .outline button, .rows .head button, #bar :is(a, button)')) {
     if (!seen(x)) continue;
+    if (sheet) x.scrollIntoView({ block: 'nearest', behavior: 'instant' }); // all jobs scrolls by itself
     const r = box(x);
     if (x.closest('#side') && r.bottom > innerHeight) continue; // the panel scrolls
     if (x.closest('.tools') && getComputedStyle(x.closest('.tools')).position === 'static' && r.top < box(document.getElementById('top')).bottom) continue; // in a narrow window the controls scroll away
