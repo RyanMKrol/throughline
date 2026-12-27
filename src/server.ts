@@ -63,7 +63,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
   /** A page may still ask about a trip that has just been reset. */
   const known = (trip: string | null) => (trip && db.prepare('SELECT 1 FROM run WHERE id = ?').get(Number(trip)) ? Number(trip) : undefined);
   const background = preparer.wake = () => { early.next(); preparer.next(); };
-  lightroom.onEnd = (job) => { queue.ended(job); preparer.ended(job); early.ended(job); queue.next(); background(); wake(); over(lightroom); };
+  lightroom.onEnd = (job) => { queue.ended(job); preparer.ended(job); early.ended(job); early.shortlists(); queue.next(); background(); wake(); over(lightroom); };
   copying.onEnd = () => wake();
   jobs.onEnd = (job) => {
     if (job.step === 'reset') leaving = null;
@@ -133,7 +133,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           const album = Number(b.album), looks = Array.isArray(b.looks) ? b.looks.map(String) : undefined, p = await planFilmPreviews(db, run, album, looks);
           if (p.problem) throw new Refused(p.problem);
           early.clear(album, looks ? 'whole' : 'three');
-          queue.add(run.id, album, albumOf(run.id, album).shots, looks); background();
+          const chosen = albumOf(run.id, album).shots; if (looks) queue.whole(album, looks, true); else queue.add(run.id, album, chosen); background();
           log.event('change', { what: 'film-queue', add: album, whole: !!looks });
           return send(200, { job: jobs.current, ...films(run.id) });
         }
@@ -179,13 +179,13 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       else if (what === 'verdict') setVerdict(db, Number(b.proposal), String(b.verdict ?? ''), String(b.note ?? ''));
       else if (what === 'film-photos' || what === 'film-keep') {
         const album = albumOf(run.id, Number(b.proposal));
-        if (what === 'film-keep') { keepFilm(db, Number(b.proposal), String(b.look), !!b.keep); if (b.keep) early.clear(Number(b.proposal), 'whole'); } // it goes on the whole album in the background
+        if (what === 'film-keep') { keepFilm(db, Number(b.proposal), String(b.look), !!b.keep); if (b.keep) early.keep(Number(b.proposal)); } // it goes on the whole album by itself
         else {
           if (queue.making(Number(b.proposal), 'three') && !lightroom.current!.early) throw new Refused('Wait until the previews being made are finished, or stop them first.');
           setFilmPhotos(db, Number(b.proposal), album.shots, (Array.isArray(b.shots) ? b.shots : []).map(Number));
         }
       } else if (what === 'ready') { if (b.on === true) early.problem = ''; preparer.set(run.id, b.on === true); }
-      else if (what === 'film-open') { const album = Number(b.proposal), a = albumOf(run.id, album), kind = b.whole ? 'whole' as const : 'three' as const; if (early.opened(album, kind)) queue.add(run.id, album, a.shots, b.whole ? a.whole.looks : undefined); }
+      else if (what === 'film-open') { const album = Number(b.proposal), a = albumOf(run.id, album), kind = b.whole ? 'whole' as const : 'three' as const; if (early.opened(album, kind)) { if (b.whole) queue.whole(album, a.whole.looks, true); else queue.add(run.id, album, a.shots); } }
       else if (what === 'early') { if (b.leave) { albumOf(run.id, Number(b.leave)); early.leave(Number(b.leave), b.whole ? 'whole' : 'three'); } else early.problem = ''; }
       else if (what === 'film-queue') { if (b.remove) { const q = queue.list().find((x) => x.id === Number(b.remove)); queue.remove(Number(b.remove)); if (q) early.leave(q.album, q.kind); } else if (b.move) { if (!['up', 'down', 'now'].includes(b.to)) throw new Refused('Unknown move.'); queue.move(Number(b.move), b.to); } else queue.go(); } else return send(404, { error: 'Not found' });
       if (what !== 'mark') background();
@@ -248,7 +248,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
     };
   }
 
-  return new Promise((resolve, reject) => { server.once('error', (e: NodeJS.ErrnoException) => reject(e.code === 'EADDRINUSE' ? new Error(`Port ${port} is in use. The tool may already be open at http://localhost:${port}. To use another port, set ALBUMS_PORT.`) : e)); server.listen(port, '127.0.0.1', () => { resolve(server); queue.next(); background(); wake(); }); });
+  return new Promise((resolve, reject) => { server.once('error', (e: NodeJS.ErrnoException) => reject(e.code === 'EADDRINUSE' ? new Error(`Port ${port} is in use. The tool may already be open at http://localhost:${port}. To use another port, set ALBUMS_PORT.`) : e)); server.listen(port, '127.0.0.1', () => { resolve(server); early.shortlists(); queue.next(); background(); wake(); }); });
 }
 
 async function readJson(req: IncomingMessage): Promise<any> {

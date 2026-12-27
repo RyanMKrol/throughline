@@ -25,24 +25,47 @@ export class FilmQueue {
   get state() { return { items: this.list(), held: this.held, yielding: this.yielding }; }
 
   /**
-   * Puts an album at the end, for every film on its three photos or, when some are named, for those on all of it.
+   * Puts an album at the end, for every film on its three photos.
    * The three are the ones it has now: adding to the album later doesn't change them. Asking again after a problem tries again.
    */
-  add(trip: number, album: number, chosen: number[], looks?: string[]): void {
-    const kind: Kind = looks ? 'whole' : 'three';
-    if (looks && this.making(album, kind) && !this.jobs.current!.early) throw new Refused('This album is already being made. Ask again once it has finished.');
+  add(trip: number, album: number, chosen: number[]): void {
+    const kind: Kind = 'three';
     this.db.transaction(() => {
-      const three = looks ? [] : filmShots(this.db, album, chosen, new Map(runShots(this.db, trip).map((s) => [s.id, s])));
-      if (!looks && three.every((s) => chosen.includes(s))) setFilmPhotos(this.db, album, chosen, three); // one you cut a moment ago keeps its place until you are done narrowing down
+      const three = filmShots(this.db, album, chosen, new Map(runShots(this.db, trip).map((s) => [s.id, s])));
+      if (three.every((s) => chosen.includes(s))) setFilmPhotos(this.db, album, chosen, three); // one you cut a moment ago keeps its place until you are done narrowing down
       this.db.prepare("DELETE FROM film_queue WHERE proposal_id = ? AND kind = ? AND problem <> ''").run(album, kind);
-      this.db.prepare('INSERT INTO film_queue (proposal_id, kind, looks, place) VALUES (?,?,?, (SELECT COALESCE(MAX(place), 0) + 1 FROM film_queue)) ON CONFLICT DO UPDATE SET looks = excluded.looks').run(album, kind, JSON.stringify(looks ?? []));
+      this.db.prepare('INSERT INTO film_queue (proposal_id, kind, looks, place) VALUES (?,?,?, (SELECT COALESCE(MAX(place), 0) + 1 FROM film_queue)) ON CONFLICT DO UPDATE SET looks = excluded.looks').run(album, kind, '[]');
     })();
     // It is being made on other photos: that run stops, keeps its pictures, and starts again on these.
     const now = this.jobs.current;
-    if (!looks && this.making(album, kind) && !now!.early && this.shots(trip, album).some((s) => chosen.includes(s) && !now!.shots?.includes(s))) { this.yielding = true; return this.jobs.stop(); }
+    if (this.making(album, kind) && !now!.early && this.shots(trip, album).some((s) => chosen.includes(s) && !now!.shots?.includes(s))) { this.yielding = true; return this.jobs.stop(); }
     this.go();
   }
-  /** A whole album the background could not make. It is shown here with why, and waits for you. */
+  /**
+   * Puts these films on the whole album, ahead of any album still waiting for its three photos: that is a minute or two of work against
+   * several, and it is what you look at next. An album being made on its three photos makes way, and carries on straight after, unless
+   * they are this album's own: you are looking at those. `first` is for when you are waiting for the whole album right now: then nothing but another whole album is finished first.
+   */
+  whole(album: number, looks: string[], first = false): void {
+    const list = this.list(), live = list.find((x) => this.making(x.album, x.kind)), old = list.find((x) => x.album === album && x.kind === 'whole');
+    if (old && old === live) return; // what it lacks is asked for again once it ends
+    const waits = old && !old.problem && !first, yields = live?.kind === 'three' && !waits && (first || live.album !== album);
+    this.db.transaction(() => {
+      this.db.prepare("INSERT INTO film_queue (proposal_id, kind, looks) VALUES (?,'whole',?) ON CONFLICT DO UPDATE SET looks = excluded.looks, problem = '', logs = ''").run(album, JSON.stringify(looks));
+      if (waits) return; // it keeps its turn
+      const now = this.list(), mine = now.find((x) => x.album === album && x.kind === 'whole')!, turns = now.filter((x) => !x.problem && x !== mine && x.id !== live?.id), at = first ? 0 : turns.findIndex((x) => x.kind === 'three');
+      turns.splice(at < 0 ? turns.length : at, 0, mine);
+      if (live) turns.splice(yields ? turns.indexOf(mine) + 1 : 0, 0, now.find((x) => x.id === live.id)!);
+      this.order([...turns, ...now.filter((x) => x.problem)]);
+    })();
+    if (yields) { this.yielding = true; this.jobs.stop(); } else if (first) this.go(); else this.next();
+  }
+  /** Stops the one being made without taking it off, so that it can start again on something else. */
+  again(): void { this.yielding = true; this.jobs.stop(); }
+  private order(list: Queued[]): void { const put = this.db.prepare('UPDATE film_queue SET place = ? WHERE id = ?'); list.forEach((x, i) => put.run(i + 1, x.id)); }
+  /** Takes out a whole album nobody wants any more. */
+  drop(album: number): void { if (!this.making(album, 'whole')) this.db.prepare("DELETE FROM film_queue WHERE proposal_id = ? AND kind = 'whole'").run(album); }
+  /** A whole album that ended without all its pictures. It is shown here with why, and waits for you. */
   failed(album: number, looks: string[], problem: string, logs: string): void {
     this.db.prepare("INSERT INTO film_queue (proposal_id, kind, looks, place, problem, logs) VALUES (?,'whole',?, (SELECT COALESCE(MAX(place), 0) + 1 FROM film_queue), ?, ?) ON CONFLICT DO UPDATE SET problem = excluded.problem, logs = excluded.logs").run(album, JSON.stringify(looks), problem, logs);
   }
@@ -59,7 +82,7 @@ export class FilmQueue {
     const turns = list.filter((x) => !x.problem && x !== live), at = turns.indexOf(q);
     turns.splice(at, 1); turns.splice(to === 'now' ? 0 : Math.max(0, at + (to === 'up' ? -1 : 1)), 0, q);
     const order = [...(to === 'now' || !live ? [] : [live]), ...turns]; if (to === 'now' && live) order.splice(1, 0, live);
-    const put = this.db.prepare('UPDATE film_queue SET place = ? WHERE id = ?'); this.db.transaction(() => [...order, ...list.filter((x) => x.problem)].forEach((x, i) => put.run(i + 1, x.id)))();
+    this.db.transaction(() => this.order([...order, ...list.filter((x) => x.problem)]))();
     if (to !== 'now') return;
     if (live) { this.yielding = true; this.jobs.stop(); } else this.go();
   }
@@ -73,19 +96,20 @@ export class FilmQueue {
     if (this.held) return;
     const q = this.list().find((x) => !x.problem);
     const now = this.jobs.busy ? this.jobs.current : null;
-    // Asked for while it is being made in the background: the same job goes on, and is yours now. One that also has photos standing in, or lacks a film you want, stops, so that your own go first.
+    // Asked for while it is being made in the background: the same job goes on, and is yours now. One that also has photos standing in stops, so that your own go first.
     if (q && now?.early && q.album === now.album && q.kind === now.kind && this.onSame(q, now)) { now.early = false; now.before = true; return; }
     // Background work makes way. This runs again once it has.
     if (q && now && (now.step === 'ready' || now.early)) return this.jobs.stop();
-    if (q && !this.jobs.busy) this.jobs.start({ step: 'films', trip: q.trip, name: getRun(this.db, String(q.trip)).name, album: q.album, title: q.title, kind: q.kind, looks: q.kind === 'whole' ? q.looks : undefined, shots: q.kind === 'three' ? this.shots(q.trip, q.album) : undefined });
+    if (q && !this.jobs.busy) this.jobs.start({ step: 'films', trip: q.trip, name: getRun(this.db, String(q.trip)).name, album: q.album, title: q.title, kind: q.kind, looks: q.kind === 'whole' ? q.looks : undefined, shots: q.kind === 'three' ? this.shots(q.trip, q.album) : this.chosen(q.album) });
   }
 
-  private onSame(q: Queued, job: Job): boolean { if (q.kind === 'whole') return q.looks.every((l) => job.looks?.includes(l)); const want = this.shots(q.trip, q.album); return want.length === job.shots?.length && want.every((s) => job.shots!.includes(s)); }
+  private onSame(q: Queued, job: Job): boolean { const want = this.shots(q.trip, q.album); return want.length === job.shots?.length && want.every((s) => job.shots!.includes(s)); }
   /** The photos an album you asked for is made on. */
   private shots(trip: number, album: number): number[] {
-    const chosen = (this.db.prepare('SELECT shot_id FROM album_shot x JOIN album a ON a.id = x.album_id WHERE a.proposal_id = ? ORDER BY x.position').all(album) as { shot_id: number }[]).map((r) => r.shot_id);
-    return askedShots(this.db, album, chosen, new Map(runShots(this.db, trip).map((s) => [s.id, s])));
+    return askedShots(this.db, album, this.chosen(album), new Map(runShots(this.db, trip).map((s) => [s.id, s])));
   }
+
+  private chosen(album: number): number[] { return (this.db.prepare('SELECT shot_id FROM album_shot x JOIN album a ON a.id = x.album_id WHERE a.proposal_id = ? ORDER BY x.position').all(album) as { shot_id: number }[]).map((r) => r.shot_id); }
 
   /** Stops the previews being made. The queue then carries on, unless all of it is to stop. */
   stop(all: boolean): void {

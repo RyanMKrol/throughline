@@ -75,6 +75,7 @@ export const config = {
     catalog: 'Album film previews.lrcat',
     standFrom: 8, // an empty album's previews go on three of this many photos that fit its theme best
     settleMs: 60_000, // how long after you last chose a photo its previews are made in the background
+    keepMs: 8_000, // how long after you last shortlisted a film your shortlist goes on the whole album, so that a run of them is made in one go
     folder: process.env.ALBUMS_LIGHTROOM ?? join(homedir(), 'Pictures', 'Album film previews'),
     pack: /\bRNI\b/i, // which installed profiles are the films
     packFolders: process.env.ALBUMS_PACK_FOLDERS?.split(':') ?? [
