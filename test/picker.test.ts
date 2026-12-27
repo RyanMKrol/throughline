@@ -45,6 +45,17 @@ test('5. the photos that fit: best first, loose ones apart, and one marked no is
   fits(t.db, t.id.A, { 10: 10, 11: 6, 12: 9, 13: 3, 14: 9 }); t.db.prepare("INSERT INTO taste (shot_id, mark) VALUES (12, 'no'), (14, 'yes')").run();
   const a = t.see('A').album!; assert.deepEqual(a.strong, [10, 14, 1, 2, 3]); assert.deepEqual(a.loose, [12, 11]); assert.equal(a.gathered, true);
 });
+test('5b. standouts: Claude\'s examples, then very close fits you like or should like, one a scene, and never chosen for you', () => {
+  const t = trip({ A: [1, 2], Own: [] }); t.pick('A'); assert.deepEqual(t.see('A').album!.standouts, [1, 2]);
+  fits(t.db, t.id.A, { 10: 10, 11: 9, 12: 9, 13: 9, 14: 8, 15: 9, 16: 9 });
+  t.db.prepare("INSERT INTO taste (shot_id, mark, predicted) VALUES (2, 'no', NULL), (10, NULL, 90), (11, 'yes', NULL), (12, 'no', NULL), (13, NULL, 40), (14, 'yes', NULL), (15, NULL, 85), (16, 'maybe', NULL)").run();
+  t.db.prepare("UPDATE shot SET scene = 'gate' WHERE id IN (10, 15)").run();
+  assert.deepEqual(t.see('A').album!.standouts, [1, 10, 11]); assert.deepEqual(t.see('A').album!.shots, []);
+  // A theme you wrote has no examples, so it is only the close fits. A landscape album marks wide photos only, and there is a limit.
+  t.db.prepare("UPDATE proposal SET axis = 'own' WHERE id = ?").run(t.id.Own); const own = t.pick('Own'); fits(t.db, t.id.Own, Object.fromEntries(range(17, 40).map((s) => [s, 9])));
+  assert.deepEqual(t.see('Own').album!.standouts, []); for (const s of range(17, 40)) t.db.prepare('INSERT INTO taste (shot_id, predicted) VALUES (?, 80)').run(s);
+  assert.deepEqual(t.see('Own').album!.standouts, range(17, 28)); t.db.prepare("UPDATE photo SET width = 2, height = 3 WHERE id = 'p17'").run(); t.go({ do: 'shape', album: own, shape: 'landscape' }); assert.deepEqual(t.see('Own').album!.standouts, range(18, 29));
+});
 test('6. the last photo can be taken out too', () => { const t = trip({ A: range(1, 6) }), a = t.pick('A', [6]); t.go({ do: 'remove', album: a, shot: 6 }); assert.deepEqual(t.see('A').album!.shots, []); assert.throws(() => t.go({ do: 'remove', album: a, shot: 6 }), /not in this album/); });
 test('7. an album holds a shot once, whichever of its frames is used', () => { const t = trip({ A: range(1, 6) }), a = t.pick('A', [1]); assert.throws(() => t.db.prepare('INSERT INTO shot_photo VALUES (?,?)').run('p1', 30), /UNIQUE/); assert.throws(() => t.go({ do: 'add', album: a, shot: 1 }), /already in this album/); assert.throws(() => t.db.prepare('INSERT INTO album_shot VALUES (1, ?, 99)').run(a), /UNIQUE/); });
 test('8. you choose which albums to upload, and only one with photos and a film can be chosen', () => {
@@ -100,7 +111,7 @@ test('albums from when a photo could be in one album only are carried over', () 
 });
 test('albums from before they were narrowed down: one already at its films is done, and one still being chosen is not', () => {
   const file = join(mkdtempSync(join(tmpdir(), 'wide-')), 'albums.sqlite'), old = openDb(file), add = (id: number, title: string, film: string, shots: number[]) => { old.prepare("INSERT INTO proposal (id, run_id, title, axis, passed, rank, detail) VALUES (?, 1, ?, 'own', 1, 0, '{}')").run(id, title); old.prepare('INSERT INTO album (id, proposal_id, title, film) VALUES (?,?,?,?)').run(id, id, title, film); shots.forEach((s, i) => old.prepare('INSERT INTO album_shot VALUES (?,?,?)').run(s, id, i)); };
-  old.exec("INSERT INTO run (id, name, folder) VALUES (1, 't', '/t')"); for (let i = 1; i <= 14; i++) { old.prepare("INSERT INTO photo (id, name, width, height, facts) VALUES (?, 'P', 3, 2, '{}')").run(`p${i}`); old.prepare('INSERT INTO shot (id, lead_id) VALUES (?,?)').run(i, `p${i}`); old.prepare('INSERT INTO run_shot VALUES (1,?,?)').run(i, i); }
+  old.exec("INSERT INTO run (id, name, folder) VALUES (1, 't', '/t')"); for (let i = 1; i <= 14; i++) { old.prepare("INSERT INTO photo (id, name, width, height, facts) VALUES (?, 'P', 3, 2, '{}')").run(`p${i}`); old.prepare('INSERT INTO shot (id, lead_id) VALUES (?,?)').run(i, `p${i}`); old.prepare('INSERT INTO shot_photo VALUES (?,?)').run(`p${i}`, i); old.prepare('INSERT INTO run_shot VALUES (1,?,?)').run(i, i); }
   add(1, 'Film', 'x', range(1, 14)); add(2, 'Shortlist', '', range(1, 4)); add(3, 'Waiting', '', range(1, 5)); add(4, 'Previews', '', range(1, 3)); add(5, 'Choosing', '', [1, 2]); add(6, 'Empty', '', []); old.exec("INSERT INTO film_kept VALUES (2, 'L'), (6, 'L'); INSERT INTO film_queue (proposal_id) VALUES (3); INSERT INTO film_photo VALUES (4, 1, 0); DROP TABLE album_cut; ALTER TABLE album DROP COLUMN target; ALTER TABLE album DROP COLUMN narrowed");
   // A step from then, which Undo can still go back to.
   old.prepare("INSERT INTO event (action, detail, before) VALUES ('add', '{\"what\":\"adding\"}', ?)").run(JSON.stringify({ album: old.prepare('SELECT * FROM album').all(), album_shot: old.prepare('SELECT * FROM album_shot').all(), album_crop: [] })); old.close();

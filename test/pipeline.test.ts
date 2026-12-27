@@ -82,6 +82,7 @@ test('gather: finds more photos for a picked theme, once', async () => {
   assert.deepEqual(claude.asked, ['fits']);
   const a = pickerState(db, run).proposals.find((x) => x.id === p.id)!.album!; assert.ok(a.gathered); assert.ok(a.strong.length > p.members.length + 3); assert.ok(a.loose.length > 0); assert.deepEqual(a.shots, []);
   for (const s of [...p.members.slice(0, 5), a.strong.find((x) => !p.members.includes(x))!]) act(db, { do: 'add', album: a.id, shot: s }, rev(db));
+  assert.doesNotMatch(verdictText(readVerdicts(db, run), []), /BUILT/); act(db, { do: 'narrowed', album: a.id }, rev(db)); // candidates say little about what you want
   assert.match(verdictText(readVerdicts(db, run), []), /BUILT: "Bright"\..* They built it from: thing [A-Z]{3}; .* They passed over: thing/);
 });
 

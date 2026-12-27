@@ -155,6 +155,17 @@ export function pool(db: Db, proposal: number, shots: Map<number, Shot>): { stro
   return { strong: strong.map((x) => x.id), loose: all.filter((x) => x.n >= config.albums.fitLoose && !strong.includes(x)).map((x) => x.id) };
 }
 
+/**
+ * The photos Claude would start with, which the album page marks: its own examples, then the closest fits you marked yes
+ * or are expected to like, one from each scene. It is worked out from what Claude said before, and chooses nothing.
+ */
+function standouts(members: number[], strong: number[], db: Db, proposal: number, shape: Shape, shots: Map<number, Shot>): number[] {
+  const close = new Set((db.prepare('SELECT shot_id FROM fit WHERE proposal_id = ? AND score >= ?').all(proposal, config.albums.standoutFit) as { shot_id: number }[]).map((r) => r.shot_id));
+  const usable = strong.filter((id) => { const s = shots.get(id)!; return shape !== 'landscape' || s.width > s.height; }), mine = usable.filter((id) => members.includes(id)), scenes = new Set(mine.map((id) => shots.get(id)!.scene));
+  const more = usable.filter((id) => { const s = shots.get(id)!; if (mine.includes(id) || !close.has(id) || (s.tier !== 'YES' && s.tier !== 'LIKELY YES') || (s.scene !== null && scenes.has(s.scene))) return false; scenes.add(s.scene); return true; });
+  return [...mine, ...more].slice(0, config.albums.standouts);
+}
+
 /** A few photos to stand for a theme you wrote: the closest fits, from different scenes where there are enough. */
 function oneEach(ids: number[], shots: Map<number, Shot>): number[] {
   const scenes = new Set<string>(), first = ids.filter((id) => { const s = shots.get(id)!.scene; if (s === null || scenes.has(s)) return s === null; scenes.add(s); return true; });
@@ -175,7 +186,7 @@ export function pickerState(db: Db, runId: number) {
       id: p.id, title: p.title, axis: p.axis, passed: !!p.passed, detail: JSON.parse(p.detail) as Detail,
       own, gathered: looked.has(p.id), members, examples: own ? oneEach(fits!.strong, byId) : members, fitting: fits?.strong.length ?? 0, spares: ps.filter((r) => r.role === 'spare').map((r) => r.shot),
       state: album ? 'picked' as const : 'available' as const,
-      album: album ? { id: album.id, film: album.film, shape: album.shape, crops: cropsIn(db, album.id), upload: !!album.upload, target: album.target || usualSize(db), narrowed: !!album.narrowed, cut: cutFrom(db, album.id), shots: shotsIn(db, album.id), gathered: looked.has(p.id), previews: filmState(db, p.id, shotsIn(db, album.id), byId, looks), ready: readyIn(shotsIn(db, album.id), byId), whole: wholeState(db, shotsIn(db, album.id), byId, wholeLooks(db, p.id, album.film, looks)), ...fits! } : null,
+      album: album ? { id: album.id, film: album.film, shape: album.shape, crops: cropsIn(db, album.id), upload: !!album.upload, target: album.target || usualSize(db), narrowed: !!album.narrowed, cut: cutFrom(db, album.id), shots: shotsIn(db, album.id), gathered: looked.has(p.id), previews: filmState(db, p.id, shotsIn(db, album.id), byId, looks), ready: readyIn(shotsIn(db, album.id), byId), whole: wholeState(db, shotsIn(db, album.id), byId, wholeLooks(db, p.id, album.film, looks)), ...fits!, standouts: standouts(members, fits!.strong, db, p.id, album.shape, byId) } : null,
       // "No" clears a theme off the page. It is worked out from the verdict, so taking the verdict back brings it back.
       cleared: !album && said?.verdict === 'no', verdict: said?.verdict ?? '', note: said?.note ?? '',
     };

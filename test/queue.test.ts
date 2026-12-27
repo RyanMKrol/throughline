@@ -30,7 +30,7 @@ const ids = ['One', 'Two', 'Three'].map((title, i) => {
   for (const shot of shots.slice(i * 4, i * 4 + 4)) act(db, { do: 'add', album, shot }, rev(db));
   return id;
 });
-db.exec("UPDATE album SET film = 'Some film', upload = 1"); // with a film chosen, nothing is made for them unasked. The tests of that clear it
+db.exec("UPDATE album SET film = 'Some film', upload = 1, narrowed = 1"); // with a film chosen, nothing is made for them unasked. The tests of that clear it
 const album = (id: number) => pickerState(db, run).proposals.find((p) => p.id === id)!.album!;
 
 /** Steps that end when the test says so, in place of the real ones. */
@@ -301,4 +301,21 @@ test('early: a film you shortlist goes on the whole album by itself, and opening
     await keep('W4', false); await keep('W4'); assert.deepEqual([kinds(), now().album, now().kind], [[], A, 'whole']); // shortlisting it again tries again
   } finally { (config.lightroom as any).settleMs = was; }
   act(db, { do: 'unpick', album: album(T).id }, rev(db)); act(db, { do: 'remove', album: album(A).id, shot: shots[9] }, rev(db)); db.exec("DELETE FROM film_kept; DELETE FROM look WHERE id LIKE 'W%'"); start(); if (jobs.busy) jobs.end('interrupted');
+});
+
+test('early: narrowing an album down never starts its previews over, and only a photo that was cut is replaced once you are done', async () => {
+  start(); const T = theme(shots.slice(4, 12)), { jobs, post } = await open(), was = config.lightroom.settleMs, now = () => jobs.current!, on = () => album(T).previews.photos.map((x) => x.shot);
+  const go = (action: any) => post('album', { action: { album: album(T).id, ...action }, rev: rev(db) }), same = (a: number[], b: number[]) => assert.deepEqual(new Set(a), new Set(b)); (config.lightroom as any).settleMs = 0;
+  db.prepare("INSERT OR IGNORE INTO look (id, name, grp, position) VALUES ('N1', 'Film N1', 'RNI Test', 60)").run();
+  try {
+    await pick(post, T); for (const shot of shots.slice(4, 12)) await go({ do: 'add', shot }); const three = [...now().shots!], runs = jobs.started.length; assert.equal(now().album, T); same(three, on()); assert.equal(three.length, 3);
+    // Cutting one that shows the films leaves the run going. It is no longer the album's own, and says so.
+    await go({ do: 'cut', shot: three[0] }); await go({ do: 'cut', shot: shots.slice(4, 12).find((s) => !three.includes(s))! }); assert.equal(jobs.started.length, runs); assert.equal(jobs.busy, true); same(on(), three); assert.deepEqual(album(T).previews.photos.filter((x) => x.stand).map((x) => x.shot), [three[0]]);
+    await post('film-open', { proposal: T }); same(on(), three); // opening the films meanwhile is fine too
+    for (const s of three) for (const l of [ID, 'N1']) db.prepare('INSERT OR IGNORE INTO film_render (photo_id, look_id) SELECT lead_id, ? FROM shot WHERE id = ?').run(l, s); while (jobs.busy && now().album === T) jobs.end('done'); assert.equal(album(T).previews.status, 'ready');
+    // A shortlist waits for the final photos before it goes on all of them.
+    await post('film-keep', { proposal: T, look: 'N1', keep: true }); assert.ok(!(jobs.busy && now().album === T));
+    await go({ do: 'narrowed' }); assert.deepEqual([now().album, now().kind, now().shots!.length], [T, 'whole', 6]); const next = on(); assert.ok(!next.includes(three[0])); assert.ok(three.slice(1).every((s) => next.includes(s))); assert.deepEqual(album(T).previews.photos.map((x) => x.done.length).sort(), [0, 2, 2]);
+    for (const s of album(T).shots) db.prepare("INSERT OR IGNORE INTO film_render (photo_id, look_id) SELECT lead_id, 'N1' FROM shot WHERE id = ?").run(s); jobs.end('done'); assert.deepEqual([now().album, now().kind], [T, 'three']); same(now().shots!, next);
+  } finally { (config.lightroom as any).settleMs = was; }
 });
