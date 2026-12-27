@@ -70,8 +70,8 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   const flow = page.locator('#side .flow'), spot = (hasText: RegExp) => flow.locator('[aria-current=page]', { hasText }).waitFor(), press = async (name: RegExp, to: string) => { await flow.getByRole('link', { name }).click(); await page.waitForURL((u: URL) => u.hash.startsWith(to)); };
   const asWas = (db.prepare('SELECT stages FROM run WHERE id = ?').get(run) as { stages: string }).stages; finishStage(db, run, 'suggest');
   await page.setViewportSize({ width: 1530, height: 900 }); await page.goto(`${at}#films/${run}/${proposal}`); await page.reload();
-  assert.deepEqual((await flow.locator('.stage > :first-child strong').allInnerTexts()), ['Set-up', 'Themes', 'Albums', 'Choose what to upload', 'Finish the trip']); await press(/Themes/, '#themes'); await page.locator('main h1', { hasText: 'Themes' }).first().waitFor(); await spot(/Themes/);
-  await press(/Set-up/, '#'); await flow.locator('.subs').waitFor(); await press(/Mark what you like/, '#mark'); await spot(/Mark what you like/); await press(/Finish the trip/, '#finish'); await spot(/Finish/); await press(/Albums/, '#'); await page.waitForSelector('.five'); assert.equal(await flow.locator('.item [aria-current]').count(), 1);
+  assert.deepEqual((await flow.locator('.stage > :first-child strong').allInnerTexts()), ['Set-up', 'Themes', 'Albums', 'Upload', 'Finish']); await press(/Themes/, '#themes'); await page.locator('main h1', { hasText: 'Themes' }).first().waitFor(); await spot(/Themes/);
+  await press(/Set-up/, '#'); await flow.locator('.subs').waitFor(); await press(/Mark what you like/, '#mark'); await spot(/Mark what you like/); await press(/Finish/, '#finish'); await spot(/Finish/); await press(/Albums/, '#'); await page.waitForSelector('.five'); assert.equal(await flow.locator('.item [aria-current]').count(), 1);
   // Before Claude's themes may be seen, the panel doesn't lead to them or say how many there are.
   db.prepare('UPDATE run SET stages = ? WHERE id = ?').run(asWas, run); await page.reload(); await flow.getByText('After set-up').waitFor(); assert.equal(await flow.getByRole('link', { name: /Themes/ }).count(), 0);
 
@@ -117,10 +117,10 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   assert.equal(wrong.join('\n'), '');
   // It says so once when the last photo is ready, and film previews never hold up a step of Claude's.
   mock = { ready: { state: 'working' }, filming: { ...now, step: 'films', stage: 'put on the films', kind: 'three', album: proposal, title: 'Faces That Look Back' } };
-  await page.goto(`${at}#look/${run}`); await page.reload(); await page.waitForSelector('#status [data-of=ready].back'); assert.equal(await page.getByRole('button', { name: 'Start', exact: true }).isEnabled(), true);
+  await page.goto(`${at}#look/${run}`); await page.reload(); await page.waitForSelector('#status [data-of=ready].back'); assert.equal(await page.getByRole('button', { name: 'Show Claude the photos' }).isEnabled(), true);
   mock = { ready: { state: 'done', done: 410 } }; await page.waitForSelector('#status .films'); await page.getByText('every photo is ready for films').waitFor();
   // A count says what it counts. Comparisons and batches show a percentage, because they would be read as photos.
-  for (const [step, stage, said] of [['prepare', 'read photos', '312 of 600 photos'], ['prepare', 'group near-identical photos', 'Finding near-identical photos: 38%'], ['look', 'choose the best of near-identical photos', 'Picking the best photo from each group: 38%'], ['look', 'describe every photo', 'Describing every photo: 38%']]) {
+  for (const [step, stage, said] of [['prepare', 'read photos', '312 of 600 photos'], ['prepare', 'group near-identical photos', 'Spotting lookalikes: 38%'], ['look', 'choose the best of near-identical photos', 'Picking the best of the lookalikes: 38%'], ['look', 'describe every photo', 'Writing a note on every photo: 38%']]) {
     const [done, total] = stage === 'read photos' ? [312, 600] : [1300, 3359];
     mock = { ready: { state: 'working' }, job: { ...now, step, stage, done, total } };
     await page.goto(`${at}#${step === 'prepare' ? 'read' : 'look'}/${run}`); await page.reload(); await page.waitForSelector('main .onit');
@@ -128,9 +128,14 @@ test('films pages: nothing covers anything else, at any width, size or place on 
     if (process.env.SHOTS) for (const width of [1000, 1530]) { await page.setViewportSize({ width, height: 900 }); await page.screenshot({ path: `${process.env.SHOTS}/${stage.split(' ')[0]}-${width}.png` }); }
   }
   // Lightroom's progress beside it must not look like something this step waits for.
-  mock = { ready: { state: 'working' }, job: null }; await page.goto(`${at}#look/${run}`); await page.reload(); await page.getByText('you can start this now').waitFor(); await page.getByText("this step doesn't wait for it").waitFor();
+  mock = { ready: { state: 'working' }, job: null }; await page.goto(`${at}#look/${run}`); await page.reload(); await page.getByText("This doesn't wait for it.").waitFor();
   if (process.env.SHOTS) for (const width of [390, 1000, 1382, 2200]) { await page.setViewportSize({ width, height: 900 }); await page.screenshot({ path: `${process.env.SHOTS}/look-ready-${width}.png` }); }
-  await page.setViewportSize({ width: 1530, height: 900 }); await page.getByRole('button', { name: 'Start', exact: true }).click(); await page.getByRole('button', { name: 'Go ahead' }).waitFor(); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/look-plan.png` });
+  await page.setViewportSize({ width: 1530, height: 900 }); await page.getByText('Uses your Claude plan: about').waitFor();
+  // One press starts it, with nothing to confirm. What it costs is said beside the button.
+  let runs: string[] = []; await page.route(/api\/(plan|run)$/, async (r: any) => { runs.push(`${r.request().url().split('/').at(-1)} ${r.request().postDataJSON().step}`); await r.fulfill({ json: { job: null } }); });
+  await page.getByRole('button', { name: 'Show Claude the photos' }).click(); for (let i = 0; i < 60 && !runs.length; i++) await page.waitForTimeout(50); await page.waitForTimeout(100); assert.deepEqual(runs, ['run look']);
+  // What goes to the Bin still asks first.
+  await page.goto(`${at}#reset/${run}`); await page.unroute(/api\/(plan|run)$/); await page.getByRole('button', { name: 'See what goes' }).click(); await page.getByRole('button', { name: 'Reset the trip' }).waitFor();
   // The status is always there, says what waits for each thing, and says so when nothing runs. It is on the start page too, and in a few words when the panel is hidden.
   const box = page.locator('#status'), spares = { done: 12, total: 191, bad: 0, mins: 20, state: 'working' }, still = { job: null, filming: null, copy: null };
   mock = { ...still, ready: { state: 'done', done: 410, spares: { ...spares, done: 191, state: 'done' } } }; await page.goto(`${at}#look/${run}`); await page.reload(); await box.getByText('Nothing is running.').waitFor();
@@ -154,7 +159,7 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   // Every Claude button can be pressed while something else runs. What waits is listed in turn, and one that couldn't start says why.
   const asked = [{ id: 1, step: 'look', trip: run, name: 'A trip', problem: '', about: [] }, { id: 2, step: 'gather', trip: run, name: 'A trip', problem: '', about: ['Red doors', 'Blue doors'] }, { id: 3, step: 'prepare', trip: null, name: 'One very long name for the next trip by the sea', problem: '', about: [] }, { id: 4, step: 'suggest', trip: run, name: 'A trip', problem: 'Claude has to look at the photos first.', about: [] }];
   mock = { ...still, done: { prepare: { photos: 3, shots: 3 } }, job: { ...now, trip: 900, name: 'Another trip', step: 'look', stage: 'describe every photo' } }; await page.setViewportSize({ width: 1530, height: 900 }); await page.goto(`${at}#look/${run}`); await page.reload(); await page.getByText('It will wait until Claude has looked at the photos of Another trip.').waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Start', exact: true }).isEnabled(), true); mock = { ...mock, asked };
+  assert.equal(await page.getByRole('button', { name: 'Show Claude the photos' }).isEnabled(), true); mock = { ...mock, asked };
   for (const width of [390, 1000, 1530]) { await page.setViewportSize({ width, height: 900 }); await page.goto(`${at}#look/${run}`); await page.reload(); await page.waitForSelector('main > :not(.quiet)'); await page.locator('main').getByText('This is in the queue.').waitFor(); if (width < 900) await page.locator('#unfold').click();
     await box.getByText('One very long name').waitFor(); assert.match(await box.innerText(), /Claude is looking[^]*Another trip[^]*look at your photos: waiting[^]*once Claude has looked[^]*Red doors, and 1 more[^]*2nd in line[^]*3rd in line[^]*own themes: stopped[^]*has to look at the photos first/);
     wrong.push(...(await page.evaluate(`(${CHECK})([0, 0, ${width < 900}])`) as string[]).map((f) => `asked, ${width} wide: ${f}`)); } assert.equal(wrong.join('\n'), '');
@@ -168,13 +173,13 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   } assert.equal(wrong.join('\n'), '');
 
   // Claude looks for its own themes by itself. The page says how that is going, and has a button only once it has stopped.
-  const three = (have: number, more = {}) => ({ ...still, gate: { hidden: true, revealed: false, ready: false, have, need: 3 }, search: { held: null, problem: '' }, places: [], marking: { ask: 1, enough: 0, order: [], marks: {} }, done: { prepare: { photos: 3, shots: 3 }, look: {} }, ...more }), themes = flow.getByRole('link', { name: /Themes/ }), body = page.locator('main'), own = { ...now, step: 'suggest', stage: 'check every album', early: true };
-  await page.setViewportSize({ width: 1530, height: 900 }); mock = three(2, { job: own }); await page.goto(`${at}#ideas/${run}`); await page.reload(); await body.getByText('Claude is finding its own themes').waitFor(); await flow.getByText('After set-up').waitFor(); assert.equal(await themes.count(), 0);
+  const three = (have: number, more = {}) => ({ ...still, gate: { hidden: true, revealed: false, ready: false, have, need: 3 }, search: { held: null }, costs: { look: 2, problem: '' }, places: [], marking: { ask: 1, enough: 0, order: [], marks: {} }, done: { prepare: { photos: 3, shots: 3 }, look: {} }, ...more }), themes = flow.getByRole('link', { name: /Themes/ }), body = page.locator('main'), own = { ...now, step: 'suggest', stage: 'check every album', early: true };
+  await page.setViewportSize({ width: 1530, height: 900 }); mock = three(2, { job: own }); await page.goto(`${at}#ideas/${run}`); await page.reload(); await body.getByText('Claude is hunting for its own themes').waitFor(); await flow.getByText('After set-up').waitFor(); assert.equal(await themes.count(), 0);
   assert.equal(await body.locator('progress').count(), 0); await box.locator('[data-of=behind] ~ [data-of=job].back progress').waitFor(); await box.locator('[data-of=job]').getByRole('button', { name: 'Stop' }).waitFor(); // one place for progress, under "In the background"
-  mock = three(3, { job: own }); await page.reload(); await body.getByText('They show up here').waitFor(); await themes.getByText('Claude is finding its own').waitFor(); await press(/Themes/, '#ideas');
-  mock = three(3, { job: { ...now, step: 'gather', stage: 'find photos for Red doors' }, alone: [{ trip: run, name: 'A trip' }] }); await page.reload(); await body.getByText('Claude looks for its own themes next').waitFor(); await box.getByText("Claude's own themes: waiting").waitFor(); await box.locator('[data-of=job].on').waitFor();
+  mock = three(3, { job: own }); await page.reload(); await body.getByText('They land here').waitFor(); await themes.getByText('Claude is hunting for its own').waitFor(); await press(/Themes/, '#ideas');
+  mock = three(3, { job: { ...now, step: 'gather', stage: 'find photos for Red doors' }, alone: [{ trip: run, name: 'A trip' }] }); await page.reload(); await body.getByText('Claude hunts for its own themes next').waitFor(); await box.getByText("Claude's own themes: waiting").waitFor(); await box.locator('[data-of=job].on').waitFor();
   mock = three(3, { marking: { ask: 9, enough: 8, order: [], marks: {} } }); await page.reload(); await body.getByRole('link', { name: 'mark what you like' }).waitFor();
-  mock = three(3, { search: { held: { state: 'stopped', error: 'It broke.', logs: '' }, problem: '' } }); let sent: any; await page.reload(); await body.getByText('It broke.').waitFor(); await box.locator('[data-of=held].you').waitFor(); await themes.getByText("Claude's search has stopped").waitFor();
+  mock = three(3, { search: { held: { state: 'stopped', error: 'It broke.', logs: '' } } }); let sent: any; await page.reload(); await body.getByText('It broke.').waitFor(); await box.locator('[data-of=held].you').waitFor(); await themes.getByText("Claude's search has stopped").waitFor();
   for (const width of [390, 1000, 1530]) { await page.setViewportSize({ width, height: 900 }); wrong.push(...(await page.evaluate(`(${CHECK})([0, 0])`) as string[]).map((f) => `own search, ${width} wide: ${f}`)); } assert.equal(wrong.join('\n'), '');
   await page.route(/api\/run/, async (r: any) => { sent = r.request().postDataJSON(); mock = three(3, { job: own }); await r.fulfill({ json: { job: own } }); }); await body.getByRole('button', { name: 'Carry on' }).click(); await until0(async () => sent?.step === 'suggest'); await page.unroute(/api\/run/);
   // Once they may be seen, the page leads to them, but never takes away what you are typing.
@@ -207,7 +212,7 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   await page.unrouteAll({ behavior: 'ignoreErrors' }); assert.equal(wrong.join('\n'), '');
 
   // Confirming the last place opens the next step, with one button or one at a time. Coming back to change one doesn't.
-  const asBefore = (db.prepare('SELECT stages FROM run WHERE id = ?').get(run) as { stages: string }).stages, unsure = () => db.prepare('UPDATE outing SET confirmed = 0 WHERE run_id = ?').run(run), all3 = page.getByRole('button', { name: 'Confirm all named ones' }), single = page.locator('.place').getByRole('button', { name: 'Confirm', exact: true }), marks = () => page.waitForURL((u: URL) => u.hash === `#mark/${run}`);
+  const asBefore = (db.prepare('SELECT stages FROM run WHERE id = ?').get(run) as { stages: string }).stages, unsure = () => db.prepare('UPDATE outing SET confirmed = 0 WHERE run_id = ?').run(run), all3 = page.getByRole('button', { name: 'Confirm all the named ones' }), single = page.locator('.place').getByRole('button', { name: 'Confirm', exact: true }), marks = () => page.waitForURL((u: URL) => u.hash === `#mark/${run}`);
   finishStage(db, run, 'look'); unsure(); await page.goto(`${at}#places/${run}`); await page.reload(); await all3.click(); await marks(); await page.locator('.choices').waitFor();
   await page.goBack(); await page.getByText('All confirmed.').waitFor(); await boxes.nth(0).fill('Another name'); await page.keyboard.press('Enter'); await until(() => names()[0] === 'Another name'); await page.waitForTimeout(200); assert.match(page.url(), /#places/);
   await page.locator('.place').first().getByRole('button', { name: /Confirmed/ }).click(); await single.waitFor(); await page.waitForTimeout(200); assert.match(page.url(), /#places/); await single.click(); await marks();
@@ -225,7 +230,7 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   await page.goto(`${at}#mark/${second}`); await page.reload(); await page.waitForSelector('.canvas img'); await page.keyboard.press('ArrowLeft'); const here = await page.locator('.canvas img').getAttribute('src'); await page.reload(); await page.waitForSelector('.canvas img'); assert.equal(await page.locator('.canvas img').getAttribute('src'), here);
   // Q, W and E are the buttons from left to right, and three pressed at once are three photos.
   await page.evaluate('sessionStorage.clear()'); await page.reload(); await page.waitForSelector('.canvas img'); assert.deepEqual(await page.locator('.choices button').allTextContents(), ['Yes (Q)', 'Maybe (W)', 'No (E)']);
-  await page.evaluate("for (const key of ['q', 'w', 'e']) document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))"); await page.getByText('3 of about 4 marked').or(page.getByText("You've done enough")).first().waitFor(); await page.reload(); await page.waitForSelector('main h1');
+  await page.evaluate("for (const key of ['q', 'w', 'e']) document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))"); await page.getByText('3 of about 4 marked').or(page.getByText("That's plenty")).first().waitFor(); await page.reload(); await page.waitForSelector('main h1');
   assert.deepEqual(db.prepare('SELECT mark FROM taste WHERE shot_id IN (SELECT shot_id FROM run_shot WHERE run_id = ?) ORDER BY mark').all(second).map((x: any) => x.mark), ['maybe', 'no', 'yes']);
   // The same for one photo opened large: its buttons stay put.
   await page.setViewportSize({ width: 1382, height: 900 }); await page.goto(`${at}#places/${second}`); await page.reload(); await page.locator("main .ph").first().click(); const large = () => page.evaluate("JSON.stringify([...document.querySelectorAll('#big .viewer > button')].map((x) => x.getBoundingClientRect().x))"), held = await large(); await page.keyboard.press('ArrowRight'); assert.equal(await large(), held); await page.keyboard.press('Escape');
@@ -273,7 +278,7 @@ test('themes page: Remove takes a theme off the list, and it can come back', { s
   const run = await prepare(db, log, folder, 'Another trip'), shots = runShots(db, run);
   const add = (title: string, rank: number, passed = 1) => { const id = Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?, ?, 'colour', ?, ?, ?)").run(run, title, passed, rank, JSON.stringify({ strangerSaid: [], same: `What links ${title}`, different: 'Near and far, day and night', scores: { obvious: 8, variety: 8, strength: 7, interest: 7 }, weakest: '' })).lastInsertRowid); shots.forEach((s, i) => db.prepare("INSERT INTO proposal_shot (proposal_id, shot_id, role, position) VALUES (?, ?, 'member', ?)").run(id, s.id, i)); return id; };
   const [one, two, three, four] = [add('Made-up reds', 4), add('Made-up circles', 3), add('A much longer made-up title about quiet corners and long shadows', 2), add('Made-up blur', 1, 0)];
-  finishStage(db, run, 'suggest'); const own = addTheme(db, run, 'a theme in my own words');
+  finishStage(db, run, 'suggest'); finishStage(db, run, 'reveal'); const own = addTheme(db, run, 'a theme in my own words');
   class Never extends Jobs { start(what: any) { return this.current = { ...what, folder: null, state: 'done', stage: '', done: 0, total: 0, started: new Date().toISOString(), error: '', logs: '' }; } } // nothing here may start Claude
   const server = await serve(db, log, 0, new Never(log)), browser = await chromium.launch(), page = await browser.newPage({ viewport: { width: 1530, height: 1210 } });
   t.after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
@@ -291,7 +296,7 @@ test('themes page: Remove takes a theme off the list, and it can come back', { s
   // A note typed just before goes along with it.
   await page.locator(`#a${two}`).getByRole('button', { name: 'Details' }).click(); await page.locator(`#a${two} textarea`).fill('too many circles'); await out(two).click(); await gone(two).waitFor({ state: 'attached' }); await page.waitForTimeout(300); assert.deepEqual({ ...said(two) }, { verdict: 'no', note: 'too many circles' });
   // So do your own themes and those that didn't pass. Reloading keeps them there, and each can come back.
-  await out(own).click(); await gone(own).waitFor({ state: 'attached' }); await page.getByText("Didn't pass the checks (1)").click(); await out(four).click(); await gone(four).waitFor({ state: 'attached' }); await out(three).click(); await gone(three).waitFor({ state: 'attached' });
+  await out(own).click(); await gone(own).waitFor({ state: 'attached' }); await page.getByText('Long shots (1)').click(); await out(four).click(); await gone(four).waitFor({ state: 'attached' }); await out(three).click(); await gone(three).waitFor({ state: 'attached' });
   await page.reload(); await out(one).waitFor(); assert.deepEqual(await listed(), [one]); await page.getByText('Removed (4)').click(); await gone(three).waitFor();
   for (const panel of ['on', 'off']) for (const width of [390, 1000, 1530, 2200]) {
     await page.evaluate(`localStorage.setItem('panel', '${panel}')`); await page.setViewportSize({ width, height: 1210 }); await page.reload(); await page.getByText('Removed (4)').click(); await gone(three).waitFor();
@@ -302,7 +307,7 @@ test('themes page: Remove takes a theme off the list, and it can come back', { s
   // Shortlisting keeps you on the page: the theme joins the shortlist, and the next one takes its place. The albums wait until you say you are done.
   await page.evaluate("localStorage.setItem('panel', 'on')"); await page.setViewportSize({ width: 1530, height: 1210 }); await page.reload(); await out(one).scrollIntoViewIfNeeded();
   const put = (id: number) => page.locator(`[data-list="${id}"]`), mine = page.locator('.listed li'), stages = page.locator('#side .stage'), hash = () => new URL(page.url()).hash, done = page.locator('#toalbums'), stage = () => JSON.parse((db.prepare('SELECT stages FROM run WHERE id = ?').get(run) as { stages: string }).stages);
-  assert.ok(await done.isDisabled()); assert.match(await stages.nth(2).innerText(), /After your shortlist/); const top = await spot(one);
+  assert.ok(await done.isDisabled()); assert.match(await stages.nth(2).innerText(), /After your shortlist/); await put(one).evaluate((b: any) => b.scrollIntoView({ block: 'center' })); const top = await spot(one);
   await put(one).click(); await mine.nth(0).waitFor(); assert.equal(hash(), `#themes/${run}`); assert.deepEqual(await listed(), [two]); assert.ok(Math.abs(await spot(two) - top) <= 1); assert.equal(await page.evaluate('document.activeElement.dataset.remove'), String(two));
   await put(two).click(); await mine.nth(1).waitFor(); assert.match(await stages.nth(1).innerText(), /2 shortlisted/); assert.match(await stages.nth(2).innerText(), /2 to go through next/); assert.equal(await page.locator('#side .item').count(), 0); assert.match(await page.locator('#bar').innerText(), /2 themes shortlisted/);
   await page.getByRole('button', { name: 'Undo' }).click(); await put(two).waitFor(); assert.equal(await mine.count(), 1); await put(two).click(); await mine.nth(1).waitFor();
@@ -332,7 +337,7 @@ const CHECK = `async ([size, place, over]) => {
     if (x.scrollWidth > x.clientWidth + 1 && !x.matches('select')) out.push(name(x) + ' has text cut off');
     if (r.left < 0 || r.right > innerWidth) out.push(name(x) + ' is cut off');
     if (r.top < innerHeight) for (const [px, py] of [[.5, .5], [.1, .2], [.9, .2], [.1, .8], [.9, .8]]) {
-      if (r.top + r.height * py >= innerHeight) continue; // half below the window's edge, which scrolling shows
+      if (place === 0 && x.closest('.outline') && r.top + r.height * py > innerHeight) continue; // it stays in sight only once the controls are at the top
       const hit = document.elementFromPoint(r.left + r.width * px, r.top + r.height * py);
       if (!x.contains(hit)) { out.push(name(x) + ' is covered by ' + (hit ? name(hit) : 'nothing')); break; }
     }

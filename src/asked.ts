@@ -47,8 +47,8 @@ export class AskedQueue {
   get state() { return { items: this.list(), spent: this.spent, alone: this.alone.filter((a) => this.working?.trip !== a.trip) }; }
   /** Claude's own search, when that is what runs. */
   private get working(): Job | null { const j = this.jobs.current; return this.jobs.busy && j?.early ? j : null; }
-  /** What keeps a trip's first themes from being looked for, for its page. */
-  search(run: Run): { held: Held | null; problem: string } { return { held: stagesDone(run).suggest ? null : heldAt(run), problem: stagesDone(run).suggest ? '' : planSuggest(this.db, run).problem ?? '' }; }
+  /** How a trip's first search ended, while it waits for you to carry on. */
+  search(run: Run): { held: Held | null } { return { held: stagesDone(run).suggest ? null : heldAt(run) }; }
   /** Stops Claude's own search for something that can't wait in the queue. Resolves once it has let go. Set hold first, or it starts again. */
   async makeWay(): Promise<void> { if (!this.working) return; const gone = new Promise<void>((ok) => this.halted.push(ok)); this.yield(); await gone; }
   private yield(): void { this.yielding = true; this.jobs.stop(); }
