@@ -9,6 +9,7 @@ export const config = {
   /** App data: database, small copies, Claude's replies and logs. Outside the repo and any synced folder. */
   home: process.env.ALBUMS_HOME ?? join(homedir(), 'Library', 'Application Support', 'photo-album-picker'),
   port: Number(process.env.ALBUMS_PORT ?? 4850),
+  updateGapMs: 600_000, // while Lightroom works, an update restarts the pages this long after the last start at the earliest
   claudeBin: process.env.ALBUMS_CLAUDE_BIN ?? 'claude',
 
   prepare: {
