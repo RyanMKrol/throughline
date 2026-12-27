@@ -10,10 +10,10 @@ import { importAnswers, readAnswers } from './import.ts';
 import { Jobs } from './jobs.ts';
 import { Log } from './log.ts';
 import { n, next, planCopies, planFilmPreviews, planGather, planLook, planPrepare, planReady, planSteer, planSuggest } from './plans.ts';
-import { planReset, resetTrip } from './reset.ts';
+import { clearForgotten, planReset, resetTrip } from './reset.ts';
 import { serve } from './server.ts';
 import { wholeLooks } from './previews.ts';
-import { films } from './stages/films.ts';
+import { films, inUse, leftovers, tidy } from './stages/films.ts';
 import { ready } from './stages/ready.ts';
 import { gather } from './stages/gather.ts';
 import { look } from './stages/look.ts';
@@ -37,10 +37,11 @@ const HELP = `Finds Instagram album ideas in a folder of holiday photos.
   export                    Copy the photos you chose for each album into folders, with film and edit notes.
   finish                    Move the trip's originals to the Bin. Your decisions and a picture of every photo are kept.
   reset                     Forget a trip, so you can start it again. The originals stay, and a copy of the rest goes to the Bin.
+  tidy                      Clear what a stopped job left in the previews catalog in Lightroom Classic. Your own catalog isn't touched.
   status                    Show each trip and what to do next.
   import <file>             Load marks and places you already gave, matched by file name.
 
-  prepare, look, suggest, gather, steer, ready, films, export, finish, reset and import only show their plan until you add --go.
+  prepare, look, suggest, gather, steer, ready, films, export, finish, reset, tidy and import only show their plan until you add --go.
 
   --go           do it
   --trip <name>  which trip (default: the newest; reset always needs it)
@@ -101,9 +102,16 @@ async function main(): Promise<void> {
     for (const { name } of runs) { const r = getRun(db, name), done = stagesDone(r), shots = runShots(db, r.id); say(`${r.name}: ${n(shots.length, 'photo')} after grouping, ${shots.filter((s) => s.mark).length} marked`, `  finished: ${Object.entries(done).filter(([k]) => k !== 'held').map(([k, v]) => `${k} (${v.at.slice(0, 16).replace('T', ' ')} UTC)`).join(', ') || 'nothing yet'}`, `  next: ${next(db, r).command}`); }
     return say(`Data: ${config.home}`, `Logs: ${paths.logs()}`);
   }
-  if (!['serve', 'look', 'suggest', 'gather', 'steer', 'films', 'ready', 'export', 'finish', 'reset', 'import'].includes(command)) throw new Error(`There is no command called "${command}". Run it with --help to see them all.`);
+  if (!['serve', 'look', 'suggest', 'gather', 'steer', 'films', 'ready', 'export', 'finish', 'reset', 'tidy', 'import'].includes(command)) throw new Error(`There is no command called "${command}". Run it with --help to see them all.`);
+  if (command === 'tidy') {
+    if (!leftovers()) return say('Nothing is left in Lightroom.');
+    if (!o.go) return plan('Would take the copies a stopped job left out of the previews catalog, and delete them. Lightroom Classic opens in the background if it is closed.');
+    if (inUse()) return say('Lightroom is busy with a job, which clears them when it ends.');
+    return logged('tidy', (log) => tidy(log));
+  }
   if (command === 'serve') {
-    const log = new Log('serve'), jobs = new Jobs(log), copying = new Jobs(log), lightroom = new Jobs(log), seen = { change: 0 }, server = await serve(db, log, config.port, jobs, seen, copying, lightroom);
+    const log = new Log('serve'); await clearForgotten(db).catch((e: Error) => log.event('not-cleared', { why: e.message }));
+    const jobs = new Jobs(log), copying = new Jobs(log), lightroom = new Jobs(log), seen = { change: 0 }, server = await serve(db, log, config.port, jobs, seen, copying, lightroom);
     say('', `Open http://localhost:${(server.address() as { port: number }).port}`, 'Press Ctrl+C to stop.', `Logs: ${log.dir}`);
     for (const s of ['SIGINT', 'SIGTERM'] as const) process.once(s, () => { log.end('stopped'); process.exit(0); });
     // Background work can take hours and carries on after a restart, so an update doesn't wait for it.

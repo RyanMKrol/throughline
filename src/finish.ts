@@ -1,12 +1,12 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readdir, realpath, rm, stat } from 'node:fs/promises';
+import { readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 import { config, paths } from './config.ts';
 import { finishStage, getRun, stagesDone, type Db, type Run } from './db.ts';
 import { copiedOut, exportHome, planExport } from './export.ts';
-import { fingerprint, previewPath } from './images.ts';
+import { clearCopies, fingerprint, previewPath } from './images.ts';
 import type { Log } from './log.ts';
 import { gb, n, type Plan } from './plans.ts';
 import { Refused } from './refused.ts';
@@ -92,7 +92,9 @@ export async function finishTrip(db: Db, log: Log, runId: number, albumsToo: boo
   // The small raw copies are of no use without the originals' trip, and Lightroom's own catalog must not keep any of them.
   await log.stage('clear what was ready for films', () => forget(db, log, p.photos));
   // Page-sized copies are made again whenever a page needs them.
-  await log.stage('clear small copies', async () => { const mine = new Set(p.photos); for (const f of await readdir(paths.copies()).catch(() => [])) if (mine.has(f.split('-')[0])) await rm(join(paths.copies(), f), { force: true }); });
+  await log.stage('clear small copies', () => clearCopies(new Set(p.photos)));
+  // One that stopped would wait for you for ever: without the originals it can't be made.
+  db.prepare('DELETE FROM film_queue WHERE proposal_id IN (SELECT id FROM proposal WHERE run_id = ?)').run(runId);
   finishStage(db, runId, 'finish', { files: sure.length, bytes: sure.reduce((s, f) => s + f.bytes, 0), left: p.others.length, albums: albumsToo ? p.albums.length : 0 });
   log.event('finished-trip', { files: sure.length, left: p.others.length });
 }

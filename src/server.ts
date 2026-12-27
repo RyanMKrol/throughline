@@ -24,6 +24,7 @@ import { FilmQueue } from './queue.ts';
 import { planReset } from './reset.ts';
 import { Preparer, readySecs } from './ready.ts';
 import { when } from './stages/look.ts';
+import { Tidier } from './tidy.ts';
 import { pageVersion } from './update.ts';
 
 const FILES: Record<string, [string, string]> = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'], '/headline.woff2': ['headline.woff2', 'font/woff2'] };
@@ -34,7 +35,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
   // Lightroom's work and Claude's use nothing of each other's, so they run side by side.
   // Copying an album out is quick and only reads the originals, so it has a place of its own and never waits for Lightroom or Claude.
   const names = new Gazetteer(log);
-  const queue = new FilmQueue(db, lightroom), preparer = new Preparer(db, lightroom, queue), early = new Early(db, lightroom, queue, preparer);
+  const queue = new FilmQueue(db, lightroom), preparer = new Preparer(db, lightroom, queue), early = new Early(db, lightroom, queue, preparer), tidier = new Tidier(lightroom);
   // What you asked for in Claude's lane while it was busy. Picking or writing a theme, or giving a direction, asks for its photos or themes too.
   const asked = new AskedQueue(db, jobs, lightroom, copying, preparer, early);
   const wake = () => void asked.next().catch((e: Error) => log.event('page-error', { url: 'what waits for Claude', error: e.message }));
@@ -62,11 +63,12 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
   }
   /** A page may still ask about a trip that has just been reset. */
   const known = (trip: string | null) => (trip && db.prepare('SELECT 1 FROM run WHERE id = ?').get(Number(trip)) ? Number(trip) : undefined);
-  const background = preparer.wake = () => { early.next(); preparer.next(); };
-  lightroom.onEnd = (job) => { queue.ended(job); preparer.ended(job); early.ended(job); early.shortlists(); queue.next(); background(); wake(); over(lightroom); };
+  const background = preparer.wake = () => { early.next(); preparer.next(); tidier.next(); };
+  lightroom.onEnd = (job) => { tidier.ended(job); queue.ended(job); preparer.ended(job); early.ended(job); early.shortlists(); queue.next(); background(); wake(); over(lightroom); };
   copying.onEnd = () => wake();
   jobs.onEnd = (job) => {
     if (job.step === 'reset') leaving = null;
+    if (['finish', 'reset'].includes(job.step) && job.state === 'done') tidier.owe();
     if (['prepare', 'finish', 'reset'].includes(job.step) && leaving === null) { preparer.hold = null; background(); }
     // As soon as a trip's photos are read, Lightroom starts on them in the background.
     if (job.step === 'prepare' && job.state === 'done') { const run = getRun(db, job.trip === null ? job.name : String(job.trip)); if (isSetUp()) preparer.set(run.id, true); }
@@ -76,7 +78,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
   /** How many seconds Lightroom takes for a film on one photo, and to get a photo ready. */
   const secs = () => ({ picture: Number((db.prepare("SELECT value FROM meta WHERE key = 'film-secs'").get() as { value: string } | undefined)?.value ?? 0.63), photo: readySecs(db) });
   /** Lightroom's part of what the pages show: film previews being made, what waits, and the photos being got ready. */
-  const films = (trip?: number) => ({ filming: lightroom.current?.step === 'films' ? lightroom.current : null, queue: { ...queue.state, early: early.state, ready: preparer.state(trip), asked: asked.state, secs: secs(), looks: looksFound(db).length } });
+  const films = (trip?: number) => ({ filming: lightroom.current?.step === 'films' ? lightroom.current : null, queue: { ...queue.state, early: early.state, ready: preparer.state(trip), asked: asked.state, tidying: tidier.working, secs: secs(), looks: looksFound(db).length } });
   const server = createServer(async (req, res) => {
     const send = (code: number, body: unknown) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
     try {
