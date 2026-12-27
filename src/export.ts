@@ -11,7 +11,7 @@ import { crop, cropWords, SHAPES, type Shape } from './shape.ts';
 import type { Detail } from './stages/suggest.ts';
 
 export const exportHome = (run: Run) => join(homedir(), 'Pictures', 'Photo albums', safe(run.name));
-const safe = (s: string) => s.normalize('NFC').replace(/[/\\:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 80) || 'album';
+export const safe = (s: string) => s.normalize('NFC').replace(/[/\\:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 80) || 'album';
 
 interface Item { shot: number; photo: string; name: string; ratio: number; at: number; files: { path: string; fingerprint: string; bytes: number; to: string }[] }
 export interface AlbumPlan { id: number; title: string; film: string; shape: Shape; crops: string; upload: boolean; dir: string; items: Item[]; detail: Detail; problems: string[]; bytes: number }

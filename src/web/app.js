@@ -88,7 +88,7 @@ async function post(what, body) {
 }
 
 // ---- running a step ----
-const DOING = { prepare: 'Reading the photos', look: 'Claude is looking', suggest: 'Finding albums', gather: 'Finding photos', steer: 'Finding more themes', films: 'Making film previews', finish: 'Finishing the trip' };
+const DOING = { prepare: 'Reading the photos', look: 'Claude is looking', suggest: 'Finding albums', gather: 'Finding photos', steer: 'Finding more themes', films: 'Making film previews', finish: 'Finishing the trip', reset: 'Resetting the trip' };
 const running = () => job?.state === 'running';
 const copying = () => copy?.state === 'running';
 const live = (j) => j?.state === 'running', making_ = () => live(filming), readying = () => [queue.ready?.state, queue.ready?.spares?.state].some((s) => s === 'working' || s === 'waiting') || !!queue.ready?.other || ahead().items.length > 0 && !ahead().problem;
@@ -122,8 +122,17 @@ function ended(over) {
     // A new trip only has a page once its photos are read.
     const made = over.step === 'prepare' && over.trip === null && T.trips.find((t) => t.name === over.name);
     if (made && where().page === 'trips') location.hash = link('home', made.id);
-    toast(`${over.title ?? over.name}: ${{ prepare: 'the photos are ready.', look: 'Claude has looked at every photo.', suggest: S?.gate?.hidden ? "Claude's themes are ready. Write your own to see them." : 'your album ideas are ready.', gather: 'Claude has found the photos that fit.', steer: 'Claude has finished looking.', films: over.kind === 'whole' ? 'the whole album is ready in your films.' : 'your film previews are ready.', finish: 'the originals are in the Bin. Everything else is kept.' }[over.step]}`);
+    toast(`${over.title ?? over.name}: ${{ prepare: 'the photos are ready.', look: 'Claude has looked at every photo.', suggest: S?.gate?.hidden ? "Claude's themes are ready. Write your own to see them." : 'your album ideas are ready.', gather: 'Claude has found the photos that fit.', steer: 'Claude has finished looking.', films: over.kind === 'whole' ? 'the whole album is ready in your films.' : 'your film previews are ready.', finish: 'the originals are in the Bin. Everything else is kept.', reset: 'it is cleared. Your photos were not touched.' }[over.step]}`);
+    if (over.step === 'reset') startAgain(over.trip);
   }
+}
+let before = null; // the trip being reset: { trip, folder, name, again }
+/** Once a trip is cleared, its folder and name are filled in on the first page, so reading it again is one press. */
+async function startAgain(trip) {
+  if (S?.trip?.id === trip) S = null;
+  const b = before; before = null;
+  if (b?.trip !== trip || !b.again || fresh || where().page !== 'trips') return;
+  const p = await post('folder', { folder: b.folder }); if (p) { fresh = { ...p, name: b.name }; draw(); }
 }
 /** Shows how far things are, in place, so nothing you are pointing at is taken away. */
 function tick() {
@@ -142,7 +151,7 @@ function sync(old, now) {
   const fresh = [...now.childNodes]; [...old.childNodes].forEach((x, i) => sync(x, fresh[i]));
 }
 /** The stages that count things you know, and what those are. The rest count batches or comparisons, which look like a wrong number of photos, so they show a percentage. */
-const COUNTS = { 'read photos': 'photos', 'get the photos ready': 'photos', 'put the films on the photos': 'pictures', 'check every original': 'files', 'move to the Bin': 'files' };
+const COUNTS = { 'read photos': 'photos', 'get the photos ready': 'photos', 'put the films on the photos': 'pictures', 'check every original': 'files', 'move to the Bin': 'files' }, ALONE = ['finish', 'reset']; // those two never wait in the queue
 /** Comparing films counts films, because every film is on the same few photos: "470 of 578 pictures" was read as a number of photos. */
 const howFar = (j, short) => (!j.total ? '' : j.stage === 'put the films on the photos' && j.kind !== 'whole' ? `${j.done} of ${count(j.total, 'film')}${j.photos && !short ? `, on ${count(j.photos, 'photo')}` : ''}` : j.stage === 'put the films on the photos' && j.photos && !short ? `${j.done} of ${count(j.total, 'picture')}, ${count(j.photos, 'photo')} in ${count(j.films, 'film')}` : COUNTS[j.stage] ? `${j.done} of ${j.total} ${COUNTS[j.stage]}` : `${Math.floor((100 * j.done) / j.total)}%`);
 /** What a stage does, as the pages say it. Reading finds the groups of near-identical photos, and Claude later picks one from each, so the two must not sound alike. */
@@ -219,7 +228,7 @@ function trips() {
   const mine = job && job.step === 'prepare' && job.trip === null, making = mine && running();
   show(h('h1', {}, 'Your trips'), statusBox(),
     T.trips.length ? h('ul', { className: 'trips' }, T.trips.map((t) => h('li', {}, h('a', { href: link('home', t.id) },
-      h('span', { className: 'covers' }, t.covers.map((s) => h('img', { src: `/photo/${s}/360`, alt: '', loading: 'lazy' }))),
+      h('span', { className: 'covers' }, t.covers.map((s) => h('img', { src: frameSrc(s, 360), alt: '', loading: 'lazy' }))),
       h('span', { className: 'what' }, h('strong', {}, t.name), h('span', { className: 'small quiet' }, [days(t), count(t.photos, 'photo'), t.picked && `${count(t.picked, 'album')} picked`].filter(Boolean).join(' · ')),
         h('span', { className: 'small' }, running() && job.trip === t.id ? `${DOING[job.step]}…` : t.finished ? 'Finished' : `Next: ${t.next}`))))))
       : !making && h('p', { className: 'quiet' }, 'None yet. Start with a folder of photos from one trip.'),
@@ -254,7 +263,7 @@ const WAITS = { prepare: 'Reading the photos', look: "Claude's look at your phot
 function onceDone() {
   if (job.trip === null) return `the photos of ${job.name} have been read`;
   const here = where().page !== 'trips' && job.trip === S.trip.id, of = here ? '' : ` for ${job.name}`;
-  return { prepare: `the photos${here ? '' : ` of ${job.name}`} have been read`, look: `Claude has looked at the photos${here ? '' : ` of ${job.name}`}`, suggest: `Claude has found themes${of}`, gather: here ? 'Claude has found photos for your themes' : `Claude has found photos${of}`, steer: `Claude has found the themes you asked for${here ? '' : ` in ${job.name}`}`, finish: `${job.name} is finished` }[job.step];
+  return { prepare: `the photos${here ? '' : ` of ${job.name}`} have been read`, look: `Claude has looked at the photos${here ? '' : ` of ${job.name}`}`, suggest: `Claude has found themes${of}`, gather: here ? 'Claude has found photos for your themes' : `Claude has found photos${of}`, steer: `Claude has found the themes you asked for${here ? '' : ` in ${job.name}`}`, finish: `${job.name} is finished`, reset: `${job.name} is cleared` }[job.step];
 }
 const waitingWords = (q) => { const before = q ? asked().filter((x) => !x.problem && x.id < q.id).length : asked().filter((x) => !x.problem).length;
   return q?.problem ? '' : running() ? (before ? `${nth(before + 1)} in line. It starts by itself.` : `It starts by itself once ${onceDone()}.`) : q?.step === 'prepare' ? 'It starts by itself once the copying or film previews that use its photos have finished.' : queue.asked?.spent ? "Your Claude plan's allowance is used up for now. Start it once that resets." : 'It is about to start.'; };
@@ -262,14 +271,14 @@ const changeAsked = (body) => post('asked', { ...body, ...ofTrip(null) }).then((
 const waitingButtons = (q, look) => [!running() && (q.problem || q.step !== 'prepare') && h('button', { className: look, onclick: () => changeAsked({ start: q.id }) }, q.problem ? 'Try again' : 'Start now'), h('button', { className: look, onclick: () => changeAsked({ remove: q.id }) }, 'Take out')];
 /** Its button, then what it would do, then how far it is, then how it ended. */
 function runner(step, label, { wait = '', look = 'main', okay = 'Go ahead', ticks, ready = () => true, more } = {}) {
-  const here = job?.trip === S.trip.id && job.step === step, plan = asking?.step === step && asking, later = running() && step !== 'finish' && !(job.trip === S.trip.id && job.step === 'finish'), held = running() && !later, q = waitsHere(step);
+  const here = job?.trip === S.trip.id && job.step === step, plan = asking?.step === step && asking, ours = running() && job.trip === S.trip.id, later = running() && !ALONE.includes(step) && !(ours && ALONE.includes(job.step)), held = running() && !later && !(step === 'reset' && ours && job.step !== 'finish'), q = waitsHere(step);
   if (here && running()) return progress();
   if (q) return h('div', { className: 'found' }, h('p', { className: q.problem ? 'warn' : '' }, q.problem || `This is in the queue. ${waitingWords(q)}`), h('div', { className: 'row' }, waitingButtons(q)));
   return h('div', { className: 'runner' }, here && failed() && !plan && ending(),
     plan ? h('div', { className: 'found' }, plan.lines.map((l) => h('p', { className: 'lines' }, l)), later && !plan.problem && h('p', { className: 'lines' }, waitingWords()), plan.problem ? h('p', { className: 'warn' }, plan.problem) : ticks?.(plan),
-      h('div', { className: 'row' }, !plan.problem && h('button', { className: 'main', disabled: !ready(plan) || held, onclick: () => start(step, more?.(plan)) }, later ? 'Add to the queue' : okay), h('button', { onclick: () => { asking = null; draw(); } }, plan.problem ? 'Close' : 'Cancel')))
+      h('div', { className: 'row' }, !plan.problem && h('button', { className: 'main', disabled: !ready(plan) || held, onclick: async (e) => { const b = e.currentTarget; b.disabled = true; if (step === 'reset') before = { trip: S.trip.id, folder: S.trip.folder, name: S.trip.name, again: plan.again }; if (!await start(step, more?.(plan))) b.disabled = false; } }, later ? 'Add to the queue' : okay), h('button', { onclick: () => { asking = null; draw(); } }, plan.problem ? 'Close' : 'Cancel')))
       : h('div', { className: 'row' }, h('button', { className: look, disabled: held || !!wait, onclick: () => ask(step) }, here && failed() ? 'Try again' : label),
-        (wait || running()) && h('span', { className: 'small quiet' }, wait || (later ? (asked().length ? 'It will wait for its turn.' : `It will wait until ${onceDone()}.`) : `You can start this once ${job.title ?? job.name} has finished: ${DOING[job.step].toLowerCase().replace('claude', 'Claude')}.`))));
+        (wait || later || held) && h('span', { className: 'small quiet' }, wait || (later ? (asked().length ? 'It will wait for its turn.' : `It will wait until ${onceDone()}.`) : `You can start this once ${job.title ?? job.name} has finished: ${DOING[job.step].toLowerCase().replace('claude', 'Claude')}.`))));
 }
 
 // ---- set-up: once per trip ----
@@ -317,6 +326,14 @@ function finishPage() {
     !d && never.length > 0 && h('div', { className: 'found' }, h('p', {}, h('strong', {}, `${count(never.length, 'album')} not copied. `), `You didn't choose ${never.length === 1 ? 'it' : 'them'} to upload. That is fine, and you can still finish. But once the originals are gone, ${never.length === 1 ? 'it' : 'they'} can't be copied any more.`), names(never, () => link('upload'))),
     !d && runner('finish', 'See what goes', { look: left.length ? '' : 'main', okay: 'Move to the Bin', ready: (plan) => !!plan.sure, more: (plan) => ({ sure: true, albumsToo: !!plan.albumsToo }),
       ticks: (plan) => [checkbox('sure', 'The albums I want are in Lightroom, and the originals are safe somewhere else, such as Photos.'), plan.albums > 0 && checkbox('albumsToo', `Move the ${count(plan.albums, 'copied album folder')} to the Bin too. Only do this once Lightroom has finished uploading them.`)] }));
+}
+
+// ---- reset ----
+function resetPage() {
+  const busy = (j) => live(j) && j.trip === S.trip.id && j.step !== 'reset', now = [job, filming].filter(busy), waits = [...asked(), ...queue.items].some((q) => q.trip === S.trip.id);
+  show(h('h1', {}, 'Reset the trip'), h('p', {}, 'This clears the trip away, so you can start again from its photos or leave it at that. Your photos stay where they are.'),
+    (now.length > 0 || waits) && h('p', {}, now.length ? `${now.map(titleOf).join(' and ')} is running for this trip. It is stopped first, and anything that waits is taken out.` : 'What waits in the queue for this trip is taken out first.'),
+    runner('reset', 'See what goes', { okay: 'Reset the trip', more: (plan) => ({ albumsToo: !!plan.albumsToo }), ticks: (plan) => plan.albums > 0 && checkbox('albumsToo', `Move ${plan.albums === 1 ? 'the copied album folder' : `the ${plan.albums} copied album folders`} to the Bin too. Leave this off if you still need ${plan.albums === 1 ? 'it' : 'them'} for Lightroom.`) }));
 }
 
 // ---- places ----
@@ -1079,7 +1096,7 @@ async function verdict(p, v, note) {
 }
 
 // ---- frame ----
-const PAGES = { trips: ['Your trips', trips], home: ['Trip', null], albums: ['Trip', null], setup: ['Set-up', null], read: ['Set-up', readPage], look: ['Set-up', lookPage], places: ['Places', places], mark: ['Mark', marking], ideas: ['Your ideas', ownFirst], themes: ['Themes', themes], album: ['Choose photos', albumPage], films: ['Compare films', filmsPage], shortlist: ['Shortlist', shortlistPage], whole: ['Whole album', wholePage], upload: ['Choose what to upload', uploadPage], finish: ['Finish', finishPage] };
+const PAGES = { trips: ['Your trips', trips], home: ['Trip', null], albums: ['Trip', null], setup: ['Set-up', null], read: ['Set-up', readPage], look: ['Set-up', lookPage], places: ['Places', places], mark: ['Mark', marking], ideas: ['Your ideas', ownFirst], themes: ['Themes', themes], album: ['Choose photos', albumPage], films: ['Compare films', filmsPage], shortlist: ['Shortlist', shortlistPage], whole: ['Whole album', wholePage], upload: ['Choose what to upload', uploadPage], finish: ['Finish', finishPage], reset: ['Reset', resetPage] };
 const SETUP = ['read', 'look', 'places', 'mark', 'ideas'], ALBUM = { album: 1, films: 2, shortlist: 2, whole: 3 };
 /** Where a trip opens: set-up until that is done, then the first album that waits for you. */
 function landing(page) {
@@ -1130,11 +1147,11 @@ function waitsFor(j) {
   if (j.step === 'gather') return "Only this theme's photos wait for it.";
   if (j.step === 'steer') return 'Only the new themes wait for this.';
   if (j.step === 'films') return j.kind === 'whole' ? 'Only the whole-album pictures of this album wait for it.' : "Only this album's film previews wait for it.";
-  if (j.step === 'finish') return 'Leave the rest of this trip until this has finished.';
+  if (ALONE.includes(j.step)) return 'Leave the rest of this trip until this has finished.';
   return 'Nothing waits for this.';
 }
-const carryOn = (j) => (['prepare', 'finish', 'export'].includes(j.step) ? '' : j.step === 'look' && !(where().page !== 'trips' && S.done.look) ? 'You can already mark photos.' : j.step === 'suggest' ? 'You can mark photos and write your own.' : 'You can carry on with everything else.');
-const toJob = (j) => (j.step === 'films' ? toFilms(j) : j.step === 'export' ? link('upload', j.trip) : j.trip === null ? '#trips' : link({ prepare: 'read', look: 'look', suggest: 'ideas', finish: 'finish' }[j.step] ?? 'themes', j.trip));
+const carryOn = (j) => (['prepare', 'finish', 'reset', 'export'].includes(j.step) ? '' : j.step === 'look' && !(where().page !== 'trips' && S.done.look) ? 'You can already mark photos.' : j.step === 'suggest' ? 'You can mark photos and write your own.' : 'You can carry on with everything else.');
+const toJob = (j) => (j.step === 'films' ? toFilms(j) : j.step === 'export' ? link('upload', j.trip) : j.trip === null ? '#trips' : link({ prepare: 'read', look: 'look', suggest: 'ideas', finish: 'finish', reset: 'reset' }[j.step] ?? 'themes', j.trip));
 /** One thing in the status: what it is, what it is for, how far, and what waits for it. `more` is left out when there are several things to show. */
 const entry = (of, kind, title, { about, bar, far, say, more, warn, actions = [] }) => h('div', { className: `entry ${kind}`, 'data-of': of }, h('strong', {}, title), about, bar && h('progress', { ...(bar.total ? { max: bar.total, value: bar.done } : {}), 'aria-label': title }), far && h('p', { className: 'small far' }, far),
   actions.filter(Boolean).length > 0 && h('div', { className: 'acts' }, actions), warn && h('p', { className: 'small warn' }, warn), say && h('p', { className: 'small' }, say, more && h('span', { className: 'more' }, ` ${more}`)));
@@ -1224,7 +1241,7 @@ function panel(page) {
   document.body.classList.toggle('panelled', !box.hidden);
   if (box.hidden) return box.replaceChildren();
   box.setAttribute('aria-label', 'This trip');
-  box.replaceChildren(h('div', { className: 'who' }, h('div', {}, h('h2', {}, S.trip.name), h('a', { href: '#trips', className: 'soft' }, 'All trips')), h('button', { id: 'fold', className: 'small', onclick: () => fold(true) }, 'Hide')), tripFlow(page), statusBox());
+  box.replaceChildren(h('div', { className: 'who' }, h('div', {}, h('h2', {}, S.trip.name), h('p', { className: 'leave' }, h('a', { href: '#trips', className: 'soft' }, 'All trips'), h('a', { href: link('reset'), className: 'soft', 'aria-current': page === 'reset' ? 'page' : null }, 'Reset this trip'))), h('button', { id: 'fold', className: 'small', onclick: () => fold(true) }, 'Hide')), tripFlow(page), statusBox());
   spots().forEach((x, i) => { if (x) x.scrollTop = at[i]; });
   // On a new page, where you are has to be in view, also far down a long list of albums.
   if (panel.at !== location.hash) { panel.at = location.hash; [...box.querySelectorAll('.flow [aria-current]')].at(-1)?.scrollIntoView({ block: 'nearest', behavior: 'instant' }); }

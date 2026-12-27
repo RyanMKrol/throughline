@@ -41,7 +41,7 @@ async function originals(db: Db, run: Run): Promise<{ files: File[]; others: str
 /** The folder can go as one thing when nothing else is in it, unless it is a place macOS or you need. */
 const wholeFolder = (folder: string, others: string[]) => !others.length && ![homedir(), ...['Desktop', 'Documents', 'Downloads', 'Pictures'].map((d) => join(homedir(), d))].includes(folder) && folder.split(sep).filter(Boolean).length > 1;
 
-const size = async (files: string[]) => (await Promise.all(files.map((f) => stat(f).then((s) => s.size, () => 0)))).reduce((a, b) => a + b, 0);
+export const size = async (files: string[]) => (await Promise.all(files.map((f) => stat(f).then((s) => s.size, () => 0)))).reduce((a, b) => a + b, 0);
 
 /** What the archive holds: everything you and Claude decided, and a picture of every photo. It is the data folder itself, so nothing is copied. */
 async function kept(db: Db, run: Run) {

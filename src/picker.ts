@@ -1,5 +1,5 @@
 import { config } from './config.ts';
-import { runShots, type Db, type Shot } from './db.ts';
+import { runShots, usedId, type Db, type Shot } from './db.ts';
 import { filmState, looksFound, readyIn, wholeLooks, wholeState } from './previews.ts';
 import { Refused } from './refused.ts';
 import { when } from './stages/look.ts';
@@ -65,7 +65,7 @@ function change(db: Db, a: Exclude<Action, { do: 'undo' }>): string {
     if (!p) throw new Refused('That suggestion no longer exists.');
     if (db.prepare('SELECT 1 FROM album WHERE proposal_id = ?').get(p.id)) throw new Refused('You already picked this theme.');
     // It starts empty, with no film: Claude's examples are ideas, and only you choose its photos.
-    db.prepare('INSERT INTO album (proposal_id, title, film) VALUES (?,?,?)').run(p.id, p.title, '');
+    db.prepare('INSERT INTO album (id, proposal_id, title, film) VALUES (?,?,?,?)').run(usedId(db, 'album') + 1, p.id, p.title, '');
     return `picking ${p.title}`;
   }
   const get = (id: number) => { const x = db.prepare('SELECT * FROM album WHERE id = ?').get(id) as AlbumRow | undefined; if (!x) throw new Refused('That album is no longer picked.'); return x; };

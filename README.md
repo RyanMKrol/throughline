@@ -25,6 +25,8 @@ It's also meant to be inspiration, not autopilot. Claude suggests themes and gat
 9. **Lets you choose what to upload.** An album is finished once it has a film. Then you see all your finished albums together, each in its own film, and choose the ones you want to upload. One button copies those to folders: numbered copies of the originals, with a contact sheet and a short recipe of the film and fixes. The copies are whole, and the contact sheet and recipe show the crop you chose for each photo. The editing is yours to do. The others stay as they are, and you can choose them later.
 10. **Finishes.** Once the albums you chose are in Lightroom, the last step moves the trip's originals to the Bin, where you can still put them back. It needs you to have them somewhere else, such as Photos. It checks that every album you chose to upload was copied, lists the ones you didn't choose, and leaves any file it didn't read. Your marks, themes, notes and film previews stay, with a 1620 pixel picture of every photo, so new trips go on learning from this one.
 
+To start a trip again, press "Reset this trip" under its name in the panel. It shows what goes before anything happens. Then it stops whatever runs or waits for that trip, and clears its marks, themes, albums, notes and pictures. Your originals and your other trips are left alone, and folders of copied albums stay unless you tick a box. The first page then has the folder and name filled in, so reading the photos again is one press. A copy of what was cleared goes to the Bin. There is no Undo button, but the trip can be put back from that copy by hand.
+
 ## What you need
 
 | | |
@@ -101,6 +103,7 @@ Each command shows its plan and changes nothing until you add `--go`. If one sto
 | `npm run albums -- films --album <name> --whole --go` | The same for the whole album, in the films on your shortlist and the one you chose. |
 | `npm run albums -- export --go` | Makes a folder per album in `~/Pictures/Photo albums`. Add `--album <name>` for only one. |
 | `npm run albums -- finish --go --sure` | Moves the trip's originals to the Bin. |
+| `npm run albums -- reset --trip <name> --go` | Forgets a trip, so you can start it again. The originals stay. Stop anything running for it first: only the page does that for you. |
 | `npm run albums -- status` | Says where each trip is and what to do next. |
 
 Every run keeps its logs in the data folder, under `logs`: `run.log` is what the screen showed, and `journal.jsonl` has one line per event. Claude's raw replies, which describe your photos, are in `claude-calls` next to it.

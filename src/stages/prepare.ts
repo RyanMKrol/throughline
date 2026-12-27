@@ -2,7 +2,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { config } from '../config.ts';
-import { finishStage, stagesDone, type Db, type Facts, type Run } from '../db.ts';
+import { finishStage, stagesDone, usedId, type Db, type Facts, type Run } from '../db.ts';
 import { bestBySharpness, groupPhotos } from '../group.ts';
 import { fingerprint, HEIC, isCloudOnly, isPhoto, PLAIN, preparePhoto, previewPath, RAW } from '../images.ts';
 import { pool, type Log } from '../log.ts';
@@ -72,7 +72,7 @@ export async function prepare(db: Db, log: Log, folder: string, name: string): P
 
   const runId = db.transaction(() => {
     const old = db.prepare('SELECT id FROM run WHERE name = ?').get(name) as { id: number } | undefined;
-    const id = old?.id ?? Number(db.prepare('INSERT INTO run (name, folder) VALUES (?, ?)').run(name, resolve(folder)).lastInsertRowid);
+    const id = old?.id ?? Number(db.prepare('INSERT INTO run (id, name, folder) VALUES (?, ?, ?)').run(usedId(db, 'run') + 1, name, resolve(folder)).lastInsertRowid);
     db.prepare('DELETE FROM run_shot WHERE run_id = ?').run(id);
     let position = 0; const seen = new Set<number>();
     for (const g of groups) {

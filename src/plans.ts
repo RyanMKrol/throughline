@@ -16,7 +16,7 @@ import { placeGroups } from './stages/suggest.ts';
 
 /** What each step would do, in words. Terminal and the pages show the same plan before anything runs. */
 export interface Plan { lines: string[]; problem?: string }
-export const STEPS = ['prepare', 'look', 'suggest', 'gather', 'steer', 'films', 'ready', 'export', 'finish'] as const;
+export const STEPS = ['prepare', 'look', 'suggest', 'gather', 'steer', 'films', 'ready', 'export', 'finish', 'reset'] as const;
 export type Step = (typeof STEPS)[number];
 
 export const n = (x: number, one: string, many = `${one}s`) => `${x.toLocaleString('en-GB')} ${x === 1 ? one : many}`;

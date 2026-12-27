@@ -54,10 +54,17 @@ export const otherMarks = (db: Db, runId: number, limit: number): Shot[] =>
 
 export function getRun(db: Db, which?: string): Run {
   const row = (which
-    ? db.prepare('SELECT * FROM run WHERE name = ? OR CAST(id AS TEXT) = ? ORDER BY id DESC').get(which, which)
+    ? db.prepare('SELECT * FROM run WHERE name = ? OR CAST(id AS TEXT) = ? ORDER BY CAST(id AS TEXT) = ? DESC, id DESC').get(which, which, which)
     : db.prepare('SELECT * FROM run ORDER BY id DESC').get()) as Run | undefined;
   if (!row) throw new Error(which ? `No trip called "${which}". Run "status" to see them.` : 'No trips yet. Start with: npm run albums -- prepare <folder> --go');
   return row;
+}
+
+/** The highest number a trip or album has had. Resetting a trip frees its numbers, and a new one with an old number would be taken for it, by an open page or a copied folder. */
+export function usedId(db: Db, table: 'run' | 'album'): number {
+  const key = `used-${table}`, { n } = db.prepare(`SELECT MAX(COALESCE((SELECT MAX(id) FROM ${table}), 0), COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = ?), 0)) n`).get(key) as { n: number };
+  db.prepare('INSERT INTO meta (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(n));
+  return n;
 }
 
 export function finishStage(db: Db, runId: number, stage: string, info: Record<string, unknown> = {}): void {

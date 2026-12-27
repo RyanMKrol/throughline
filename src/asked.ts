@@ -7,7 +7,7 @@ import { planSuggest } from './plans.ts';
 import type { Preparer } from './ready.ts';
 import { Refused } from './refused.ts';
 
-/** The steps that can wait for their turn. Finishing a trip can't: it moves the originals to the Bin, so it only happens while you are there. */
+/** The steps that can wait for their turn. Finishing or resetting a trip can't: those put things in the Bin, so they only happen while you are there. */
 export const WAITS = ['prepare', 'look', 'suggest', 'gather', 'steer'] as const;
 export type Waits = (typeof WAITS)[number];
 export interface Asked { id: number; step: Waits; trip: number | null; name: string; folder: string; problem: string; about: string[] } // trip is null for a new trip; about is the themes or directions it is for
@@ -19,6 +19,8 @@ export interface Asked { id: number; step: Waits; trip: number | null; name: str
 export class AskedQueue {
   /** Claude's allowance ran out. Claude's steps wait until you start one, because trying again by itself would do nothing. */
   spent = false;
+  /** Nothing starts while a trip is being stopped, so that its reset gets the turn. */
+  hold = false;
   private starting = false;
   constructor(private db: Db, private jobs: Jobs, private lightroom: Jobs, private copying: Jobs, private preparer: Preparer, private early: Early) {}
 
@@ -59,7 +61,7 @@ export class AskedQueue {
   }
   /** Starts the next one, if it can. Called whenever something ends. */
   async next(first?: number): Promise<void> {
-    if (this.jobs.busy || this.starting) return;
+    if (this.jobs.busy || this.starting || this.hold) return;
     const list = this.list().filter((q) => !q.problem && !(this.spent && q.step !== 'prepare') && !this.blocked(q));
     let q = list.find((x) => x.id === first) ?? list[0];
     if (q?.step === 'suggest' && q.id !== first) q = list.find((x) => x.trip === q!.trip && (x.step === 'gather' || x.step === 'steer')) ?? q;
