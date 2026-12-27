@@ -22,6 +22,7 @@ export type Action =
   | { do: 'crop'; album: number; shot: number; at: number }
   | { do: 'upload'; album: number; on: boolean }
   | { do: 'cut'; album: number; shot: number }
+  | { do: 'swap'; album: number; shot: number; out: number }
   | { do: 'target'; album: number; size: number }
   | { do: 'narrowed'; album: number }
   | { do: 'final'; album: number; on: boolean }
@@ -103,6 +104,14 @@ function change(db: Db, a: Exclude<Action, { do: 'undo' }>): string {
       db.prepare('INSERT INTO album_shot (shot_id, album_id, position) VALUES (?,?,?)').run(a.shot, album.id, 1 + ((db.prepare('SELECT MAX(position) m FROM album_shot WHERE album_id = ?').get(album.id) as { m: number | null }).m ?? -1));
       grown(now.length + 1, album.target || usualSize(db));
       return `adding a photo to ${album.title}`;
+    case 'swap': // the new one gets the place of the old one, which is cut
+      if (!now.includes(a.out)) throw new Refused('That photo is not in this album.');
+      if (now.includes(a.shot)) throw new Refused('That photo is already in this album.');
+      if (!db.prepare('SELECT 1 FROM shot WHERE id = ?').get(a.shot)) throw new Refused('That photo no longer exists.');
+      db.prepare('DELETE FROM album_cut WHERE album_id = ? AND shot_id = ?').run(album.id, a.shot);
+      db.prepare('UPDATE album_shot SET shot_id = ? WHERE album_id = ? AND shot_id = ?').run(a.shot, album.id, a.out);
+      db.prepare('INSERT INTO album_cut (shot_id, album_id, position) VALUES (?,?, (SELECT COALESCE(MAX(position), -1) + 1 FROM album_cut WHERE album_id = ?))').run(a.out, album.id, album.id);
+      return `swapping a photo in ${album.title}`;
     case 'order':
       if (a.shots.length !== now.length || new Set(a.shots).size !== now.length || a.shots.some((s) => !now.includes(s))) throw new Stale('The photos in this album changed. The page has been refreshed.');
       a.shots.forEach((s, i) => db.prepare('UPDATE album_shot SET position = ? WHERE album_id = ? AND shot_id = ?').run(i, album.id, s));

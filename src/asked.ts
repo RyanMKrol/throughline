@@ -4,13 +4,14 @@ import { titleOf, unasked, untitled } from './ideas.ts';
 import type { Job, Jobs } from './jobs.ts';
 import { markingOrder } from './marking.ts';
 import { ungathered } from './picker.ts';
-import { planSuggest } from './plans.ts';
+import { planReview, planSuggest } from './plans.ts';
 import type { Preparer } from './ready.ts';
 import { Refused } from './refused.ts';
+import { reviewDue } from './review.ts';
 import { adviseDue } from './tips.ts';
 
 /** The steps that can wait for their turn. Finishing or resetting a trip can't: those put things in the Bin, so they only happen while you are there. */
-export const WAITS = ['prepare', 'look', 'suggest', 'gather', 'steer'] as const;
+export const WAITS = ['prepare', 'look', 'suggest', 'gather', 'steer', 'review'] as const;
 export type Waits = (typeof WAITS)[number];
 export interface Asked { id: number; step: Waits; trip: number | null; name: string; folder: string; problem: string; about: string[] } // trip is null for a new trip; about is the themes or directions it is for
 
@@ -35,7 +36,8 @@ function due(db: Db, run: Run): boolean {
  * order you asked, but photos and themes in your own words go before a trip's long search. Kept in the database, so a restart loses nothing.
  * With nothing asked for, Claude looks for a trip's first themes by itself. That makes way for whatever you ask, and carries on after it:
  * finished calls are kept, so only the few under way are lost. The other thing it does unasked is look at an album's film previews (`advise`),
- * for the films you might have missed. That is one short question, so it goes before a search that has yet to start.
+ * for the films you might have missed. That is one short question, so it goes before a search that has yet to start. The same goes for
+ * its last look at a trip's albums (`review`), once all of them are finalized.
  */
 export class AskedQueue {
   /** Claude's allowance ran out. Claude's steps wait until you start one, because trying again by itself would do nothing. */
@@ -44,6 +46,8 @@ export class AskedQueue {
   hold = false;
   /** Albums whose films Claude won't look at again by itself, because you stopped it or it failed. Until you try again, or the tool restarts. */
   private left = new Set<number>();
+  /** The same for trips whose last look didn't work out. */
+  private unseen = new Set<number>();
   private starting = false; private yielding = false; private alone: { trip: number; name: string }[] = []; private halted: (() => void)[] = [];
   constructor(private db: Db, private jobs: Jobs, private lightroom: Jobs, private copying: Jobs, private preparer: Preparer, private early: Early) {}
 
@@ -72,7 +76,7 @@ export class AskedQueue {
       if (due(this.db, getRun(this.db, String(trip)))) return this.next();
     }
     const now = this.jobs.busy ? this.jobs.current! : null;
-    if (this.doing(step, trip)) { if (step === 'gather' || step === 'steer') return; throw new Refused(`Wait for ${name} to finish first, or stop it.`); } // those two take up what is added
+    if (this.doing(step, trip)) { if (step === 'gather' || step === 'steer' || step === 'review') return; throw new Refused(`Wait for ${name} to finish first, or stop it.`); } // those two take up what is added
     if (trip !== null && now?.step === 'finish' && now.trip === trip) throw new Refused(`Wait for ${name} to finish first.`);
     if (trip === null && now?.step === 'prepare' && now.name.toLowerCase() === name.toLowerCase()) throw new Refused(`A trip called ${name} is being read now. Choose another name.`);
     const was = this.list().find((q) => q.step === step && q.trip === trip && (trip !== null || q.name.toLowerCase() === name.toLowerCase()));
@@ -88,10 +92,14 @@ export class AskedQueue {
     await this.next(id);
   }
   /** Tries again to look at films, after that failed or was stopped. */
-  async retry(): Promise<void> { this.left.clear(); this.spent = false; await this.next(); }
+  async retry(): Promise<void> { this.left.clear(); this.unseen.clear(); this.spent = false; await this.next(); }
   private films() {
     for (const r of this.db.prepare('SELECT * FROM run ORDER BY id DESC').all() as Run[]) for (const a of adviseDue(this.db, r)) if (!this.left.has(a.album)) return { trip: r.id, name: r.name, ...a };
     return null;
+  }
+  private lastLook() {
+    const r = (this.db.prepare('SELECT * FROM run ORDER BY id DESC').all() as Run[]).find((x) => !this.unseen.has(x.id) && reviewDue(this.db, x));
+    return r ? { trip: r.id, name: r.name } : null;
   }
   remove(id: number): void {
     const q = this.list().find((x) => x.id === id);
@@ -118,9 +126,9 @@ export class AskedQueue {
     let q = list.find((x) => x.id === first) ?? list[0];
     if (q?.step === 'suggest' && q.id !== first) q = list.find((x) => x.trip === q!.trip && (x.step === 'gather' || x.step === 'steer')) ?? q;
     if (this.working) { if (q && !this.yielding) this.yield(); return; } // this runs again once it has stopped
-    if (!q) { if (this.spent) return; const f = this.films(), [a] = this.alone; if (f) this.jobs.start({ step: 'advise', ...f, early: true }); else if (a) this.jobs.start({ step: 'suggest', ...a, early: true }); return; }
+    if (!q) { if (this.spent) return; const f = this.films(), l = f ? null : this.lastLook(), [a] = this.alone; if (f) this.jobs.start({ step: 'advise', ...f, early: true }); else if (l) this.jobs.start({ step: 'review', ...l, early: true }); else if (a) this.jobs.start({ step: 'suggest', ...a, early: true }); return; }
     // What was true when you asked may not be now.
-    const problem = q.step === 'suggest' ? planSuggest(this.db, getRun(this.db, String(q.trip))).problem
+    const problem = q.step === 'suggest' ? planSuggest(this.db, getRun(this.db, String(q.trip))).problem : q.step === 'review' ? planReview(this.db, getRun(this.db, String(q.trip))).problem
       : q.trip === null && this.db.prepare('SELECT 1 FROM run WHERE name = ? COLLATE NOCASE').get(q.name) ? `You already have a trip called ${q.name}.` : undefined;
     if (problem) { this.db.prepare('UPDATE asked SET problem = ? WHERE id = ?').run(problem, q.id); return this.next(); }
     let started = false; this.starting = true;
@@ -139,6 +147,7 @@ export class AskedQueue {
     if (job.step === 'suggest' && job.state !== 'done' && !this.yielding && !this.hold) this.leave(job.trip!, job);
     // The same goes for looking at films. One that ends well but saved nothing would start again and again.
     if (job.step === 'advise' && !this.yielding && !this.hold && job.state !== 'paused' && adviseDue(this.db, getRun(this.db, String(job.trip))).some((a) => a.album === job.album)) this.left.add(job.album!);
+    if (job.step === 'review' && !this.yielding && !this.hold && job.state !== 'paused') { if (job.state === 'done') this.unseen.delete(job.trip!); else this.unseen.add(job.trip!); }
     this.yielding = false; for (const f of this.halted.splice(0)) f();
     // A theme or direction added in its last moments.
     if (job.state === 'done' && job.trip !== null && (job.step === 'gather' && ungathered(this.db, job.trip).length || job.step === 'steer' && unasked(this.db, job.trip).length) && !this.list().some((q) => q.step === job.step && q.trip === job.trip))

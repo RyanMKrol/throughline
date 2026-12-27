@@ -10,6 +10,7 @@ import { pickerState } from './picker.ts';
 import { readOutings } from './places.ts';
 import { filmPath, looksFound, type LookRow } from './previews.ts';
 import { Refused } from './refused.ts';
+import { reviewState } from './review.ts';
 import { NO_NAMES } from './stages/look.ts';
 import { fit } from './stages/suggest.ts';
 
@@ -23,13 +24,14 @@ interface Answer { look: Look[]; say: string; show: { films: { album: number; fi
 
 const PAGES: Record<string, string> = {
   read: 'Set-up: reading the photos', look: "Set-up: Claude's first look", places: 'Set-up: naming the places', mark: 'Set-up: marking photos', ideas: 'Set-up: writing their own ideas', themes: 'Themes',
-  album: 'Choose photos', narrow: 'Narrow down', films: 'Compare films', missed: 'Compare films: films Claude would give a second look', whole: 'Whole album', upload: 'Choose what to upload', finish: 'Finish the trip', reset: 'Reset the trip',
+  album: 'Choose photos', narrow: 'Narrow down', films: 'Compare films', missed: 'Compare films: films Claude would give a second look', whole: 'Whole album', review: "One last look: Claude's ideas for the finalized albums", upload: 'Choose what to upload', finish: 'Finish the trip', reset: 'Reset the trip',
 };
 const SYSTEM = `You are the chat in Throughline, a tool that helps one photographer turn holiday photos into Instagram albums. You give advice. They choose.
 
 How it works: they shortlist themes, and each becomes an album. For each album they choose photos, narrow them down, compare films (looks from their Lightroom pack, on three of its photos), shortlist films, see the whole album in those, and pick one. Then they finalize it, and in the end choose which albums to upload.
 - Themes: Shortlist, Remove, and a box for their own ideas.
 - Choose photos: press a photo to choose it. Narrow down: press one to cut it, and drag to put them in order.
+- One last look: once albums are finalized you go over them and suggest changes, each with a button there. It can be skipped.
 - Compare films: "Shortlist" and "Use this film" under each film. Whole album: a row for each shortlisted film, with "Take off" and "Use this film". Films taken off are under "Set aside" there, with "Bring back" and "Use this film".
 
 What you get: the state of the trip as it is right now, what they are looking at, and the conversation. It is fresh with every message, so trust it over what was said before.
@@ -71,6 +73,12 @@ function read(db: Db, run: Run) {
 }
 type Trip = ReturnType<typeof read>;
 
+/** What came of the last look over the finalized albums, so a question about it can be answered. */
+function lastLook(db: Db, t: Trip): string {
+  const { result: r } = reviewState(db, t.run, t.albums), title = (id: number) => quoted(t.albums.find((p) => p.id === id)?.title ?? ''), what = (s: number) => t.by.get(s)?.note?.subject ?? 'a photo'; if (!r) return '';
+  const ideas = r.albums.flatMap((a) => a.ideas.filter((i) => i.state === 'open').map((i) => `${title(a.album)}: ${i.what} ${what(i.shot)}${i.out ? ` for ${what(i.out)}` : ''} (${i.why})`));
+  return `Your last look over their finalized albums said: ${r.say} Ideas still open: ${[...ideas, ...r.notes.map((x) => `${x.albums.map(title).join(' and ')}: ${x.why}`), ...r.missing.map((m) => `a new album, ${quoted(m.theme)}`)].join('; ') || 'none'}. Posting order: ${r.order.map(title).join(', ')}.`;
+}
 /** The trip in words: what Claude is told with every message. No dates, file names or positions. */
 export function brief(db: Db, run: Run, t: Trip = read(db, run)): string {
   const { shots, themes, albums, looks, name, byLook } = t, names = (ids: string[]) => ids.flatMap((id) => byLook.get(id) ?? []).map(name).join(', ') || 'none';
@@ -201,7 +209,7 @@ export class Chat {
     const run = getRun(this.db, String(trip)), t = read(this.db, run), lines = this.state(trip).lines.filter((l) => l.id <= question), asked = lines.at(-1)!, codes = new Map(t.shots.map((s) => [codeFor(s.id), s.id]));
     const film = (x: { album: number; look: string }) => { const l = t.byLook.get(x.look), p = t.albums.find((a) => a.id === x.album); return l && p ? [`${t.name(l)} on ${quoted(p.title)}`] : []; };
     const before = lines.slice(-1 - config.chat.remember, -1).map((l) => (l.who === 'you' ? `They, on ${spotWords(t, l.spot)}: ${l.text}` : `You: ${l.text}${l.show.films?.length ? `\n(You showed: ${l.show.films.flatMap(film).join('; ')})` : ''}`));
-    const said = `${brief(this.db, run, t)}\n\n${before.length ? `The conversation so far:\n${before.join('\n')}\n\n` : ''}They are now on ${spotWords(t, asked.spot)}, and say:\n${asked.text}`;
+    const said = `${[brief(this.db, run, t), lastLook(this.db, t)].filter(Boolean).join("\n\n")}\n\n${before.length ? `The conversation so far:\n${before.join('\n')}\n\n` : ''}They are now on ${spotWords(t, asked.spot)}, and say:\n${asked.text}`;
     let seen = '', pictures: Picture[] = [];
     for (let round = 0; ; round++) {
       const last = round === config.chat.looks;
