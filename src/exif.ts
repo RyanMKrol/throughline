@@ -1,5 +1,5 @@
-/** Just enough EXIF: capture time, rotation and position, from a TIFF block. */
-export interface Exif { orientation?: number; time?: string; subsec?: string; lat?: number; lon?: number }
+/** Just enough EXIF: capture time, rotation, position and the lens, from a TIFF block. */
+export interface Exif { orientation?: number; time?: string; subsec?: string; lat?: number; lon?: number; lens?: string }
 
 type Value = string | number | number[];
 
@@ -54,6 +54,7 @@ function fields(root: Map<number, Value>, exif: Map<number, Value>, gps: Map<num
     time: exif.get(0x9003) as string | undefined,
     subsec: exif.get(0x9291) as string | undefined,
     ...position(gps),
+    lens: String(exif.get(0xa434) ?? '').trim() || undefined,
   };
 }
 

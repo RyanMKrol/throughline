@@ -50,8 +50,8 @@ export async function prepare(db: Db, log: Log, folder: string, name: string): P
       const photoId = known?.photo_id ?? f.id;
       if (!known || !existsSync(previewPath(photoId))) {
         const d = await preparePhoto(p.main, photoId, f.head);
-        db.prepare(`INSERT INTO photo (id, name, taken, lat, lon, width, height, facts) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`)
-          .run(photoId, p.name, d.taken, d.lat ?? null, d.lon ?? null, d.width, d.height, JSON.stringify(d.facts));
+        db.prepare(`INSERT INTO photo (id, name, taken, lat, lon, width, height, facts, lens) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`)
+          .run(photoId, p.name, d.taken, d.lat ?? null, d.lon ?? null, d.width, d.height, JSON.stringify(d.facts), d.lens);
       }
       for (const file of p.files) {
         const x = file === p.main ? f : await fingerprint(file);
