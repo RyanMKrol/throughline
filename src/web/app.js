@@ -1261,7 +1261,7 @@ $('side').addEventListener('focusout', (e) => { if (e.relatedTarget && e.target.
 
 /** The trip from start to end, the same on every page: where you are in it, and a way to every part. Set-up opens into its steps while you are in it, and albums are always listed. */
 function tripFlow(page) {
-  const list = inTurn(), on = SETUP.includes(page) ? 1 : page === 'themes' ? 2 : ALBUM[page] ? 3 : page === 'upload' ? 4 : page === 'finish' ? 5 : 0, sent = uploads(), free = candidates().length, copyOut = sent.filter((p) => sending(p).kind === 'you').length, busy = sent.some((p) => sending(p).kind === 'work'), steps = setupSteps(), at = steps.find((s) => !s.done), yours = list.filter((p) => standing(p).kind === 'you').length, making = list.some((p) => standing(p).kind === 'work'), over = list.filter((p) => standing(p).kind === 'done').length, go = begun();
+  const list = inTurn(), on = SETUP.includes(page) ? 1 : page === 'themes' ? 2 : ALBUM[page] ? 3 : page === 'upload' ? 4 : page === 'finish' ? 5 : 0, sent = uploads(), free = candidates().length, copyOut = sent.filter((p) => sending(p).kind === 'you').length, busy = sent.some((p) => sending(p).kind === 'work'), steps = setupSteps(), at = steps.find((s) => !s.done), yours = list.filter((p) => standing(p).kind === 'you').length, making = list.some((p) => ['work', 'queued'].includes(standing(p).kind)), over = list.filter((p) => standing(p).kind === 'done').length, go = begun();
   const more = S.picker.proposals.filter((p) => !p.cleared && !p.album && (p.passed || p.own || p.axis === 'asked')).length;
   // Claude's own themes stay out of sight until yours are written. Then Themes opens with yours, and says how Claude's are coming along.
   const suits = S.gate.hidden && written(), looking = suits && searching(), stuck = suits && !looking && !waitsHere('suggest') && (S.search.held || searchNeeds() || S.costs.problem), first = list.find((p) => standing(p).kind === 'you') ?? list[0];
@@ -1497,7 +1497,7 @@ function jobWords() {
 function header(page) {
   const p = ALBUM[page] && album_(), on = p && standing(p), hidden = page !== 'trips' && folded(), now = hidden && jobWords();
   $('nav').replaceChildren(...[hidden && h('button', { id: 'unfold', className: 'small', onclick: () => fold(false) }, 'Show trip'), p && h('h1', {}, p.title),
-    p && h('ol', { className: 'five', 'aria-label': 'Steps of this album' }, STEPS.map((x, i) => { const done = x.done(p.album), words = [h('span', { 'aria-hidden': 'true' }, done ? '✓' : i + 1), x.t], cls = done ? 'done' : on.at === x.id && on.kind === 'work' ? 'work' : '';
+    p && h('ol', { className: 'five', 'aria-label': 'Steps of this album' }, STEPS.map((x, i) => { const done = x.done(p.album), words = [h('span', { 'aria-hidden': 'true' }, done ? '✓' : i + 1), x.t], cls = done ? 'done' : on.at === x.id && ['work', 'queued'].includes(on.kind) ? 'work' : '';
       return h('li', {}, x.auto ? h('div', { className: cls, title: 'This happens by itself.' }, words) : h('a', { href: x.to(p), className: cls, 'aria-current': ALBUM[page] === x.id ? 'step' : null }, words)); })),
     now && h('button', { id: 'jobsay', className: `plain small ${now.busy ? 'machine' : ''} ${now.back ? 'back' : ''}`, 'aria-haspopup': 'dialog', title: 'All jobs', onclick: openJobs }, now.say)].filter(Boolean));
   const five = document.querySelector('.five'), here = five?.querySelector('[aria-current]'); if (here) five.scrollLeft = here.offsetLeft + here.offsetWidth - five.offsetLeft - five.clientWidth + 20;
