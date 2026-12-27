@@ -48,6 +48,20 @@ export function reveal(db: Db, runId: number): void {
   finishStage(db, runId, 'reveal', { ideas: g.have });
 }
 
+/** Whether you said your shortlist of themes is done. New themes from Claude open it again. A finished trip is past it. */
+export function shortlisted(db: Db, runId: number): boolean {
+  const done = stagesDone(getRun(db, String(runId)));
+  return !!done.finish || !!done.themes && !(done.suggest && done.suggest.at > done.themes.at);
+}
+/** You picked the themes you like, so the albums come next. You can come back and pick more at any time. */
+export function settle(db: Db, runId: number): void {
+  if (gate(db, runId).hidden) throw new Refused("See Claude's themes first.");
+  if (!db.prepare('SELECT 1 FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ?').get(runId)) throw new Refused('Shortlist a theme first.');
+  finishStage(db, runId, 'themes');
+}
+/** A new idea of yours, or a new direction for Claude, is more to look through. */
+export const reopen = (db: Db, runId: number) => { db.prepare("UPDATE run SET stages = json_remove(stages, '$.themes') WHERE id = ?").run(runId); };
+
 /** Where your ideas met Claude's: how many of a theme's examples also fit yours. Counted from what Claude found for each, with no new question. */
 export function compare(db: Db, runId: number): { own: number; looked: boolean; close: { id: number; shared: number; of: number }[] }[] {
   const theirs = (db.prepare("SELECT id FROM proposal WHERE run_id = ? AND axis NOT IN ('own', 'asked') ORDER BY passed DESC, rank DESC").all(runId) as { id: number }[]).map(({ id }) => ({ id, shots: (db.prepare("SELECT shot_id FROM proposal_shot WHERE proposal_id = ? AND role = 'member'").all(id) as { shot_id: number }[]).map((r) => r.shot_id) }));

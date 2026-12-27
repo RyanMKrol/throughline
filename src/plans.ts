@@ -4,7 +4,7 @@ import { basename, resolve } from 'node:path';
 import { config } from './config.ts';
 import { otherMarks, runShots, stagesDone, type Db, type Run } from './db.ts';
 import { copies, exportHome, planExport } from './export.ts';
-import { gate, unasked } from './ideas.ts';
+import { gate, unasked, shortlisted } from './ideas.ts';
 import { markingOrder } from './marking.ts';
 import { ungathered } from './picker.ts';
 import { readOutings } from './places.ts';
@@ -95,9 +95,10 @@ export function next(db: Db, r: Run): { command: string; words: string } {
   const g = gate(db, r.id);
   if (g.hidden) return g.have < g.need ? { command: `serve, then write your own themes (${g.have} of ${g.need})`, words: `write ${n(g.need - g.have, 'theme')} of your own` } : { command: "serve, then see Claude's themes", words: "see Claude's themes" };
   const [picked, chosen, filmed, upload] = (['', ' AND a.id IN (SELECT album_id FROM album_shot)', " AND a.film != '' AND a.id IN (SELECT album_id FROM album_shot)", ' AND a.upload = 1'] as const).map((and) => (db.prepare(`SELECT COUNT(*) n FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ?${and}`).get(r.id) as { n: number }).n);
+  if (picked && !chosen && !shortlisted(db, r.id)) return { command: 'serve, then finish your shortlist of themes', words: 'finish your shortlist of themes' };
   if (picked && !chosen) return { command: 'serve, then choose photos for your albums', words: 'choose photos for your albums' };
   if (done.finish) return { command: 'nothing, this trip is finished', words: 'nothing, this trip is finished' };
   if (picked && done.export) return { command: 'finish', words: 'carry on with your albums, or finish the trip' };
   if (picked && !upload) return { command: filmed ? 'serve, then choose which albums to upload' : 'serve, then choose a film for your albums', words: filmed ? 'carry on with your albums, or choose which to upload' : 'carry on with your albums' };
-  return picked ? { command: 'export --go', words: 'carry on with your albums, or copy the ones you chose to folders' } : { command: 'serve, then pick themes', words: 'pick themes' };
+  return picked ? { command: 'export --go', words: 'carry on with your albums, or copy the ones you chose to folders' } : { command: 'serve, then shortlist themes', words: 'shortlist themes' };
 }
