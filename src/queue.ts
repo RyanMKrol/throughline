@@ -32,7 +32,8 @@ export class FilmQueue {
     const kind: Kind = looks ? 'whole' : 'three';
     if (looks && this.making(album, kind) && !this.jobs.current!.early) throw new Refused('This album is already being made. Ask again once it has finished.');
     this.db.transaction(() => {
-      if (!looks) setFilmPhotos(this.db, album, chosen, filmShots(this.db, album, chosen, new Map(runShots(this.db, trip).map((s) => [s.id, s]))));
+      const three = looks ? [] : filmShots(this.db, album, chosen, new Map(runShots(this.db, trip).map((s) => [s.id, s])));
+      if (!looks && three.every((s) => chosen.includes(s))) setFilmPhotos(this.db, album, chosen, three); // one you cut a moment ago keeps its place until you are done narrowing down
       this.db.prepare("DELETE FROM film_queue WHERE proposal_id = ? AND kind = ? AND problem <> ''").run(album, kind);
       this.db.prepare('INSERT INTO film_queue (proposal_id, kind, looks, place) VALUES (?,?,?, (SELECT COALESCE(MAX(place), 0) + 1 FROM film_queue)) ON CONFLICT DO UPDATE SET looks = excluded.looks').run(album, kind, JSON.stringify(looks ?? []));
     })();

@@ -171,7 +171,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         db.prepare('INSERT INTO taste (shot_id, mark) VALUES (?,?) ON CONFLICT(shot_id) DO UPDATE SET mark = excluded.mark').run(b.shot, b.mark);
       } else if (what === 'place') editPlace(db, run.id, b.edit);
       else if (what === 'place-list') await names.get(db, run.id);
-      else if (what === 'album') { act(db, b.action, Number(b.rev)); if (b.action.do === 'pick') { early.clear(Number(b.action.proposal)); early.clear(Number(b.action.proposal), 'whole'); if (ungathered(db, run.id).length) await also('gather', run); } if (['add', 'remove'].includes(b.action.do)) early.touch(Number(b.action.album)); }
+      else if (what === 'album') { act(db, b.action, Number(b.rev)); if (b.action.do === 'pick') { early.clear(Number(b.action.proposal)); early.clear(Number(b.action.proposal), 'whole'); if (ungathered(db, run.id).length) await also('gather', run); } if (['add', 'remove'].includes(b.action.do)) early.touch(Number(b.action.album)); if (b.action.do === 'narrowed') early.settle(Number(b.action.album)); }
       else if (what === 'theme') { addTheme(db, run.id, b.text); reopen(db, run.id); await also('gather', run); }
       else if (what === 'shortlisted') settle(db, run.id);
       else if (what === 'direction') { if (gate(db, run.id).hidden) throw new Refused('Write your own themes first. Then you can ask Claude for more.'); addDirection(db, run.id, b.text); reopen(db, run.id); await also('steer', run); }

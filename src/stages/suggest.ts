@@ -207,9 +207,9 @@ export function readVerdicts(db: Db, runId: number, limit = 40): Verdict[] {
   return rows.map((r) => ({ ...choices(r.id), title: r.title, idea: (JSON.parse(r.detail) as Detail).same, verdict: r.verdict ?? '', note: (r.note ?? '').trim(), here: r.run_id === runId,
     shots: (db.prepare("SELECT shot_id FROM proposal_shot WHERE proposal_id = ? AND role = 'member' ORDER BY position").all(r.id) as { shot_id: number }[]).map((x) => x.shot_id) }));
 
-  /** What you built from the theme, and the strong fits you left out. Only once there is enough of an album to learn from. */
+  /** What you built from the theme, and the strong fits you left out. Only once you have narrowed it down, with enough of an album to learn from: candidates say little. */
   function choices(proposal: number): Pick<Verdict, 'chose' | 'passedOver'> {
-    const mine = (db.prepare('SELECT x.shot_id FROM album_shot x JOIN album a ON a.id = x.album_id WHERE a.proposal_id = ? ORDER BY x.position').all(proposal) as { shot_id: number }[]).map((x) => x.shot_id);
+    const mine = (db.prepare('SELECT x.shot_id FROM album_shot x JOIN album a ON a.id = x.album_id WHERE a.proposal_id = ? AND a.narrowed = 1 ORDER BY x.position').all(proposal) as { shot_id: number }[]).map((x) => x.shot_id);
     if (mine.length < 3) return {};
     const left = (db.prepare('SELECT shot_id FROM fit WHERE proposal_id = ? AND score >= ? AND shot_id NOT IN (SELECT shot_id FROM album_shot) ORDER BY score DESC, shot_id LIMIT 12').all(proposal, config.albums.fitStrong) as { shot_id: number }[]).map((x) => x.shot_id);
     return { chose: mine.flatMap(subject), passedOver: left.flatMap(subject) };

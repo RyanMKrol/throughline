@@ -15,7 +15,7 @@ const BIT = { three: 1, whole: 2 } as const;
 const quit = (job: Job) => job.state !== 'done' && job.error.endsWith(' was closed.');
 
 /**
- * Makes film previews for every theme you picked, and your shortlist on every photo of the album, before you ask. The shortlist goes first, because
+ * Makes film previews for every theme you picked, and your shortlist on every photo of the album, before you ask. The shortlist goes first, once the album is narrowed down, because
  * that is what you look at next. It is background work: whatever is in the film queue goes first,
  * and what is made already is kept. What is left to do is worked out from the albums each time and never stored, so dropping a
  * theme drops its previews too. A new album is empty, so photos that fit its theme stand in until you have chosen your own.
@@ -41,13 +41,13 @@ export class Early {
     const looks = looksFound(this.db), out: Want[] = [], whole: Want[] = [], trips = new Map<number, ReturnType<typeof runShots>>(), most = config.lightroom.photos;
     // The films are only known once the pack has been read. Without a pack there is nothing to make.
     if (!looks.length) { this.scan ??= findLooks().then((l) => { if (l.length) { saveLooks(this.db, l); this.next(); } }, () => {}); return []; }
-    const rows = this.db.prepare(`SELECT a.id, p.id album, p.title, p.run_id trip, a.film, a.film = '' AND COALESCE(e.off, 0) & 1 = 0 AND COALESCE(e.problem, '') = '' AND NOT EXISTS (SELECT 1 FROM film_queue q WHERE q.proposal_id = p.id AND q.kind = 'three') three,
-      COALESCE(e.off, 0) & 2 = 0 AND NOT EXISTS (SELECT 1 FROM film_queue q WHERE q.proposal_id = p.id AND q.kind = 'whole') whole FROM album a JOIN proposal p ON p.id = a.proposal_id LEFT JOIN film_early e ON e.proposal_id = p.id ORDER BY a.id DESC`).all() as { id: number; album: number; title: string; trip: number; film: string; three: number; whole: number }[];
+    const rows = this.db.prepare(`SELECT a.id, p.id album, p.title, p.run_id trip, a.film, a.narrowed, a.film = '' AND COALESCE(e.off, 0) & 1 = 0 AND COALESCE(e.problem, '') = '' AND NOT EXISTS (SELECT 1 FROM film_queue q WHERE q.proposal_id = p.id AND q.kind = 'three') three,
+      COALESCE(e.off, 0) & 2 = 0 AND NOT EXISTS (SELECT 1 FROM film_queue q WHERE q.proposal_id = p.id AND q.kind = 'whole') whole FROM album a JOIN proposal p ON p.id = a.proposal_id LEFT JOIN film_early e ON e.proposal_id = p.id ORDER BY a.id DESC`).all() as { id: number; album: number; title: string; trip: number; film: string; narrowed: number; three: number; whole: number }[];
     for (const r of rows) {
       if (r.trip === this.preparer.hold || stagesDone(getRun(this.db, String(r.trip))).finish) continue;
       if (!trips.has(r.trip)) trips.set(r.trip, runShots(this.db, r.trip));
       const byId = new Map(trips.get(r.trip)!.map((s) => [s.id, s])), chosen = (this.db.prepare('SELECT shot_id FROM album_shot WHERE album_id = ? ORDER BY position').all(r.id) as { shot_id: number }[]).map((x) => x.shot_id);
-      const settled = !chosen.length || Date.now() - (this.changed.get(r.album) ?? 0) >= config.lightroom.settleMs, of = { album: r.album, title: r.title, trip: r.trip, chosen, settled }, kept = r.whole && chosen.length ? wholeLooks(this.db, r.album, r.film, looks) : [];
+      const settled = !chosen.length || Date.now() - (this.changed.get(r.album) ?? 0) >= config.lightroom.settleMs, of = { album: r.album, title: r.title, trip: r.trip, chosen, settled }, kept = r.whole && r.narrowed && chosen.length ? wholeLooks(this.db, r.album, r.film, looks) : [];
       if (kept.length) whole.push({ ...of, kind: 'whole', looks: kept, shots: chosen, missing: untried(this.db, chosen, kept), own: true });
       if (!r.three) continue;
       const stand = standIns(this.db, r.album, byId), short = most - chosen.length - stand.filter((s) => !chosen.includes(s)).length;
@@ -76,7 +76,7 @@ export class Early {
     if (!w || this.problem || this.queue.held || this.queue.list().some((q) => !q.problem)) return;
     if (this.lightroom.busy) { if (this.lightroom.current!.step === 'ready') this.lightroom.stop(); return; } // this runs again once it has stopped
     // Settled on now, so choosing more photos doesn't change them. You still can.
-    if (w.kind === 'three' && w.chosen.length >= config.lightroom.photos) setFilmPhotos(this.db, w.album, w.chosen, w.shots);
+    if (w.kind === 'three' && w.chosen.length >= config.lightroom.photos && w.shots.every((s) => w.chosen.includes(s))) setFilmPhotos(this.db, w.album, w.chosen, w.shots);
     this.lightroom.start({ step: 'films', trip: w.trip, name: getRun(this.db, String(w.trip)).name, album: w.album, title: w.title, kind: w.kind, looks: w.kind === 'whole' ? w.looks : undefined, early: true, shots: w.shots });
   }
 
@@ -95,6 +95,8 @@ export class Early {
 
   /** You are still choosing photos for these albums, so their previews wait until you have paused for a moment. */
   touch(...albums: number[]): void { for (const a of albums) { const p = this.db.prepare('SELECT proposal_id id FROM album WHERE id = ?').get(a) as { id: number } | undefined; if (p) this.changed.set(p.id, Date.now()); } }
+  /** You settled on its photos, so there is nothing to wait for. */
+  settle(album: number): void { const p = this.db.prepare('SELECT proposal_id id FROM album WHERE id = ?').get(album) as { id: number } | undefined; if (p) this.changed.delete(p.id); }
   /** Leaves an album until you ask, after you stopped it or took it out of the queue. */
   leave(album: number, kind: Kind = 'three'): void { this.db.prepare('INSERT INTO film_early (proposal_id, off) VALUES (?,?) ON CONFLICT DO UPDATE SET off = off | excluded.off').run(album, BIT[kind]); }
   /** You asked for this album, picked it again, or put another film on its shortlist. */

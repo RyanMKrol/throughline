@@ -20,15 +20,21 @@ export type Action =
   | { do: 'shape'; album: number; shape: Shape }
   | { do: 'crop'; album: number; shot: number; at: number }
   | { do: 'upload'; album: number; on: boolean }
+  | { do: 'cut'; album: number; shot: number }
+  | { do: 'target'; album: number; size: number }
+  | { do: 'narrowed'; album: number }
   | { do: 'undo' };
 
-interface AlbumRow { id: number; proposal_id: number; title: string; film: string; shape: Shape; upload: number }
+interface AlbumRow { id: number; proposal_id: number; title: string; film: string; shape: Shape; upload: number; target: number; narrowed: number }
 interface EventRow { id: number; action: string; detail: string; before: string }
-const TABLES = ['album', 'album_shot', 'album_crop'] as const;
+const TABLES = ['album', 'album_shot', 'album_cut', 'album_crop'] as const;
 
 export const rev = (db: Db): number => Number((db.prepare("SELECT value FROM meta WHERE key = 'rev'").get() as { value: string } | undefined)?.value ?? 0);
 const albums = (db: Db) => db.prepare('SELECT * FROM album').all() as AlbumRow[];
 const shotsIn = (db: Db, album: number) => (db.prepare('SELECT shot_id FROM album_shot WHERE album_id = ? ORDER BY position').all(album) as { shot_id: number }[]).map((r) => r.shot_id);
+const cutFrom = (db: Db, album: number) => (db.prepare('SELECT shot_id FROM album_cut WHERE album_id = ? ORDER BY position').all(album) as { shot_id: number }[]).map((r) => r.shot_id);
+/** The size to narrow albums down to when they have none of their own: the one you set last. */
+const usualSize = (db: Db) => Number((db.prepare("SELECT value FROM meta WHERE key = 'album-size'").get() as { value: string } | undefined)?.value ?? config.albums.target);
 const cropsIn = (db: Db, album: number) => Object.fromEntries((db.prepare('SELECT shot_id, at FROM album_crop WHERE album_id = ?').all(album) as { shot_id: number; at: number }[]).map((r) => [r.shot_id, r.at]));
 const proposed = (db: Db, id: number) => db.prepare('SELECT shot_id AS shot, role FROM proposal_shot WHERE proposal_id = ? ORDER BY role, position').all(id) as { shot: number; role: 'member' | 'spare' }[];
 const lastEvent = (db: Db) => db.prepare('SELECT * FROM event WHERE undone = 0 ORDER BY id DESC LIMIT 1').get() as EventRow | undefined;
@@ -52,6 +58,9 @@ function undo(db: Db): void {
   const e = lastEvent(db);
   if (!e) throw new Refused('There is nothing to undo.');
   const before = JSON.parse(e.before) as Record<string, Record<string, unknown>[]>;
+  // A step from before albums were narrowed down knows nothing of it, so what is there now stays.
+  const now = new Map(albums(db).map((a) => [a.id, a]));
+  before.album = (before.album ?? []).map((r) => ('narrowed' in r ? r : { ...r, target: now.get(Number(r.id))?.target ?? 0, narrowed: now.get(Number(r.id))?.narrowed ?? 0 }));
   for (const t of [...TABLES].reverse()) db.prepare(`DELETE FROM ${t}`).run();
   for (const t of TABLES) for (const r of before[t] ?? []) { const k = Object.keys(r); db.prepare(`INSERT INTO ${t} (${k.join()}) VALUES (${k.map(() => '?').join()})`).run(...Object.values(r)); }
   db.prepare('UPDATE event SET undone = 1 WHERE id = ?').run(e.id);
@@ -71,18 +80,24 @@ function change(db: Db, a: Exclude<Action, { do: 'undo' }>): string {
   const get = (id: number) => { const x = db.prepare('SELECT * FROM album WHERE id = ?').get(id) as AlbumRow | undefined; if (!x) throw new Refused('That album is no longer picked.'); return x; };
   const album = get(a.album);
   const now = shotsIn(db, album.id), held = () => db.prepare('UPDATE album SET upload = 0 WHERE id = ?').run(album.id); // without photos or a film there is nothing to upload
+  /** More photos than you wanted, once you had settled on them, are candidates again. With its film chosen, an album only goes back when it no longer fits a post. */
+  const grown = (n: number, target: number) => { if (album.narrowed && n > (album.film ? max : target)) { db.prepare('UPDATE album SET narrowed = 0 WHERE id = ?').run(album.id); held(); } };
   switch (a.do) {
     case 'unpick':
-      for (const t of ['album_shot WHERE album_id', 'album_crop WHERE album_id', 'album WHERE id']) db.prepare(`DELETE FROM ${t} = ?`).run(album.id);
+      for (const t of ['album_shot WHERE album_id', 'album_cut WHERE album_id', 'album_crop WHERE album_id', 'album WHERE id']) db.prepare(`DELETE FROM ${t} = ?`).run(album.id);
       return `putting back ${album.title}`;
     case 'remove':
+    case 'cut': // the same, but it stays at hand under what you cut
       if (!now.includes(a.shot)) throw new Refused('That photo is not in this album.');
-      db.prepare('DELETE FROM album_shot WHERE album_id = ? AND shot_id = ?').run(album.id, a.shot); if (now.length === 1) held(); return `removing a photo from ${album.title}`;
+      db.prepare('DELETE FROM album_shot WHERE album_id = ? AND shot_id = ?').run(album.id, a.shot); if (now.length === 1) { held(); db.prepare('UPDATE album SET narrowed = 0 WHERE id = ?').run(album.id); }
+      if (a.do === 'cut') db.prepare('INSERT INTO album_cut (shot_id, album_id, position) VALUES (?,?, (SELECT COALESCE(MAX(position), -1) + 1 FROM album_cut WHERE album_id = ?))').run(a.shot, album.id, album.id);
+      return `${a.do === 'cut' ? 'cutting' : 'removing'} a photo from ${album.title}`;
     case 'add':
       if (now.includes(a.shot)) throw new Refused('That photo is already in this album.');
       if (!db.prepare('SELECT 1 FROM shot WHERE id = ?').get(a.shot)) throw new Refused('That photo no longer exists.');
-      if (now.length >= max) throw new Refused(`That album already has ${max} photos, which is Instagram's limit.`);
+      db.prepare('DELETE FROM album_cut WHERE album_id = ? AND shot_id = ?').run(album.id, a.shot);
       db.prepare('INSERT INTO album_shot (shot_id, album_id, position) VALUES (?,?,?)').run(a.shot, album.id, 1 + ((db.prepare('SELECT MAX(position) m FROM album_shot WHERE album_id = ?').get(album.id) as { m: number | null }).m ?? -1));
+      grown(now.length + 1, album.target || usualSize(db));
       return `adding a photo to ${album.title}`;
     case 'order':
       if (a.shots.length !== now.length || new Set(a.shots).size !== now.length || a.shots.some((s) => !now.includes(s))) throw new Stale('The photos in this album changed. The page has been refreshed.');
@@ -97,7 +112,16 @@ function change(db: Db, a: Exclude<Action, { do: 'undo' }>): string {
       if (!db.prepare('SELECT 1 FROM shot WHERE id = ?').get(a.shot)) throw new Refused('That photo no longer exists.');
       if (typeof a.at !== 'number' || !(a.at >= 0 && a.at <= 1)) throw new Refused('That crop is outside the photo.');
       db.prepare('INSERT INTO album_crop (shot_id, album_id, at) VALUES (?,?,?) ON CONFLICT (album_id, shot_id) DO UPDATE SET at = excluded.at').run(a.shot, album.id, Math.round(a.at * 1000) / 1000); return `moving a crop in ${album.title}`;
+    case 'target':
+      if (!Number.isInteger(a.size) || a.size < 1 || a.size > max) throw new Refused(`An album can have 1 to ${max} photos.`);
+      db.prepare('UPDATE album SET target = ? WHERE id = ?').run(a.size, album.id); db.prepare("INSERT INTO meta (key, value) VALUES ('album-size', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(a.size));
+      return `aiming for ${a.size} in ${album.title}`;
+    case 'narrowed':
+      if (!now.length) throw new Refused('Choose some photos for this album first.');
+      if (now.length > max) throw new Refused(`A post holds ${max} photos, which is Instagram's limit. Cut ${now.length - max} more.`);
+      db.prepare('UPDATE album SET narrowed = 1 WHERE id = ?').run(album.id); return `settling on the photos of ${album.title}`;
     case 'upload':
+      if (a.on && now.length && !album.narrowed) throw new Refused(`Narrow down ${album.title} first.`);
       if (a.on && (!now.length || !album.film)) throw new Refused(`Choose ${now.length ? 'a film' : 'photos and a film'} for ${album.title} first.`);
       db.prepare('UPDATE album SET upload = ? WHERE id = ?').run(a.on ? 1 : 0, album.id); return `${a.on ? 'picking' : 'taking back'} ${album.title} to upload`;
     default: throw new Refused('Unknown action.');
@@ -151,7 +175,7 @@ export function pickerState(db: Db, runId: number) {
       id: p.id, title: p.title, axis: p.axis, passed: !!p.passed, detail: JSON.parse(p.detail) as Detail,
       own, gathered: looked.has(p.id), members, examples: own ? oneEach(fits!.strong, byId) : members, fitting: fits?.strong.length ?? 0, spares: ps.filter((r) => r.role === 'spare').map((r) => r.shot),
       state: album ? 'picked' as const : 'available' as const,
-      album: album ? { id: album.id, film: album.film, shape: album.shape, crops: cropsIn(db, album.id), upload: !!album.upload, shots: shotsIn(db, album.id), gathered: looked.has(p.id), previews: filmState(db, p.id, shotsIn(db, album.id), byId, looks), ready: readyIn(shotsIn(db, album.id), byId), whole: wholeState(db, shotsIn(db, album.id), byId, wholeLooks(db, p.id, album.film, looks)), ...fits! } : null,
+      album: album ? { id: album.id, film: album.film, shape: album.shape, crops: cropsIn(db, album.id), upload: !!album.upload, target: album.target || usualSize(db), narrowed: !!album.narrowed, cut: cutFrom(db, album.id), shots: shotsIn(db, album.id), gathered: looked.has(p.id), previews: filmState(db, p.id, shotsIn(db, album.id), byId, looks), ready: readyIn(shotsIn(db, album.id), byId), whole: wholeState(db, shotsIn(db, album.id), byId, wholeLooks(db, p.id, album.film, looks)), ...fits! } : null,
       // "No" clears a theme off the page. It is worked out from the verdict, so taking the verdict back brings it back.
       cleared: !album && said?.verdict === 'no', verdict: said?.verdict ?? '', note: said?.note ?? '',
     };

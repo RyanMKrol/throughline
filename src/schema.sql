@@ -85,10 +85,19 @@ CREATE TABLE IF NOT EXISTS album (
   title TEXT NOT NULL,
   film TEXT NOT NULL DEFAULT '',
   shape TEXT NOT NULL DEFAULT '',     -- portrait or landscape, once you say which
-  upload INTEGER NOT NULL DEFAULT 0   -- 1 once you choose it to upload, which needs photos and a film
+  upload INTEGER NOT NULL DEFAULT 0,  -- 1 once you choose it to upload, which needs photos and a film
+  target INTEGER NOT NULL DEFAULT 0,  -- how many photos you want it to end up with. 0 is the size you last set for any album
+  narrowed INTEGER NOT NULL DEFAULT 0 -- 1 once you say these are the photos. Until then they are candidates, and there can be more than fit a post
 );
 CREATE TABLE IF NOT EXISTS album_shot (
   shot_id INTEGER NOT NULL REFERENCES shot(id),   -- a photo can be in any number of albums
+  album_id INTEGER NOT NULL REFERENCES album(id),
+  position INTEGER NOT NULL,
+  PRIMARY KEY (album_id, shot_id)
+);
+-- Candidates you cut while narrowing an album down, in the order you cut them, so they are easy to find again. A photo is in the album or here, never both.
+CREATE TABLE IF NOT EXISTS album_cut (
+  shot_id INTEGER NOT NULL REFERENCES shot(id),
   album_id INTEGER NOT NULL REFERENCES album(id),
   position INTEGER NOT NULL,
   PRIMARY KEY (album_id, shot_id)

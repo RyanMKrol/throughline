@@ -31,12 +31,14 @@ export function contrasting(shots: Pick<Shot, 'id' | 'facts'>[], want: number, s
 export interface LookRow { id: string; name: string; grp: string }
 export const looksFound = (db: Db) => db.prepare('SELECT id, name, grp FROM look ORDER BY position').all() as LookRow[];
 
+/** Photos you cut from an album you are still narrowing down. Films already on one stay to look at, and it only makes way for another once you are done, so cutting never starts previews over. */
+const justCut = (db: Db, proposal: number) => (db.prepare('SELECT c.shot_id FROM album_cut c JOIN album a ON a.id = c.album_id WHERE a.proposal_id = ? AND a.narrowed = 0').all(proposal) as { shot_id: number }[]).map((r) => r.shot_id);
 /** The photos to try films on: the ones you chose, if they are still in the album, made up to three. */
 export function filmShots(db: Db, proposal: number, chosen: number[], shots: Map<number, Shot>): number[] {
-  const mine = (db.prepare('SELECT shot_id FROM film_photo WHERE proposal_id = ? ORDER BY position').all(proposal) as { shot_id: number }[]).map((r) => r.shot_id).filter((s) => chosen.includes(s));
+  const cut = justCut(db, proposal), mine = (db.prepare('SELECT shot_id FROM film_photo WHERE proposal_id = ? ORDER BY position').all(proposal) as { shot_id: number }[]).map((r) => r.shot_id).filter((s) => shots.has(s) && (chosen.includes(s) || cut.includes(s)));
   // One that stood in before you chose it has its pictures already.
   if (mine.length < config.lightroom.photos) mine.push(...standIns(db, proposal, shots).filter((s) => chosen.includes(s) && !mine.includes(s)));
-  return contrasting(chosen.flatMap((s) => shots.get(s) ?? []), config.lightroom.photos, mine);
+  return contrasting([...new Set([...chosen, ...mine])].flatMap((s) => shots.get(s) ?? []), config.lightroom.photos, mine);
 }
 
 /** Photos that stand in for an album's own while it has fewer than three. */
@@ -47,7 +49,7 @@ export function standIns(db: Db, proposal: number, shots: Map<number, Shot>): nu
 /** What the films go on: the album's own photos, filled up with stand-ins to three. */
 export function showing(db: Db, proposal: number, chosen: number[], shots: Map<number, Shot>): number[] {
   const own = filmShots(db, proposal, chosen, shots);
-  return [...own, ...standIns(db, proposal, shots).filter((s) => !chosen.includes(s))].slice(0, Math.max(own.length, config.lightroom.photos));
+  return [...own, ...standIns(db, proposal, shots).filter((s) => !chosen.includes(s) && !own.includes(s))].slice(0, Math.max(own.length, config.lightroom.photos));
 }
 
 /** What is made for each of these photos. Pictures are kept by photo and film, so everything that shows films shares them. */
