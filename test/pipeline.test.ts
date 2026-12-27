@@ -7,7 +7,7 @@ import { after, test } from 'node:test';
 const { Claude, PlanLimit } = await import('../src/claude.ts');
 const { getRun, openDb, runShots } = await import('../src/db.ts');
 const { copies, exportAlbum, planExport } = await import('../src/export.ts');
-const { addDirection, addTheme, compare, directions, gate, reveal, titleOf } = await import('../src/ideas.ts');
+const { addDirection, addTheme, compare, directions, gate, titleOf } = await import('../src/ideas.ts');
 const { importAnswers } = await import('../src/import.ts');
 const { Log } = await import('../src/log.ts');
 const { act, pickerState, rev, setVerdict } = await import('../src/picker.ts');
@@ -120,13 +120,14 @@ test('your ideas come first: Claude\'s themes are not even sent until you have w
   const stages = (x: object) => db.prepare('UPDATE run SET stages = ? WHERE id = ?').run(JSON.stringify(x), run), was = JSON.parse(getRun(db, 'trip').stages);
   assert.ok(was.suggest.earn); assert.equal(gate(db, run).hidden, true);
   stages({ ...was, suggest: { at: 'x' } }); assert.equal(gate(db, run).hidden, false); await suggest(db, log, new Claude(log, fakeClaude().send), run); assert.equal(gate(db, run).hidden, false); // a trip from before this
-  stages(was); assert.equal(gate(db, run).have, 1); assert.throws(() => reveal(db, run), /Write 2 more/);
+  stages(was); assert.equal(gate(db, run).have, 1);
   const s = await serve(db, log, 0), state = async () => (await fetch(`http://127.0.0.1:${(s.address() as { port: number }).port}/api/state`)).text();
   try {
     assert.ok(!/Dull|Asked/.test(await state())); /* Bright was picked, so it stays */ assert.match(await state(), /Quiet corners/);
-    addTheme(db, run, 'red things'); const id = addTheme(db, run, 'one more'); setVerdict(db, id, 'post', 'love it');
-    assert.equal(verdictText(readVerdicts(db, run), []).includes('love it'), false);
-    await gather(db, log, new Claude(log, fakeClaude().send), run); reveal(db, run); assert.match(await state(), /Dull/); assert.match(await state(), /Asked/);
+    const id = addTheme(db, run, 'red things'); setVerdict(db, id, 'post', 'love it');
+    assert.equal(verdictText(readVerdicts(db, run), []).includes('love it'), false); assert.ok(!/Dull|Asked/.test(await state()));
+    addTheme(db, run, 'one more'); // the third shows them all, with nothing to press
+    await gather(db, log, new Claude(log, fakeClaude().send), run); assert.match(await state(), /Dull/); assert.match(await state(), /Asked/);
     assert.ok(verdictText(readVerdicts(db, run), []).includes('love it'));
     const theirs = db.prepare("SELECT p.id FROM proposal p WHERE run_id = ? AND axis NOT IN ('own', 'asked') AND EXISTS (SELECT 1 FROM proposal_shot WHERE proposal_id = p.id AND role = 'member')").get(run) as { id: number };
     db.prepare('UPDATE fit SET score = 0 WHERE proposal_id = ?').run(id); assert.deepEqual(compare(db, run).find((x) => x.own === id)!.close, []);

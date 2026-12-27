@@ -98,7 +98,7 @@ async function main(): Promise<void> {
   if (command === 'status') {
     const runs = db.prepare('SELECT name FROM run ORDER BY id DESC').all() as { name: string }[];
     if (!runs.length) return say('No trips yet. Start with: npm run albums -- prepare <folder> --go');
-    for (const { name } of runs) { const r = getRun(db, name), done = stagesDone(r), shots = runShots(db, r.id); say(`${r.name}: ${n(shots.length, 'photo')} after grouping, ${shots.filter((s) => s.mark).length} marked`, `  finished: ${Object.entries(done).map(([k, v]) => `${k} (${v.at.slice(0, 16).replace('T', ' ')} UTC)`).join(', ') || 'nothing yet'}`, `  next: ${next(db, r).command}`); }
+    for (const { name } of runs) { const r = getRun(db, name), done = stagesDone(r), shots = runShots(db, r.id); say(`${r.name}: ${n(shots.length, 'photo')} after grouping, ${shots.filter((s) => s.mark).length} marked`, `  finished: ${Object.entries(done).filter(([k]) => k !== 'held').map(([k, v]) => `${k} (${v.at.slice(0, 16).replace('T', ' ')} UTC)`).join(', ') || 'nothing yet'}`, `  next: ${next(db, r).command}`); }
     return say(`Data: ${config.home}`, `Logs: ${paths.logs()}`);
   }
   if (!['serve', 'look', 'suggest', 'gather', 'steer', 'films', 'ready', 'export', 'finish', 'reset', 'import'].includes(command)) throw new Error(`There is no command called "${command}". Run it with --help to see them all.`);
@@ -107,7 +107,7 @@ async function main(): Promise<void> {
     say('', `Open http://localhost:${(server.address() as { port: number }).port}`, 'Press Ctrl+C to stop.', `Logs: ${log.dir}`);
     for (const s of ['SIGINT', 'SIGTERM'] as const) process.once(s, () => { log.end('stopped'); process.exit(0); });
     // Background work can take hours and carries on after a restart, so an update doesn't wait for it.
-    keepUpdated(log, () => !jobs.busy && !copying.busy && !(lightroom.busy && lightroom.current!.step !== 'ready' && !lightroom.current!.early) && Date.now() - seen.change > 20_000, () => log.end('done', { why: 'restarting with a new version' }));
+    keepUpdated(log, () => !(jobs.busy && !jobs.current!.early) && !copying.busy && !(lightroom.busy && lightroom.current!.step !== 'ready' && !lightroom.current!.early) && Date.now() - seen.change > 20_000, () => log.end('done', { why: 'restarting with a new version' }));
     return;
   }
   const r = getRun(db, o.trip);

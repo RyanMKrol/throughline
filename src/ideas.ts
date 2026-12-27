@@ -33,19 +33,13 @@ export function addTheme(db: Db, runId: number, typed: unknown): number {
 
 /**
  * On a new trip Claude's themes stay hidden until you have written some of your own, because it is hard to think of
- * other ideas once you have seen them. earn is set by the first suggestions, so trips from before this never hide.
+ * other ideas once you have seen them. The last of yours shows them all, with nothing to press. earn is set by the first
+ * suggestions, so trips from before this never hide. reveal is from when you had to ask.
  */
 export function gate(db: Db, runId: number) {
   const done = stagesDone(getRun(db, String(runId))) as { suggest?: { earn?: boolean }; reveal?: object };
-  return { hidden: !done.reveal && (!done.suggest || !!done.suggest.earn), revealed: !!done.reveal, ready: !!done.suggest, have: ownThemes(db, runId).length, need: config.albums.ownFirst };
-}
-
-export function reveal(db: Db, runId: number): void {
-  const g = gate(db, runId);
-  if (!g.hidden) return;
-  if (g.have < g.need) throw new Refused(`Write ${g.need - g.have} more of your own first.`);
-  if (!g.ready) throw new Refused("Claude hasn't made its themes yet.");
-  finishStage(db, runId, 'reveal', { ideas: g.have });
+  const have = ownThemes(db, runId).length, need = config.albums.ownFirst, earned = !!done.reveal || !!done.suggest?.earn && have >= need;
+  return { hidden: !earned && (!done.suggest || !!done.suggest.earn), revealed: earned, ready: !!done.suggest, have, need };
 }
 
 /** Whether you said your shortlist of themes is done. New themes from Claude open it again. A finished trip is past it. */

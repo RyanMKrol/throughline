@@ -91,6 +91,8 @@ async function post(what, body) {
 const DOING = { prepare: 'Reading the photos', look: 'Claude is looking', suggest: 'Finding albums', gather: 'Finding photos', steer: 'Finding more themes', films: 'Making film previews', finish: 'Finishing the trip', reset: 'Resetting the trip' };
 const running = () => job?.state === 'running';
 const copying = () => copy?.state === 'running';
+/** A step of Claude's or a read that you asked for. Claude's own search for themes is background work: it makes way for these. */
+const busy_ = () => running() && !job.early;
 const live = (j) => j?.state === 'running', making_ = () => live(filming), readying = () => [queue.ready?.state, queue.ready?.spares?.state].some((s) => s === 'working' || s === 'waiting') || !!queue.ready?.other || ahead().items.length > 0 && !ahead().problem;
 /** Film previews the tool makes before you ask: the one running now, what is still to come, and what stopped it. The rest of the film work is what you asked for. */
 const ahead = () => ({ items: [], left: [], problem: '', ...queue.early }), early_ = () => making_() && !!filming.early, early_ahead = (p, kind = 'three') => ahead().items.some((x) => x.album === p.id && x.kind === kind), asked_ = () => making_() && !filming.early;
@@ -108,7 +110,9 @@ function follow() {
     // The next one can have started already, so how the last one ended is in "last".
     const overs = were.flatMap((was, i) => { if (!was) return []; const is = [job, filming, copy][i], last = [now.last, now.lastFilms][i]; return is?.started === was.started ? (live(is) ? [] : [is]) : [last?.started === was.started ? last : was]; });
     const readied = had && had.state !== 'done' && queue.ready?.state === 'done' && had.trip === queue.ready.trip;
-    if (!overs.length && !readied && live(job) === !!were[0] && live(filming) === !!were[1] && had?.state === queue.ready?.state) { tick(); return follow(); }
+    // One run finds photos for several themes, so each is shown as soon as its own are found.
+    const another = live(were[0]) && live(job) && job.step === 'gather' && were[0].stage !== job.stage;
+    if (!overs.length && !readied && !another && live(job) === !!were[0] && live(filming) === !!were[1] && had?.state === queue.ready?.state) { tick(); return follow(); }
     await load(); draw();
     if (readied && !toldReady.has(had.trip)) { toldReady.add(had.trip); toast(`${queue.ready.name}: every photo is ready for films.`); }
     for (const over of overs) ended(over);
@@ -122,7 +126,7 @@ function ended(over) {
     // A new trip only has a page once its photos are read.
     const made = over.step === 'prepare' && over.trip === null && T.trips.find((t) => t.name === over.name);
     if (made && where().page === 'trips') location.hash = link('home', made.id);
-    toast(`${over.title ?? over.name}: ${{ prepare: 'the photos are ready.', look: 'Claude has looked at every photo.', suggest: S?.gate?.hidden ? "Claude's themes are ready. Write your own to see them." : 'your album ideas are ready.', gather: 'Claude has found the photos that fit.', steer: 'Claude has finished looking.', films: over.kind === 'whole' ? 'the whole album is ready in your films.' : 'your film previews are ready.', finish: 'the originals are in the Bin. Everything else is kept.', reset: 'it is cleared. Your photos were not touched.' }[over.step]}`);
+    toast(`${over.title ?? over.name}: ${{ prepare: 'the photos are ready.', look: 'Claude has looked at every photo.', suggest: S?.gate?.hidden ? `Claude's themes are ready. Write ${S.gate.need - S.gate.have} more of your own to see them.` : "Claude's themes are here.", gather: 'Claude has found the photos that fit.', steer: 'Claude has finished looking.', films: over.kind === 'whole' ? 'the whole album is ready in your films.' : 'your film previews are ready.', finish: 'the originals are in the Bin. Everything else is kept.', reset: 'it is cleared. Your photos were not touched.' }[over.step]}`);
     if (over.step === 'reset') startAgain(over.trip);
   }
 }
@@ -136,10 +140,9 @@ async function startAgain(trip) {
 }
 /** Shows how far things are, in place, so nothing you are pointing at is taken away. */
 function tick() {
-  document.querySelectorAll('.job').forEach((x) => { const fresh = progress(x.dataset.of === 'films' ? filming : job), p = x.querySelector('p'); p.replaceChildren(...fresh.querySelector('p').childNodes); x.querySelector('progress').replaceWith(fresh.querySelector('progress')); });
   for (const x of document.querySelectorAll('#side [data-say]')) { const p = S.picker.proposals.find((y) => y.id === Number(x.dataset.say)); if (p?.album) x.textContent = standing(p).say; }
   if ($('status')) sync($('status'), statusBox());
-  if ($('jobsay')) { const w = jobWords(); $('jobsay').textContent = w.say; $('jobsay').classList.toggle('machine', w.busy); }
+  if ($('jobsay')) { const w = jobWords(); $('jobsay').textContent = w.say; $('jobsay').classList.toggle('machine', w.busy); $('jobsay').classList.toggle('back', !!w.back); }
 }
 /** Makes an element on the page say what a fresh one says. What didn't change stays, so a button you are pressing or a list you opened isn't taken away. */
 function sync(old, now) {
@@ -160,11 +163,8 @@ const stageOf = (j) => STAGES[j.stage] ?? j.stage[0].toUpperCase() + j.stage.sli
 /** The running step in a few words, such as "Making previews, 128 of 207 films". */
 const doing = (j) => `${j.step === 'films' ? (j.stage === 'get the photos ready' ? 'Getting its photos ready' : j.kind === 'whole' ? 'Making the whole album' : 'Making previews') : DOING[j.step]}${j.total ? `, ${howFar(j, true)}` : ''}`;
 const stop = (j, all) => post('stop', { films: j.step === 'films', all });
-function progress(j = job) {
-  const mins = Math.round((Date.now() - new Date(j.started)) / 60000), stage = stageOf(j);
-  return h('div', { className: 'job', 'data-of': j.step === 'films' ? 'films' : 'job' }, h('p', {}, `${stage}${j.total ? `: ${howFar(j)}` : ''}`, h('span', { className: 'quiet' }, !mins ? '' : j.before ? ` · began in the background ${count(mins, 'minute')} ago` : ` · ${count(mins, 'minute')} so far`)),
-    h('div', { className: 'row' }, h('progress', { ...(j.total ? { max: j.total, value: j.done } : {}), 'aria-label': stage }), h('button', { onclick: () => stop(j) }, 'Stop')));
-}
+/** Says on a page that something is being worked on. How far it is, and Stop, are only in the status, so they are never there twice. */
+const onIt = (words, back) => h('p', { className: `onit ${back ? 'back' : ''}` }, words);
 /** How the last try ended, when it didn't finish. */
 const ending = (job_ = job) => h('div', { className: 'ended' }, h('p', { className: 'warn' }, job_.state === 'paused' ? "Paused: your Claude plan's allowance is used up for now. Try again once it resets." : job_.state === 'interrupted' ? 'Stopped before it finished.' : `It stopped: ${job_.error}`),
   h('p', { className: 'small quiet' }, 'Finished work is kept, so trying again carries on from there.', job_.logs && ' Logs: ', job_.logs && h('code', {}, job_.logs)));
@@ -174,7 +174,7 @@ async function start(step, more) { const r = await post('run', { step, ...more }
 async function album(action) { const s = await post('album', { action, rev: S.rev }); if (s) { S = s; draw(); } return s; }
 async function place(edit) {
   const was = placesDone(), s = await post('place', { edit });
-  if (s) { S = s; draw(); if (!was && ['confirm', 'name'].includes(edit.do)) afterPlaces(); }
+  if (s) { S = s; job = s.job; queue = s.queue; follow(); draw(); if (!was && ['confirm', 'name'].includes(edit.do)) afterPlaces(); }
   return s;
 }
 const placesDone = () => setupSteps().find((s) => s.page === 'places').done;
@@ -249,8 +249,8 @@ function newTrip(stopped) {
     f.lines && h('div', { className: 'found' }, f.lines.map((l) => h('p', {}, l)),
       f.problem ? h('p', { className: 'warn' }, f.problem) : [
         f.same && h('p', { className: 'warn' }, 'This folder is already in ', h('a', { href: link('home', f.same.id) }, f.same.name), '. A new trip would share its photos, including the ones already in albums.'),
-        h('div', { className: 'row' }, h('label', { htmlFor: 'name' }, 'Name'), name, h('button', { className: 'main', onclick: () => create(f.folder, name.value) }, running() ? 'Add to the queue' : 'Read the photos')),
-        h('p', { className: 'small quiet' }, running() ? (asked().length ? 'It will wait for its turn.' : `It will wait until ${onceDone()}.`) : 'This makes a small JPEG of every photo and finds the near-identical ones. Nothing goes to Claude yet.')]));
+        h('div', { className: 'row' }, h('label', { htmlFor: 'name' }, 'Name'), name, h('button', { className: 'main', onclick: () => create(f.folder, name.value) }, busy_() ? 'Add to the queue' : 'Read the photos')),
+        h('p', { className: 'small quiet' }, busy_() ? (asked().length ? 'It will wait for its turn.' : `It will wait until ${onceDone()}.`) : 'This makes a small JPEG of every photo and finds the near-identical ones. Nothing goes to Claude yet.')]));
 }
 async function create(folder, name) { const r = await post('new', { folder, name }); if (r) { fresh = null; job = r.job; queue = r.queue; follow(); draw(); if (asked().some((x) => x.trip === null && x.name === name.trim())) toast(`${name.trim()} is in the queue.`); } }
 
@@ -266,13 +266,13 @@ function onceDone() {
   return { prepare: `the photos${here ? '' : ` of ${job.name}`} have been read`, look: `Claude has looked at the photos${here ? '' : ` of ${job.name}`}`, suggest: `Claude has found themes${of}`, gather: here ? 'Claude has found photos for your themes' : `Claude has found photos${of}`, steer: `Claude has found the themes you asked for${here ? '' : ` in ${job.name}`}`, finish: `${job.name} is finished`, reset: `${job.name} is cleared` }[job.step];
 }
 const waitingWords = (q) => { const before = q ? asked().filter((x) => !x.problem && x.id < q.id).length : asked().filter((x) => !x.problem).length;
-  return q?.problem ? '' : running() ? (before ? `${nth(before + 1)} in line. It starts by itself.` : `It starts by itself once ${onceDone()}.`) : q?.step === 'prepare' ? 'It starts by itself once the copying or film previews that use its photos have finished.' : queue.asked?.spent ? "Your Claude plan's allowance is used up for now. Start it once that resets." : 'It is about to start.'; };
+  return q?.problem ? '' : busy_() ? (before ? `${nth(before + 1)} in line. It starts by itself.` : `It starts by itself once ${onceDone()}.`) : q?.step === 'prepare' ? 'It starts by itself once the copying or film previews that use its photos have finished.' : queue.asked?.spent ? "Your Claude plan's allowance is used up for now. Start it once that resets." : 'It is about to start.'; };
 const changeAsked = (body) => post('asked', { ...body, ...ofTrip(null) }).then((s) => { if (s) { job = s.job; queue = s.queue; follow(); draw(); } });
 const waitingButtons = (q, look) => [!running() && (q.problem || q.step !== 'prepare') && h('button', { className: look, onclick: () => changeAsked({ start: q.id }) }, q.problem ? 'Try again' : 'Start now'), h('button', { className: look, onclick: () => changeAsked({ remove: q.id }) }, 'Take out')];
 /** Its button, then what it would do, then how far it is, then how it ended. */
 function runner(step, label, { wait = '', look = 'main', okay = 'Go ahead', ticks, ready = () => true, more } = {}) {
-  const here = job?.trip === S.trip.id && job.step === step, plan = asking?.step === step && asking, ours = running() && job.trip === S.trip.id, later = running() && !ALONE.includes(step) && !(ours && ALONE.includes(job.step)), held = running() && !later && !(step === 'reset' && ours && job.step !== 'finish'), q = waitsHere(step);
-  if (here && running()) return progress();
+  const here = job?.trip === S.trip.id && job.step === step, plan = asking?.step === step && asking, ours = busy_() && job.trip === S.trip.id, later = busy_() && !ALONE.includes(step) && !(ours && ALONE.includes(job.step)), held = busy_() && !later && !(step === 'reset' && ours && job.step !== 'finish'), q = waitsHere(step);
+  if (here && running()) return onIt(`${titleOf(job)} now.`, job.early);
   if (q) return h('div', { className: 'found' }, h('p', { className: q.problem ? 'warn' : '' }, q.problem || `This is in the queue. ${waitingWords(q)}`), h('div', { className: 'row' }, waitingButtons(q)));
   return h('div', { className: 'runner' }, here && failed() && !plan && ending(),
     plan ? h('div', { className: 'found' }, plan.lines.map((l) => h('p', { className: 'lines' }, l)), later && !plan.problem && h('p', { className: 'lines' }, waitingWords()), plan.problem ? h('p', { className: 'warn' }, plan.problem) : ticks?.(plan),
@@ -284,12 +284,9 @@ function runner(step, label, { wait = '', look = 'main', okay = 'Go ahead', tick
 // ---- set-up: once per trip ----
 const ready = () => !S.gate.hidden; // Claude's themes are there to see, so albums can start
 const written = () => S.gate.have >= S.gate.need; // your own ideas, so Claude's no longer have to wait for them
-/** Claude's themes are made and may be seen, once you ask. */
-const canShow = () => S.gate.hidden && S.gate.ready && written();
 /** Your shortlist of themes is done, or you went on to an album's photos already. Until then the albums wait behind it. */
 const begun = () => S.shortlisted || albumsNow().some((p) => p.album.shots.length);
 async function toAlbums() { const s = S.shortlisted ? S : await post('shortlisted', {}); if (s) { S = s; location.hash = landing('home'); } }
-async function showThemes() { const s = await post('reveal', {}); if (s) { S = s; location.hash = link('themes'); } }
 function setupSteps() {
   const d = S.done, marks = Object.keys(S.marking.marks).length, open = S.places.filter((p) => !p.confirmed).length, busy = (step) => job?.trip === S.trip.id && job.step === step && running();
   return [
@@ -315,7 +312,7 @@ function lookPage() {
   const d = S.done.look, read = S.done.prepare;
   show(h('h1', {}, 'Let Claude look'),
     // Lightroom's own progress sits beside this step, so it has to be clear that nothing here waits for it.
-    !d && read && h('p', {}, h('strong', {}, `Your ${count(read.photos, 'photo')} ${read.photos === 1 ? 'has' : 'have'} been read${running() ? '' : ', so you can start this now'}.`), ` Reading them made a small JPEG of each one, and those are what Claude looks at.${read.shots < read.photos ? ` It also put near-identical photos into groups. Each group counts as one, which leaves ${read.shots}.` : ''}`),
+    !d && read && h('p', {}, h('strong', {}, `Your ${count(read.photos, 'photo')} ${read.photos === 1 ? 'has' : 'have'} been read${busy_() ? '' : ', so you can start this now'}.`), ` Reading them made a small JPEG of each one, and those are what Claude looks at.${read.shots < read.photos ? ` It also put near-identical photos into groups. Each group counts as one, which leaves ${read.shots}.` : ''}`),
     !d && readying() && h('p', { className: 'quiet' }, 'Lightroom is still getting photos ready for films. That is separate, and this step doesn\'t wait for it.'),
     h('p', {}, d ? 'Every photo has a note, and the places have names.' : 'Claude picks the best photo from each near-identical group, describes every photo and names the places. The next steps need this, so it comes first. You can leave this page while it works.'),
     runner('look', d ? 'Look again' : 'Start', { look: d ? '' : 'main' }), onward('look'));
@@ -408,9 +405,12 @@ function places() {
 }
 
 // ---- marking ----
+let markedOut = 0; // the trip that had enough marks when this page last looked
 const KEYS = { yes: 'Q', maybe: 'W', no: 'E' }; // left, middle and right, as the buttons are
 function marking() {
   const { order, ask, enough, marks } = S.marking, done = Object.keys(marks).length, ideas = !!S.done.suggest;
+  // Marking doesn't ask for the page again, and the last mark needed can set off Claude's own search.
+  if (done >= enough && !ideas && markedOut !== S.trip.id) { markedOut = S.trip.id; saving.then(load).then(draw); }
   marking.set = null;
   if (done >= enough && !markMore) return show(h('h1', {}, "You've done enough"),
     h('p', {}, `You marked ${count(done, 'photo')}. That's plenty for Claude to learn your taste, so there's no need to mark the rest.`),
@@ -464,16 +464,31 @@ function themes() {
 }
 /** The themes you want as albums, out of the list below but always in sight above it. */
 const yourList = () => { const list = albumsNow(); return list.length > 0 && h('section', { className: 'later', 'aria-labelledby': 'listed' }, h('h2', { id: 'listed' }, `Your shortlist (${list.length})`), h('ul', { className: 'listed' }, list.map((p) => { const cover = p.album.shots[0] ?? p.examples[0] ?? p.members[0]; return h('li', { id: `a${p.id}` }, cover ? img(cover, 360, '') : h('span', { className: 'nocover' }), h('div', {}, h('strong', {}, p.title), p.album.shots.length > 0 && h('span', { className: 'small quiet' }, `${count(p.album.shots.length, 'photo')} chosen`)), !S.done.finish && h('button', { className: 'small', 'aria-label': `Take ${p.title} off the shortlist`, onclick: () => unpick(p) }, 'Take off')); }))); };
+const searching = () => running() && job.trip === S.trip.id && job.step === 'suggest';
+/** What Claude's own search still waits for you to do: it builds on the places and learns from the marks. */
+const searchNeeds = () => setupSteps().find((s) => !s.done && s.page !== 'ideas');
+/** How Claude's own themes are coming along. It looks for them by itself, so there is only something to press after it stopped. */
+function theirs(short) {
+  const { held, problem } = S.search, q = waitsHere('suggest'), needs = searchNeeds(), then = short > 0 ? '' : ' They show up here as soon as they are ready.', go = (label) => h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => start('suggest') }, label));
+  if (S.gate.ready) return h('p', {}, `Claude's themes are ready. Write ${short} more to see them.`);
+  if (searching()) return onIt(`Claude is finding its own themes, without seeing yours.${then}`, true);
+  if (q) return h('div', { className: 'found' }, h('p', { className: q.problem ? 'warn' : '' }, q.problem || `Claude's own search is in the queue. ${waitingWords(q)}`), h('div', { className: 'row' }, waitingButtons(q)));
+  if (held) return h('div', { className: 'found' }, held.state === 'interrupted' ? h('p', {}, "You stopped Claude's search for its own themes. Finished work is kept.") : ending(held), go('Carry on'));
+  if (needs) return h('p', {}, 'Claude starts on its own themes once this is done: ', h('a', { href: link(needs.page) }, needs.t.toLowerCase().replace('claude', 'Claude')), '.');
+  if (problem) return h('p', { className: 'warn' }, problem);
+  if (queue.asked?.spent && !running()) return h('div', { className: 'found' }, h('p', {}, "Your Claude plan's allowance is used up for now."), go('Start now'));
+  return h('p', { className: 'quiet' }, `Claude looks for its own themes next, by itself.${then}`);
+}
 /** A new trip: your ideas come first, with your photos to look through. Nothing here gives Claude's away. */
 function ownFirst() {
-  if (!S.gate.hidden) return location.replace(link('themes'));
-  const { have, need, ready } = S.gate, own = S.picker.proposals.filter((p) => p.own && !p.cleared), away = S.picker.proposals.filter((p) => p.cleared), left = own.filter((p) => !p.album), short = need - have, making = job?.trip === S.trip.id && job.step === 'suggest' && running();
+  const { have, need } = S.gate, shown = !S.gate.hidden;
+  // Claude's themes can arrive while you are in the middle of something here. Then they wait behind a button.
+  if (shown && !(draw.at === location.hash && (idea.trim() || $('big').open))) return location.replace(link('themes'));
+  const own = S.picker.proposals.filter((p) => p.own && !p.cleared), away = S.picker.proposals.filter((p) => p.own && p.cleared), left = own.filter((p) => !p.album), short = need - have;
   show(h('h1', {}, 'Your ideas first'),
-    h('p', {}, `Look through your photos and write ${need} themes you can see in them. Rough ones are fine, and nothing judges them. After that, you can see what Claude came up with on its own.`),
+    h('p', {}, `Look through your photos and write ${need} themes you can see in them. Rough ones are fine, and nothing judges them. Claude looks for its own meanwhile, and you see those once you have ${need}.`),
     h('ol', { className: 'earned', 'aria-label': `${Math.min(have, need)} of ${need} written` }, Array.from({ length: need }, (_, i) => h('li', { className: i < have ? 'on' : '' }, i < have ? '✓' : i + 1)), h('span', { className: 'quiet' }, short > 0 ? `${count(short, 'idea')} to go` : 'All done')),
-    ready ? short <= 0 && h('div', { className: 'found' }, h('p', {}, "Claude's themes are ready. It made them without seeing yours."), h('div', { className: 'row' }, h('button', { className: 'main', onclick: showThemes }, "Show me Claude's themes"), h('span', { className: 'quiet small' }, 'Or keep writing. There is no rush.')))
-      : h('div', { className: 'found' }, h('p', {}, making ? 'Claude is working on its own themes, without seeing yours. You can write while it does.' : waitsHere('suggest') ? `Claude's own search for themes is queued. ${waitsHere('suggest').problem || waitingWords(waitsHere('suggest'))} You can keep writing.` : `Claude also looks for themes, without seeing yours. ${short > 0 ? 'That comes after your own.' : 'It takes a few minutes, and you can keep writing meanwhile.'}`),
-        waitsHere('suggest') ? h('div', { className: 'row' }, waitingButtons(waitsHere('suggest'))) : runner('suggest', 'Let Claude start', { wait: !S.done.look ? 'Claude has to look at the photos first.' : short > 0 ? `You can start this once you have written ${short} more of your own.` : '' })),
+    shown ? h('p', { className: 'row' }, "Claude's themes are here.", h('a', { className: 'btn main', href: link('themes') }, 'See all the themes')) : theirs(short),
     yourList(), ideaBox(true),
     left.length > 0 && [h('h1', { className: 'later' }, 'Themes you wrote'), left.map(ownCard)],
     removed(away),
@@ -494,7 +509,7 @@ function compared() {
 function ideaBox(under) {
   const box = h('textarea', { id: 'idea', value: idea, rows: 2, maxLength: 500, placeholder: S.gate.hidden ? 'Something you keep noticing in these photos' : 'For example: quiet corners with nobody in them', 'aria-labelledby': 'idea-label', oninput: () => { idea = box.value; },
     onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send('theme'); } } });
-  const send = async (what) => { const s = await post(what, { text: box.value }); if (!s) return; idea = ''; S = s; job = s.job; queue = s.queue; follow(); draw(); const q = waitsHere(what === 'theme' ? 'gather' : 'steer'); toast(q ? `Added. ${waitingWords(q)}` : 'Added. Claude is looking now.'); };
+  const send = async (what) => { const was = S.gate.hidden, s = await post(what, { text: box.value }); if (!s) return; idea = ''; S = s; job = s.job; queue = s.queue; follow(); draw(); if (was && !S.gate.hidden) return toast(`That's ${S.gate.need}. Here are Claude's themes too.`); const q = waitsHere(what === 'theme' ? 'gather' : 'steer'); toast(q ? `Added. ${waitingWords(q)}` : 'Added. Claude is looking now.'); };
   return h('section', { className: `idea ${under ? 'later' : ''}` }, h('h1', { id: 'idea-label' }, 'Your own idea'),
     h('p', { className: 'quiet' }, 'A subject, a colour, a mood, a place. Write it however it comes to you.'), box,
     h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => send('theme') }, 'Find photos for this'), !S.gate.hidden && h('button', { onclick: () => send('direction') }, 'Ask Claude for themes like this')),
@@ -502,13 +517,15 @@ function ideaBox(under) {
 }
 /** A short theme is its own title, so it isn't shown twice. */
 const sameWords = (p) => p.detail.same.toLowerCase().replace(/[.\s]+$/, '') === p.title.toLowerCase();
+/** The theme that photos are being found for right now. */
+const themeOf = (j) => j?.step === 'gather' && /^find photos for (.+)$/s.exec(j.stage)?.[1];
 /** What Claude is doing about a theme you wrote or a direction you gave. */
-const looking_ = (step, words, also) => { const here = job?.trip === S.trip.id && job.step === step; return here && running() ? progress() : waitsHere(step) ? h('p', { className: 'quiet' }, `${words === 'Look now' ? 'Claude will look' : 'Claude will find its photos'}. ${waitingWords(waitsHere(step))}`) : h('div', {}, here && failed() && ending(), h('div', { className: 'row' }, h('button', { onclick: () => start(step) }, words), also)); };
-const directionLine = (d) => h('div', { className: 'found' }, h('p', {}, h('strong', {}, d.text)), d.found === 0 ? h('p', { className: 'quiet' }, "Claude found nothing new for this that your photos could carry. Try other words, or use \"Find photos for this\" to look for yourself.") : looking_('steer', 'Look now'));
+const looking_ = (step, words, now, also) => { const here = job?.trip === S.trip.id && job.step === step; return here && running() && now ? onIt(step === 'gather' ? 'Claude is finding its photos.' : 'Claude is looking.') : here && running() || waitsHere(step) ? h('p', { className: 'quiet' }, 'Waiting its turn.') : h('div', {}, here && failed() && ending(), h('div', { className: 'row' }, h('button', { onclick: () => start(step) }, words), also)); };
+const directionLine = (d) => h('div', { className: 'found' }, h('p', {}, h('strong', {}, d.text)), d.found === 0 ? h('p', { className: 'quiet' }, "Claude found nothing new for this that your photos could carry. Try other words, or use \"Find photos for this\" to look for yourself.") : looking_('steer', 'Look now', d === S.directions.find((x) => x.found === null)));
 /** A theme in your words. Its photos are the closest fits, and nothing scores the idea. */
 function ownCard(p) {
   return h('article', { className: 'album own', id: `a${p.id}` }, h('h2', {}, p.title), !sameWords(p) && h('p', { className: 'facts' }, p.detail.same),
-    p.gathered ? [h('p', { className: 'small quiet' }, p.examples.length ? `${count(p.fitting, 'photo')} ${p.fitting === 1 ? 'fits' : 'fit'}. ${p.fitting > p.examples.length ? 'The closest ones:' : ''}` : 'No photo is a close fit. You can still look through all of them.'), p.examples.length > 0 && h('div', { className: 'overview' }, p.examples.map((s) => photo(s, p.examples)))] : looking_('gather', 'Find the photos', !waitsHere('gather') && !(running() && job.step === 'gather' && job.trip === S.trip.id) && removeButton(p)),
+    p.gathered ? [h('p', { className: 'small quiet' }, p.examples.length ? `${count(p.fitting, 'photo')} ${p.fitting === 1 ? 'fits' : 'fit'}. ${p.fitting > p.examples.length ? 'The closest ones:' : ''}` : 'No photo is a close fit. You can still look through all of them.'), p.examples.length > 0 && h('div', { className: 'overview' }, p.examples.map((s) => photo(s, p.examples)))] : looking_('gather', 'Find the photos', themeOf(job) === p.title, !waitsHere('gather') && !(running() && job.step === 'gather' && job.trip === S.trip.id) && removeButton(p)),
     (p.gathered || waitsHere('gather') || running() && job.step === 'gather' && job.trip === S.trip.id) && h('div', { className: 'row' }, p.gathered && listButton(p), removeButton(p)));
 }
 /** Puts a theme on the shortlist and stays here, for the next one. */
@@ -668,7 +685,7 @@ function choosing(p, a) {
   const grid = (list) => h('div', { className: `wall ${flat ? 'flat' : ''}` }, list.map((s) => cell(p, s, list)), h('i'));
   const part = (label, list, open, set, note) => { const box = h('details', { className: 'section', open, ontoggle: () => { set(box.open); if (box.open && !box.querySelector('.wall')) box.append(grid(list)); } }, h('summary', {}, label), note && h('p', { className: 'quiet small' }, note), open && grid(list)); return list.length > 0 && box; };
   return [shapeBox(p, a), h('div', { className: 'row tools' }, h('label', { htmlFor: 'size' }, 'Photo size'), size, a.shape && h('label', { className: 'row' }, cuts, "Show what's cut off"), !p.own && h('label', { className: 'row' }, labels, "Label Claude's examples")),
-    !a.gathered && (mine && running() ? h('div', { className: 'found' }, h('p', {}, 'Claude is looking through your photos for ones that fit. You can start choosing now.'), progress())
+    !a.gathered && (mine && running() ? h('div', { className: 'found' }, onIt('Claude is finding more photos that fit. You can start choosing now.'))
       : waitsHere('gather') ? h('p', { className: 'found' }, `Claude will look for more photos that fit. ${waitingWords(waitsHere('gather'))} You can start choosing now.`)
       : h('div', { className: 'found' }, mine && failed() && ending(), h('p', {}, p.own ? 'Claude can look through the trip for photos that fit.' : 'These are only the photos from the suggestion. Claude can look through the rest of the trip for more that fit.'), h('button', { className: 'main', onclick: () => start('gather') }, 'Find every photo that fits'))),
     hint, grid(strong),
@@ -806,7 +823,7 @@ function filmPanel(p, a) {
   const swap = !live && a.shots.length > v.photos.length && h('button', { className: 'plain', onclick: () => { const shots = v.photos.map((x) => x.shot); trying = { album: p.id, shots, order: [...shots, ...a.shots.filter((s) => !shots.includes(s))] }; draw(); } }, 'Choose different photos');
   // Once there is something to compare, the films come first and this is one line.
   if (v.status === 'ready' && !live && !wait && !broke && !pick) return h('p', { className: 'ready' }, said, ' ', stand > 0 && h('span', { className: 'quiet' }, standInWords(v, stand)), stand > 0 && ' ', stand > 0 && h('a', { href: albumLink(p) }, 'Choose photos'), swap);
-  return h('div', { className: 'found first' }, h('p', { className: 'state-line' }, said), live && progress(filming), broke ? ending({ state: 'stopped', error: broke.problem, logs: broke.logs }) : left && !live && !wait && !plan ? ending({ state: 'stopped', error: left.problem, logs: left.logs }) : filmJob(p) && !filming.early && failed(filming) && !plan && !wait && ending(filming),
+  return h('div', { className: 'found first' }, h('p', { className: 'state-line' }, said), broke ? ending({ state: 'stopped', error: broke.problem, logs: broke.logs }) : left && !live && !wait && !plan ? ending({ state: 'stopped', error: left.problem, logs: left.logs }) : filmJob(p) && !filming.early && failed(filming) && !plan && !wait && ending(filming),
       wait && queue.held && h('p', { className: 'warn' }, queue.held),
       v.photos.length > 0 && (pick ? tryOn(p, a) : [h('div', { className: 'three' }, v.photos.map((x) => h('div', {}, img(x.shot, 360)))),
         h('p', { className: 'small quiet' }, stand ? `${standInWords(v, stand)}${own && !yours && live && !early_() ? ` ${stand === 1 ? 'It is' : 'They are'} done after yours.` : ''}` : v.photos.every((x) => v.suggested.includes(x.shot)) ? 'Suggested because they differ most in light and colour. ' : 'The films go on these. ', swap)]),
@@ -1041,7 +1058,7 @@ function wholePage() {
   const live = filmJob(p, 'whole') && making_(), at = waiting().findIndex((q) => q.album === p.id && q.kind === 'whole'), wait = at >= 0, broke = queue.items.find((q) => q.album === p.id && q.kind === 'whole' && q.problem);
   const words = (n, x) => `${count(x.pictures, 'picture')}, about ${count(x.mins, 'minute')}`, add = asked_() ? 'Add to the queue' : 'Make them';
   if (!looks.length || !w.photos.length) return show(h('p', {}, !p.album.shots.length ? 'Choose some photos for this album first.' : 'Shortlist the films you like first. Lightroom then puts each one on every photo here by itself, so you can compare the album from start to end.'), h('div', { className: 'row' }, h('a', { className: 'btn main', href: p.album.shots.length ? filmLink(p) : albumLink(p) }, p.album.shots.length ? 'Compare films' : 'Choose photos'), putBack(p)));
-  const box = live ? [h('p', { className: 'state-line' }, `Lightroom is putting ${looks.length > 1 ? `your ${looks.length} films` : lookName(S.looks.find((x) => x.id === looks[0]))} on the whole album. You can work on another one.`), progress(filming), h('button', { onclick: () => load().then(draw) }, 'Show the ones made so far')]
+  const box = live ? [h('p', { className: 'state-line' }, `Lightroom is putting ${looks.length > 1 ? `your ${looks.length} films` : lookName(S.looks.find((x) => x.id === looks[0]))} on the whole album. You can work on another one.`), h('button', { onclick: () => load().then(draw) }, 'Show the ones made so far')]
     : wait ? [h('p', { className: 'state-line' }, `${at ? `${nth(at + 1)} in the queue` : 'Next in the queue'}, in ${count(waiting()[at].looks.length, 'film')}. ${queue.held ? 'The queue has stopped.' : 'It starts by itself.'}`), queue.held && h('p', { className: 'warn' }, queue.held),
       h('div', { className: 'row' }, queue.held && h('button', { className: 'main', onclick: () => queued({}) }, 'Try again'), makeNow(waiting()[at]), h('button', { onclick: () => queued({ remove: waiting()[at].id }) }, 'Take out of the queue'))]
     : early_ahead(p, 'whole') && !ahead().problem ? h('p', { className: 'state-line' }, `${count(need.pictures, 'picture')} still to make. Lightroom does it by itself, in the background.`)
@@ -1131,9 +1148,9 @@ const albumItem = (p) => { const x = standing(p), page = where(), on = ALBUM[pag
 function tripFlow(page) {
   const list = albumsNow(), on = SETUP.includes(page) ? 1 : page === 'themes' ? 2 : ALBUM[page] ? 3 : page === 'upload' ? 4 : page === 'finish' ? 5 : 0, sent = uploads(), free = candidates().length, copyOut = sent.filter((p) => sending(p).kind === 'you').length, busy = sent.some((p) => sending(p).kind === 'work'), steps = setupSteps(), at = steps.find((s) => !s.done), yours = list.filter((p) => standing(p).kind === 'you').length, over = list.filter((p) => standing(p).kind === 'done').length, go = begun();
   const more = S.picker.proposals.filter((p) => !p.cleared && !p.album && (p.passed || p.own || p.axis === 'asked')).length;
-  // Claude's own themes stay out of sight until you ask for them. Going to Themes is asking, and until they are made it leads to where you start that.
-  const suits = S.gate.hidden && written(), looking = suits && job?.trip === S.trip.id && job.step === 'suggest' && running(), queued = suits && waitsHere('suggest'), first = list.find((p) => standing(p).kind === 'you') ?? list[0];
-  const themesSay = canShow() ? "Claude's are ready to see" : looking ? 'Claude is working on its own' : queued ? "Claude's own search is queued" : suits ? 'Let Claude start' : !ready() ? 'After set-up' : list.length ? `${list.length} shortlisted${more ? `, ${more} left` : ''}` : more ? `${more} to go through` : 'Write your own, or ask for more';
+  // Claude's own themes stay out of sight until yours are written. Then Themes opens as soon as they are made, and until that leads to the page that says how it is going.
+  const suits = S.gate.hidden && written(), looking = suits && searching(), stuck = suits && !looking && !waitsHere('suggest') && (S.search.held || searchNeeds() || S.search.problem), first = list.find((p) => standing(p).kind === 'you') ?? list[0];
+  const themesSay = looking ? 'Claude is finding its own' : S.search.held && stuck ? "Claude's search has stopped" : stuck ? 'After places and marks' : suits ? "Claude's own are next" : !ready() ? 'After set-up' : list.length ? `${list.length} shortlisted${more ? `, ${more} left` : ''}` : more ? `${more} to go through` : 'Write your own, or ask for more';
   const stage = (n, t, href, say, { done, kind = '', go } = {}, inside) => {
     const words = [h('span', { className: 'num', 'aria-hidden': 'true' }, done ? '✓' : n), h('span', {}, h('strong', {}, t), h('span', { className: 'say' }, say))];
     return h('li', { className: `stage ${done ? 'done' : ''} ${kind}` }, href ? h('a', { href, onclick: go && ((e) => { e.preventDefault(); go(); }), 'aria-current': on === n ? (inside ? 'true' : 'page') : null }, words) : h('span', { className: 'shut' }, words), inside);
@@ -1141,7 +1158,7 @@ function tripFlow(page) {
   const sub = (s) => h('li', { className: s.work ? 'work' : s === at ? 'you' : '' }, h('a', { href: link(s.page), 'aria-current': s.page === page ? 'page' : null }, h('span', { 'aria-hidden': 'true' }, s.done ? '✓' : ''), h('span', {}, s.t, !s.done && h('span', { className: 'say' }, s.say))));
   const flow = h('ol', { className: 'flow', 'aria-label': 'This trip, step by step' },
     stage(1, 'Set-up', link('setup'), !at || ready() ? 'Photos, places and marks' : 'Once per trip', { done: ready() || !at }, (on === 1 || !ready() && at) && h('ul', { className: 'subs' }, steps.filter((s) => s.page !== 'ideas' || !ready()).map(sub))),
-    stage(2, 'Themes', ready() || canShow() ? link('themes') : suits && link('ideas'), themesSay, { done: ready() && S.shortlisted, kind: looking || queued ? 'work' : suits || ready() && !S.shortlisted ? 'yours' : '', go: canShow() && showThemes }),
+    stage(2, 'Themes', ready() ? link('themes') : suits && link('ideas'), themesSay, { done: ready() && S.shortlisted, kind: looking ? 'back' : stuck || ready() && !S.shortlisted ? 'yours' : '' }),
     stage(3, 'Albums', first && stepLink(first, standing(first).at), !list.length ? 'After your shortlist' : !go ? `${list.length} to go through next` : `${over} of ${list.length} done${yours ? `, ${yours} waiting for you` : ''}`, { done: S.shortlisted && over > 0 && over === list.length, kind: go && yours ? 'yours' : '', go: !go && ready() && toAlbums }, go && list.length > 0 && h('ul', { className: 'items' }, list.map(albumItem))),
     stage(4, 'Choose what to upload', list.length && link('upload'), busy ? 'Copying to folders' : copyOut ? `${copyOut} to copy to folders` : sent.length ? `${count(sent.length, 'album')} copied` : free && !S.done.finish ? `${free} to choose from` : 'Once an album has a film', { kind: busy ? 'work' : copyOut && !S.done.finish ? 'yours' : '' }),
     stage(5, 'Finish the trip', link('finish'), S.done.finish ? 'The originals are in the Bin' : 'Once those are in Lightroom', { done: !!S.done.finish }));
@@ -1173,16 +1190,20 @@ const entry = (of, kind, title, { about, bar, far, say, more, warn, actions = []
 const small = (label, onclick, about) => h('button', { className: 'plain small', onclick, 'aria-label': about ?? null }, label);
 const titleOf = (j) => (j.step === 'export' ? (j.album ? 'Copying an album to its folder' : 'Copying albums to their folders') : j.step === 'films' && j.kind === 'whole' ? 'Making the whole album in film' : j.step === 'suggest' ? 'Claude is finding themes' : j.step === 'gather' ? 'Claude is finding photos' : j.step === 'steer' ? 'Claude is finding more themes' : DOING[j.step]);
 function jobEntry(j) {
-  const theme = j.step === 'gather' && /^find photos for (.+)$/s.exec(j.stage)?.[1], stage = theme ? '' : stageOf(j), here = where().page !== 'trips' && j.trip === S.trip.id;
+  const theme = themeOf(j), stage = theme ? '' : stageOf(j), here = where().page !== 'trips' && j.trip === S.trip.id;
   const about = j.title || theme || (here ? '' : j.name), title = titleOf(j);
-  return entry(j.step === 'export' ? 'copy' : j.step === 'films' ? 'films' : 'job', 'on', title, { about: about && aboutLink(j, about), bar: j,
+  return entry(j.step === 'export' ? 'copy' : j.step === 'films' ? 'films' : 'job', j.early ? 'back' : 'on', title, { about: about && aboutLink(j, about), bar: j,
     far: !j.total ? stage : COUNTS[j.stage] || !stage ? howFar(j) : `${stage}: ${howFar(j)}`, say: j.step === 'films' && queue.yielding ? `Pausing, so ${waiting()[0]?.title ?? 'another album'} can go first. Its finished pictures are kept, and it carries on after that.` : waitsFor(j), more: carryOn(j), actions: [j.step !== 'export' && small('Stop', () => stop(j))] });
 }
 /** A step of Claude's that stopped by itself. You may have been away when it did. */
 function stoppedEntry(j) {
-  if (where().page === 'trips' || j?.trip !== S.trip.id || !['paused', 'stopped'].includes(j.state)) return null;
+  if (where().page === 'trips' || j?.trip !== S.trip.id || j.step === 'suggest' && S.search.held || !['paused', 'stopped'].includes(j.state)) return null;
   return entry('ended', 'you', `${titleOf(j)}: ${j.state === 'paused' ? 'paused' : 'stopped'}`, { say: j.state === 'paused' ? "Your Claude plan's allowance is used up for now." : 'It ended before it was done. Finished work is kept.', actions: [h('a', { className: 'small', href: toJob(j) }, 'See why, and try again')] });
 }
+/** Claude's own first search for themes, while it waits for its turn, or for you after it stopped. */
+const aloneEntry = (a) => entry(`alone-${a.trip}`, 'calm', "Claude's own themes: waiting", { about: tripName(a), say: busy_() ? `It starts by itself once ${onceDone()}.` : queue.asked.spent ? "Your Claude plan's allowance is used up for now." : '', actions: [queue.asked.spent && !running() && small('Start now', () => start('suggest', ofTrip(a.trip)))] });
+const heldSays = (x) => (x.state === 'paused' ? "Your Claude plan's allowance is used up for now." : x.state === 'stopped' ? 'It ended before it was done. Finished work is kept.' : 'You stopped it. Finished work is kept.');
+const heldEntry = () => { const x = where().page !== 'trips' && S.search.held; return x && entry('held', x.state === 'interrupted' ? '' : 'you', `Claude's own themes: ${x.state === 'paused' ? 'paused' : 'stopped'}`, { say: heldSays(x), actions: [small('Carry on', () => start('suggest'))] }); };
 /** The start page has no trip of its own, so what is pressed there says which one it means. */
 const ofTrip = (trip) => (where().page === 'trips' ? { trip } : {}), tripName = (r) => where().page === 'trips' && h('a', { className: 'small', href: link('home', r.trip) }, r.name);
 const getReady = (on, label) => small(label, () => post('ready', { on, ...ofTrip(queue.ready.trip) }).then((s) => { if (s) { queue = s.queue; follow(); draw(); } }));
@@ -1192,7 +1213,7 @@ function readyEntry(r) {
   if (r.state === 'off') return entry('ready', '', 'Films not ready yet', { say: 'Lightroom can get every photo ready in the background, so film previews start right away.', actions: [getReady(true, `Start, about ${span(r.mins)}`)] });
   if (r.state === 'stopped') return entry('ready', '', 'Getting photos ready: stopped', { bar: r, far: of, warn: r.problem, actions: [getReady(true, 'Try again')] });
   if (r.state === 'paused') return entry('ready', '', 'Getting photos ready: paused', { bar: r, far: of, say: 'Only film previews need this.', actions: [getReady(true, 'Carry on')] });
-  return entry('ready', 'on', 'Getting photos ready for films', { about: tripName(r), bar: r, far: of, warn: r.problem && `${r.problem} It tries again by itself.`,
+  return entry('ready', 'back', 'Getting photos ready for films', { about: tripName(r), bar: r, far: of, warn: r.problem && `${r.problem} It tries again by itself.`,
     say: r.problem ? '' : r.state === 'waiting' ? (making_() ? `Waiting while ${filming.early ? '' : 'your '}film previews are made.` : queue.held ? 'Waiting until Lightroom can be opened.' : r.other ? `Waiting while Lightroom gets ${r.other} ready.` : 'Starting.') : `About ${span(r.mins)} left. Only film previews need this.`, more: r.problem || r.state === 'waiting' ? '' : 'You can carry on with everything else.', actions: [getReady(false, 'Pause')] });
 }
 /** The other shots of near-identical photos. They come last, and hardly anything needs them, so this is quieter. */
@@ -1201,7 +1222,7 @@ function spareEntry({ spares: s, problem }) {
   if (s.state === 'stopped') return entry('spares', 'calm', 'Spare photos: stopped', { bar: s, far, warn: problem, say: 'Film previews work without them.', actions: [getReady(true, 'Try again')] });
   if (s.state === 'paused') return entry('spares', 'calm', 'Spare photos: paused', { bar: s, far, say: 'Film previews work without them.', actions: [getReady(true, 'Carry on')] });
   if (s.state === 'waiting') return entry('spares', 'calm', 'Spare photos: waiting', { far, actions: [getReady(false, 'Pause')] });
-  return entry('spares', 'calm', 'Getting spare photos ready', { bar: s, far, say: `In the background, about ${span(s.mins)} left. ${what} Nothing waits for them, unless you swap one into an album.`, actions: [getReady(false, 'Pause')] });
+  return entry('spares', 'calm back', 'Getting spare photos ready', { bar: s, far, say: `In the background, about ${span(s.mins)} left. ${what} Nothing waits for them, unless you swap one into an album.`, actions: [getReady(false, 'Pause')] });
 }
 let queueOpen = true;
 /** The albums that come next. Lightroom takes them one at a time. */
@@ -1222,7 +1243,7 @@ function earlyEntry() {
   const whole = (x) => x.kind === 'whole', now = (x) => small('Make now', () => start('films', { album: x.album, trip: x.trip, looks: whole(x) ? x.looks : undefined }), `Make film previews for ${x.title} now`), name = (x) => h('a', { className: 'small', href: toFilms(x) }, x.title);
   const skip = (x) => small('Skip', () => post('early', { leave: x.album, whole: whole(x), trip: x.trip }).then((s) => { if (s) { queue = s.queue; filming = s.filming; follow(); draw(); } }), `Skip film previews for ${x.title}`);
   const more = also.length > 0 && h('details', { open: earlyOpen, ontoggle: (e) => { earlyOpen = e.target.open; } }, h('summary', { className: 'small' }, `${count(also.length, 'more album')} after it`), h('ol', {}, also.map((x) => h('li', { 'data-of': x.album }, name(x), h('div', { className: 'turns' }, now(x), skip(x))))));
-  const e = j ? entry('early', 'calm', whole(j) ? 'Putting your shortlist on the whole album' : 'Making film previews for a theme you shortlisted', { about: name(j), bar: j, far: j.total && COUNTS[j.stage] ? howFar(j) : stageOf(j),
+  const e = j ? entry('early', 'back', whole(j) ? 'Putting your shortlist on the whole album' : 'Making film previews for a theme you shortlisted', { about: name(j), bar: j, far: j.total && COUNTS[j.stage] ? howFar(j) : stageOf(j),
     say: next && !queue.held ? `Pausing, so ${next.title} can go first. Its finished pictures are kept, and it carries on after that.` : 'Nothing waits for this. If you ask Lightroom for something, that goes first and this carries on afterwards.', actions: [small('Stop', () => stop(j))] })
     : problem ? entry('early', '', 'Film previews: stopped', { about: name(one), warn: problem, actions: [small('Try again', () => post('early', ofTrip(one.trip)).then((s) => { if (s) { queue = s.queue; filming = s.filming; follow(); draw(); } }))] })
     : entry('early', 'calm', whole(one) ? 'Your shortlist on the whole album: waiting' : 'Film previews for a theme you shortlisted: waiting', { about: name(one), say: queue.held ? 'Waiting until Lightroom can be opened.' : asked_() ? 'Waiting while what you asked for is made.' : 'It starts by itself once you have stopped choosing photos for a minute.', actions: [now(one), skip(one)] });
@@ -1233,11 +1254,11 @@ let earlyOpen = false;
 /** A step you asked for that waits for its turn. A new trip has no page yet. */
 const askedEntry = (q) => { const here = where().page !== 'trips' && q.trip === S.trip.id, about = [!here && q.name, q.about.length > 0 && `${q.about[0]}${q.about.length > 1 ? `, and ${q.about.length - 1} more` : ''}`].filter(Boolean).join(': '); return entry(`asked-${q.id}`, '', `${WAITS[q.step]}: ${q.problem ? 'stopped' : 'waiting'}`, { about: about && aboutLink(q, about), warn: q.problem, say: waitingWords(q), actions: waitingButtons(q, 'plain small') }); };
 function statusBox() {
-  const r = queue.ready, now = [job, !early_() && filming, copy].filter(live).map(jobEntry), prep = r && r.state !== 'done' && readyEntry(r), spare = r?.state === 'done' && r.spares && r.spares.state !== 'done' && spareEntry(r), bad = r?.bad ?? 0;
-  const wait = asked(), idle = !now.length && !wait.length && !waiting().length && !readying() && !early_() && !ahead().items.length;
+  const r = queue.ready, now = [busy_() && job, !early_() && filming, copy].filter(live).map(jobEntry), alone = queue.asked?.alone ?? [], prep = r && r.state !== 'done' && readyEntry(r), spare = r?.state === 'done' && r.spares && r.spares.state !== 'done' && spareEntry(r), bad = r?.bad ?? 0;
+  const wait = asked(), idle = !now.length && !wait.length && !waiting().length && !readying() && !early_() && !ahead().items.length && !running() && !alone.length;
   // What you asked for comes first, and what the tool does by itself below it, in the order Lightroom takes them.
-  const back = [earlyEntry(), r?.other && r.state === 'done' && entry('other', 'calm', 'Getting another trip ready', { say: `Lightroom is working on ${r.other}. Nothing here waits for it.` }), prep, spare].filter(Boolean);
-  const all = [...now, !live(job) && stoppedEntry(job), ...wait.map(askedEntry), queueEntry(), (back[0]?.dataset.of === 'early' || readying()) && h('div', { className: 'behind', 'data-of': 'behind' }, h('strong', {}, 'In the background'), h('span', { className: 'small' }, 'What you ask for goes first.')), ...back].filter(Boolean);
+  const back = [running() && job.early && jobEntry(job), ...alone.map(aloneEntry), earlyEntry(), r?.other && r.state === 'done' && entry('other', 'calm', 'Getting another trip ready', { say: `Lightroom is working on ${r.other}. Nothing here waits for it.` }), prep, spare].filter(Boolean);
+  const all = [...now, !live(job) && stoppedEntry(job), heldEntry(), ...wait.map(askedEntry), queueEntry(), (/^(job|alone.*|early)$/.test(back[0]?.dataset.of) || readying()) && h('div', { className: 'behind', 'data-of': 'behind' }, h('strong', {}, 'In the background'), h('span', { className: 'small' }, 'What you ask for goes first.')), ...back].filter(Boolean);
   return h('section', { id: 'status', className: now.length + back.length + wait.length + (waiting().length ? 1 : 0) > 1 ? 'many' : '', 'aria-label': 'Status' },
     r?.state === 'done' && h('div', { className: 'films', 'data-of': 'done' }, h('strong', {}, '✓ Films ready'), tripName(r), h('p', { className: 'small' }, bad ? `${r.done} photos are ready. ${count(bad, 'photo')} could not be, and ${bad === 1 ? 'is' : 'are'} tried again when you use ${bad === 1 ? 'it' : 'them'}.` : all.length ? 'Film previews start right away.' : `All ${r.total} photos are ready, so film previews start right away.`)),
     idle && h('p', { className: 'small idle', 'data-of': 'idle' }, 'Nothing is running.'), all);
@@ -1263,21 +1284,21 @@ function panel(page) {
 }
 /** The status in a few words, for when the panel is hidden. */
 function jobWords() {
-  const r = queue.ready, s = r?.spares, albums = waiting().length, n = albums + asked().length, now = [job, filming].filter(live).map(doing);
+  const r = queue.ready, s = r?.spares, albums = waiting().length, n = albums + asked().length, on = [job, filming].filter(live).sort((a, b) => !!a.early - !!b.early), now = on.map(doing), back = !copying() && on.every((j) => j.early);
   if (copying()) now.push(`Copying ${copy.title ?? 'an album'}`);
   if (r?.state === 'working') now.push(`Getting photos ready, ${r.done} of ${r.total} photos`);
-  if (now.length) return { busy: true, say: `${now[0]}${now.length > 1 ? `, and ${now.length - 1} more running` : ''}${n ? `, ${n} waiting` : ''}` };
+  if (now.length) return { busy: true, back, say: `${now[0]}${now.length > 1 ? `, and ${now.length - 1} more running` : ''}${n ? `, ${n} waiting` : ''}` };
   if (n > albums) return { busy: false, say: `${WAITS[asked()[0].step]} waiting${albums ? `, and ${count(albums, 'album')}` : ''}` };
   if (n) return { busy: !queue.held, say: queue.held ? `Queue stopped, ${n} waiting` : `${count(n, 'album')} waiting` };
-  if (r?.state === 'done') return { busy: s?.state === 'working', say: `✓ Films ready${s?.state === 'working' ? `, spare photos ${s.done} of ${s.total}` : ''}` };
-  return r && r.state !== 'off' ? { busy: r.state === 'waiting', say: `Ready for films: ${r.done} of ${r.total} photos${{ paused: ', paused', stopped: ', stopped' }[r.state] ?? ''}` } : { busy: false, say: 'Nothing is running' };
+  if (r?.state === 'done') return { busy: s?.state === 'working', back: true, say: `✓ Films ready${s?.state === 'working' ? `, spare photos ${s.done} of ${s.total}` : ''}` };
+  return r && r.state !== 'off' ? { busy: r.state === 'waiting', back: true, say: `Ready for films: ${r.done} of ${r.total} photos${{ paused: ', paused', stopped: ', stopped' }[r.state] ?? ''}` } : { busy: false, say: 'Nothing is running' };
 }
 /** The top of the page: the album's steps, and a way back to the panel when it is hidden. */
 function header(page) {
   const p = ALBUM[page] && album_(), hidden = page !== 'trips' && folded(), done = p && passed(p), now = hidden && jobWords();
   $('nav').replaceChildren(...[hidden && h('button', { id: 'unfold', className: 'small', onclick: () => fold(false) }, 'Show trip'), p && h('h1', {}, p.title),
     p && h('ol', { className: 'five', 'aria-label': 'Steps of this album' }, STEPS.map((t, i) => h('li', {}, h('a', { href: stepLink(p, i + 1), className: done[i] ? 'done' : '', 'aria-current': ALBUM[page] === i + 1 ? 'step' : null }, h('span', { 'aria-hidden': 'true' }, done[i] ? '✓' : i + 1), t)))),
-    now && h('button', { id: 'jobsay', className: `plain small ${now.busy ? 'machine' : ''}`, onclick: () => fold(false) }, now.say)].filter(Boolean));
+    now && h('button', { id: 'jobsay', className: `plain small ${now.busy ? 'machine' : ''} ${now.back ? 'back' : ''}`, onclick: () => fold(false) }, now.say)].filter(Boolean));
   const five = document.querySelector('.five'), on = five?.querySelector('[aria-current]'); if (on) five.scrollLeft = on.offsetLeft + on.offsetWidth - five.offsetLeft - five.clientWidth + 20;
   $('top').hidden = !$('nav').children.length && $('fresh').hidden;
   main.style.setProperty('--top', `${$('top').offsetHeight}px`);

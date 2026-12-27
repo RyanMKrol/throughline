@@ -1,7 +1,8 @@
-import { getRun, stagesDone, type Db } from './db.ts';
+import { finishStage, getRun, runShots, stagesDone, type Db, type Run } from './db.ts';
 import type { Early } from './early.ts';
 import { unasked } from './ideas.ts';
 import type { Job, Jobs } from './jobs.ts';
+import { markingOrder } from './marking.ts';
 import { ungathered } from './picker.ts';
 import { planSuggest } from './plans.ts';
 import type { Preparer } from './ready.ts';
@@ -12,19 +13,45 @@ export const WAITS = ['prepare', 'look', 'suggest', 'gather', 'steer'] as const;
 export type Waits = (typeof WAITS)[number];
 export interface Asked { id: number; step: Waits; trip: number | null; name: string; folder: string; problem: string; about: string[] } // trip is null for a new trip; about is the themes or directions it is for
 
+/** How a trip's first search for themes ended, when it didn't finish. It waits for you then. */
+export type Held = Pick<Job, 'state' | 'error' | 'logs'>;
+const heldAt = (run: Run) => (stagesDone(run) as { held?: Held }).held ?? null;
+const letGo = (db: Db, run: number) => { db.prepare("UPDATE run SET stages = json_remove(stages, '$.held') WHERE id = ?").run(run); };
+/**
+ * Whether Claude can look for a trip's themes by itself: once per trip, and only when you have checked the places and marked enough,
+ * because it learns your taste from the marks and builds albums from the places.
+ */
+function due(db: Db, run: Run): boolean {
+  const done = stagesDone(run);
+  if (!done.look || done.suggest || done.finish || done.held || db.prepare("SELECT 1 FROM asked WHERE run_id = ? AND step = 'suggest'").get(run.id)) return false;
+  if (db.prepare('SELECT 1 FROM outing WHERE run_id = ? AND confirmed = 0').get(run.id)) return false;
+  const shots = runShots(db, run.id);
+  return shots.filter((s) => s.mark).length >= markingOrder(shots).enough && !planSuggest(db, run).problem;
+}
+
 /**
  * What you asked for in Claude's lane while something else was running there: Claude's steps, and reading photos. They run in the
  * order you asked, but photos and themes in your own words go before a trip's long search. Kept in the database, so a restart loses nothing.
+ * With nothing asked for, Claude looks for a trip's first themes by itself. That makes way for whatever you ask, and carries on after it:
+ * finished calls are kept, so only the few under way are lost.
  */
 export class AskedQueue {
   /** Claude's allowance ran out. Claude's steps wait until you start one, because trying again by itself would do nothing. */
   spent = false;
   /** Nothing starts while a trip is being stopped, so that its reset gets the turn. */
   hold = false;
-  private starting = false;
+  private starting = false; private yielding = false; private alone: { trip: number; name: string }[] = []; private halted: (() => void)[] = [];
   constructor(private db: Db, private jobs: Jobs, private lightroom: Jobs, private copying: Jobs, private preparer: Preparer, private early: Early) {}
 
-  get state() { return { items: this.list(), spent: this.spent }; }
+  /** alone is the trips whose first themes Claude will look for by itself, once nothing else is in the way. */
+  get state() { return { items: this.list(), spent: this.spent, alone: this.alone.filter((a) => this.working?.trip !== a.trip) }; }
+  /** Claude's own search, when that is what runs. */
+  private get working(): Job | null { const j = this.jobs.current; return this.jobs.busy && j?.early ? j : null; }
+  /** What keeps a trip's first themes from being looked for, for its page. */
+  search(run: Run): { held: Held | null; problem: string } { return { held: stagesDone(run).suggest ? null : heldAt(run), problem: stagesDone(run).suggest ? '' : planSuggest(this.db, run).problem ?? '' }; }
+  /** Stops Claude's own search for something that can't wait in the queue. Resolves once it has let go. Set hold first, or it starts again. */
+  async makeWay(): Promise<void> { if (!this.working) return; const gone = new Promise<void>((ok) => this.halted.push(ok)); this.yield(); await gone; }
+  private yield(): void { this.yielding = true; this.jobs.stop(); }
   list(): Asked[] {
     const rows = this.db.prepare('SELECT q.id, q.step, q.run_id trip, COALESCE(r.name, q.name) name, q.folder, q.problem FROM asked q LEFT JOIN run r ON r.id = q.run_id ORDER BY q.id').all() as Omit<Asked, 'about'>[];
     return rows.flatMap((q) => {
@@ -36,6 +63,10 @@ export class AskedQueue {
 
   /** Starts it, or puts it at the end when something is running. */
   async ask(step: Waits, trip: number | null, name: string, folder = ''): Promise<void> {
+    if (step === 'suggest' && trip !== null && heldAt(getRun(this.db, String(trip)))) { // carrying on with the first search, which stays background work
+      letGo(this.db, trip); this.spent = false;
+      if (due(this.db, getRun(this.db, String(trip)))) return this.next();
+    }
     const now = this.jobs.busy ? this.jobs.current! : null;
     if (this.doing(step, trip)) { if (step === 'gather' || step === 'steer') return; throw new Refused(`Wait for ${name} to finish first, or stop it.`); } // those two take up what is added
     if (trip !== null && now?.step === 'finish' && now.trip === trip) throw new Refused(`Wait for ${name} to finish first.`);
@@ -52,7 +83,13 @@ export class AskedQueue {
     if (this.list().find((q) => q.id === id)?.step !== 'prepare') this.spent = false;
     await this.next(id);
   }
-  remove(id: number): void { this.db.prepare('DELETE FROM asked WHERE id = ?').run(id); }
+  remove(id: number): void {
+    const q = this.list().find((x) => x.id === id);
+    this.db.prepare('DELETE FROM asked WHERE id = ?').run(id);
+    if (q?.step === 'suggest') this.leave(q.trip!, { state: 'interrupted', error: '', logs: '' });
+  }
+  /** Leaves a trip's first search until you ask, after you stopped it or it failed. */
+  private leave(trip: number, { state, error, logs }: Held): void { if (!stagesDone(getRun(this.db, String(trip))).suggest) finishStage(this.db, trip, 'held', { state, error, logs }); }
 
   /** Reading photos again needs the originals to itself. */
   private blocked(q: Asked): boolean {
@@ -61,11 +98,13 @@ export class AskedQueue {
   }
   /** Starts the next one, if it can. Called whenever something ends. */
   async next(first?: number): Promise<void> {
-    if (this.jobs.busy || this.starting || this.hold) return;
+    this.alone = (this.db.prepare('SELECT * FROM run ORDER BY id DESC').all() as Run[]).filter((r) => due(this.db, r)).map((r) => ({ trip: r.id, name: r.name }));
+    if (this.jobs.busy && !this.working || this.starting || this.hold) return;
     const list = this.list().filter((q) => !q.problem && !(this.spent && q.step !== 'prepare') && !this.blocked(q));
     let q = list.find((x) => x.id === first) ?? list[0];
     if (q?.step === 'suggest' && q.id !== first) q = list.find((x) => x.trip === q!.trip && (x.step === 'gather' || x.step === 'steer')) ?? q;
-    if (!q) return;
+    if (this.working) { if (q && !this.yielding) this.yield(); return; } // this runs again once it has stopped
+    if (!q) { const [a] = this.alone; if (a && !this.spent) this.jobs.start({ step: 'suggest', ...a, early: true }); return; }
     // What was true when you asked may not be now.
     const problem = q.step === 'suggest' ? planSuggest(this.db, getRun(this.db, String(q.trip))).problem
       : q.trip === null && this.db.prepare('SELECT 1 FROM run WHERE name = ? COLLATE NOCASE').get(q.name) ? `You already have a trip called ${q.name}.` : undefined;
@@ -82,6 +121,9 @@ export class AskedQueue {
   /** Called when a step of this lane ends, before the next one starts. */
   ended(job: Job): void {
     if (job.state === 'paused') this.spent = true;
+    // It made way, or the trip is being reset. Otherwise trying again by itself would argue with you, or fail again.
+    if (job.step === 'suggest' && job.state !== 'done' && !this.yielding && !this.hold) this.leave(job.trip!, job);
+    this.yielding = false; for (const f of this.halted.splice(0)) f();
     // A theme or direction added in its last moments.
     if (job.state === 'done' && job.trip !== null && (job.step === 'gather' && ungathered(this.db, job.trip).length || job.step === 'steer' && unasked(this.db, job.trip).length) && !this.list().some((q) => q.step === job.step && q.trip === job.trip))
       this.db.prepare('INSERT INTO asked (step, run_id, name) VALUES (?,?,?)').run(job.step, job.trip, job.name);

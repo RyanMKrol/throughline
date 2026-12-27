@@ -152,6 +152,26 @@ test("themes: Claude's own search waits for what is running, survives a restart,
   } finally { (config.taste as any).minMarks = was; db.exec("DELETE FROM film_ready; DELETE FROM asked; UPDATE shot SET note = NULL"); }
 });
 
+test("themes: Claude's first search starts by itself once places and marks are done, and makes way for what you ask", async () => {
+  const other = Number(db.prepare("INSERT INTO run (name, folder) VALUES ('Second trip', '/second')").run().lastInsertRowid), was = config.taste.minMarks, stages = (x: object) => db.prepare('UPDATE run SET stages = ? WHERE id = ?').run(JSON.stringify(x), run), { held, ...rest } = JSON.parse(getRun(db, String(run)).stages), before = JSON.stringify(rest);
+  db.exec("DELETE FROM asked; UPDATE shot SET note = '{}'; UPDATE outing SET confirmed = 1"); stages({ ...JSON.parse(before), look: { at: 'x' } }); (config.taste as any).minMarks = 5;
+  try {
+    const { claude, post } = await open(), see = async () => (await fetch(`${await url()}/api/state?trip=${run}`)).json() as any, mark = (from: number, to: number) => Promise.all(shots.slice(from, to).map((shot) => post('mark', { shot, mark: 'yes' })));
+    const last = (db.prepare('SELECT start_shot s FROM outing WHERE run_id = ? LIMIT 1').get(run) as { s: number }).s; db.prepare('UPDATE outing SET confirmed = 0 WHERE start_shot = ?').run(last);
+    await mark(0, 12); assert.deepEqual(claude.started, []); // a place is still open
+    db.prepare("UPDATE outing SET name = 'Here' WHERE start_shot = ?").run(last); await post('place', { edit: { do: 'confirm', start: last, confirmed: true } }); assert.deepEqual([claude.started, claude.current!.early], [['suggest'], true]);
+    // Your own theme goes first, and so does anything else you ask. It carries on after that.
+    const mine = (await post('theme', { text: 'Blue doors' })).picker.proposals.find((p: any) => p.title === 'Blue doors').id; assert.deepEqual(claude.started, ['suggest', 'gather']); assert.deepEqual((await see()).queue.asked.alone.map((a: any) => a.trip), [run]);
+    db.prepare('INSERT INTO gathered (proposal_id) VALUES (?)').run(mine); claude.end('done'); assert.equal(claude.current!.step, 'suggest'); await post('run', { step: 'look', trip: other }); assert.equal(claude.current!.trip, other); claude.end('done'); assert.equal(claude.current!.step, 'suggest'); assert.deepEqual((await see()).queue.asked.alone, []);
+    // Stop is not argued with, also after a restart, and nor is a failure or the plan limit.
+    await post('stop', {}); assert.equal(claude.busy, false); assert.equal((await see()).search.held.state, 'interrupted'); const again = await open(); assert.deepEqual(again.claude.started, []);
+    for (const how of ['stopped', 'paused']) { await post('run', { step: 'suggest' }); assert.equal(claude.current!.early, true); claude.end(how, { error: 'No' }); assert.equal(claude.busy, false); assert.equal((await see()).search.held.state, how); }
+    // It never keeps you from finishing another trip.
+    await post('run', { step: 'suggest' }); const r = await post('run', { step: 'finish', trip: other, sure: true }); assert.equal(r.job.step, 'finish'); claude.end('stopped'); assert.equal(claude.current!.step, 'suggest');
+    stages({ ...JSON.parse(before), look: { at: 'x' }, suggest: { at: 'x' } }); claude.end('done'); assert.equal(claude.busy, false); // once per trip
+  } finally { (config.taste as any).minMarks = was; db.exec("DELETE FROM film_ready; DELETE FROM asked; UPDATE shot SET note = NULL; DELETE FROM taste; UPDATE outing SET confirmed = 0"); db.prepare('UPDATE run SET stages = ? WHERE id = ?').run(before, run); db.prepare('DELETE FROM run WHERE id = ?').run(other); }
+});
+
 test('ready: starts once the photos are read, beside Claude, and lets film previews go first', async () => {
   db.exec('DELETE FROM film_queue; DELETE FROM film_ready'); const { claude, jobs, post, add } = await open(), now = async () => (await post('ready', { on: true })).queue.ready;
   assert.deepEqual(jobs.started, []); claude.start({ step: 'prepare', trip: null, name: 'A trip' }); claude.end('done'); assert.deepEqual(jobs.started, ['ready']);

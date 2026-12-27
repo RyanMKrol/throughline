@@ -14,7 +14,7 @@ import { copies, exportHome } from './export.ts';
 import { AskedQueue, WAITS, type Waits } from './asked.ts';
 import { Early } from './early.ts';
 import { planFinish } from './finish.ts';
-import { addDirection, addTheme, compare, directions, gate, reopen, reveal, settle, shortlisted, unasked } from './ideas.ts';
+import { addDirection, addTheme, compare, directions, gate, reopen, settle, shortlisted, unasked } from './ideas.ts';
 import { markingOrder } from './marking.ts';
 import { act, pickerState, Refused, rev, setFrame, setVerdict, Stale, ungathered } from './picker.ts';
 import { editPlace, readOutings } from './places.ts';
@@ -49,13 +49,13 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
   /** Stops and takes out everything that runs or waits for a trip, then resets it. */
   async function reset(run: Run, albumsToo: boolean) {
     const now = jobs.busy ? jobs.current! : null;
-    if (now && (now.trip !== run.id || now.step === 'finish')) throw new Refused(`Wait for ${now.name} to finish first, or stop it.`);
+    if (now && !now.early && (now.trip !== run.id || now.step === 'finish')) throw new Refused(`Wait for ${now.name} to finish first, or stop it.`);
     if (copying.busy && copying.current!.trip === run.id) throw new Refused('Wait until the album being copied is finished.');
     leaving = preparer.hold = run.id; asked.hold = true;
     try {
       db.prepare('DELETE FROM asked WHERE run_id = ?').run(run.id);
       db.prepare('DELETE FROM film_queue WHERE proposal_id IN (SELECT id FROM proposal WHERE run_id = ?)').run(run.id);
-      await Promise.all([halt(jobs, run.id), halt(lightroom, run.id)]);
+      await asked.makeWay(); await Promise.all([halt(jobs, run.id), halt(lightroom, run.id)]);
       preparer.hold = run.id; // a step that was just about to start may have let go of it
       return jobs.start({ step: 'reset', trip: run.id, name: run.name, albumsToo });
     } catch (e) { leaving = preparer.hold = null; background(); throw e; } finally { asked.hold = false; if (!jobs.busy) wake(); }
@@ -145,18 +145,23 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           return send(200, { job: jobs.current, ...films(run.id) });
         }
         if (what === 'run' && step === 'reset') return send(200, { job: await reset(run, b.albumsToo === true), ...films() });
-        const originals = step === 'finish';
-        if (what === 'run' && originals && copying.busy) throw new Refused('Wait until the album being copied is finished.');
-        if (what === 'run' && originals && lightroom.busy && lightroom.current!.step === 'films' && !lightroom.current!.early && lightroom.current!.trip === run.id) throw new Refused('Wait until the film previews being made are finished, or stop them first.');
-        if (what === 'run' && step === 'ready') throw new Refused('Unknown step.');
-        if (what === 'run' && originals && !jobs.busy) { await preparer.halt(run.id); await early.halt(run.id); }
+        if (what === 'run' && step === 'finish' && copying.busy) throw new Refused('Wait until the album being copied is finished.');
+        if (what === 'run' && step === 'finish' && lightroom.busy && lightroom.current!.step === 'films' && !lightroom.current!.early && lightroom.current!.trip === run.id) throw new Refused('Wait until the film previews being made are finished, or stop them first.');
         if (what === 'run' && step === 'export') {
           if (jobs.busy && ['finish', 'prepare'].includes(jobs.current!.step)) throw new Refused(`Wait for ${jobs.current!.name} to finish first.`);
           const album = b.album ? Number(b.album) : undefined, p = await planCopies(db, run, undefined, album);
           if (p.problem) throw new Refused(p.problem);
           return send(200, { copy: copying.start({ step, trip: run.id, name: run.name, album, title: p.albums.length === 1 ? p.albums[0].title : undefined }) });
         }
-        if (what === 'run') return send(200, { job: jobs.start({ step, trip: run.id, name: run.name, albumsToo: step === 'finish' && b.albumsToo === true }) });
+        if (what === 'run' && step === 'finish') {
+          asked.hold = true; // so that nothing takes its place once Claude's own search has stopped
+          try {
+            await asked.makeWay();
+            if (!jobs.busy) { await preparer.halt(run.id); await early.halt(run.id); }
+            return send(200, { job: jobs.start({ step, trip: run.id, name: run.name, albumsToo: b.albumsToo === true }) });
+          } finally { asked.hold = false; if (!jobs.busy) wake(); }
+        }
+        if (what === 'run') throw new Refused('Unknown step.');
         const p = step === 'prepare' ? await planPrepare(run.folder) : step === 'look' ? planLook(db, run) : step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'films' ? await planFilmPreviews(db, run, Number(b.album)) : step === 'ready' ? planReady(db, run) : step === 'finish' ? await planFinish(db, run) : step === 'reset' ? await planReset(db, run) : await planCopies(db, run, undefined, b.album ? Number(b.album) : undefined);
         return send(200, { lines: p.lines, problem: p.problem ?? null, again: (p as { again?: boolean }).again ?? false, albums: (p as { albums?: unknown[] }).albums?.length ?? 0 });
       }
@@ -168,9 +173,8 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       else if (what === 'place-list') await names.get(db, run.id);
       else if (what === 'album') { act(db, b.action, Number(b.rev)); if (b.action.do === 'pick') { early.clear(Number(b.action.proposal)); early.clear(Number(b.action.proposal), 'whole'); if (ungathered(db, run.id).length) await also('gather', run); } if (['add', 'remove'].includes(b.action.do)) early.touch(Number(b.action.album)); }
       else if (what === 'theme') { addTheme(db, run.id, b.text); reopen(db, run.id); await also('gather', run); }
-      else if (what === 'reveal') reveal(db, run.id);
       else if (what === 'shortlisted') settle(db, run.id);
-      else if (what === 'direction') { if (gate(db, run.id).hidden) throw new Refused("See Claude's themes first. Then you can ask for more."); addDirection(db, run.id, b.text); reopen(db, run.id); await also('steer', run); }
+      else if (what === 'direction') { if (gate(db, run.id).hidden) throw new Refused('Write your own themes first. Then you can ask Claude for more.'); addDirection(db, run.id, b.text); reopen(db, run.id); await also('steer', run); }
       else if (what === 'frame') setFrame(db, Number(b.shot), String(b.photo));
       else if (what === 'verdict') setVerdict(db, Number(b.proposal), String(b.verdict ?? ''), String(b.note ?? ''));
       else if (what === 'film-photos' || what === 'film-keep') {
@@ -185,6 +189,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       else if (what === 'early') { if (b.leave) { albumOf(run.id, Number(b.leave)); early.leave(Number(b.leave), b.whole ? 'whole' : 'three'); } else early.problem = ''; }
       else if (what === 'film-queue') { if (b.remove) { const q = queue.list().find((x) => x.id === Number(b.remove)); queue.remove(Number(b.remove)); if (q) early.leave(q.album, q.kind); } else if (b.move) { if (!['up', 'down', 'now'].includes(b.to)) throw new Refused('Unknown move.'); queue.move(Number(b.move), b.to); } else queue.go(); } else return send(404, { error: 'Not found' });
       if (what !== 'mark') background();
+      wake(); // the last place or mark is what Claude's own search for themes waits for
       log.event('change', { what, ...(b.action ?? b.edit ?? { shot: b.shot, photo: b.photo, mark: b.mark, proposal: b.proposal, verdict: b.verdict }) });
       return send(200, what === 'mark' ? { ok: true } : await state(String(run.id)));
     } catch (e) {
@@ -239,7 +244,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       placeList: names.state(db, run.id),
       places: readOutings(db, run.id).map((o) => { const t = o.shots.map((s) => shots.find((x) => x.id === s)?.taken ?? null).filter((x) => x !== null); return { ...o, near: offers.get(o.start)?.near ?? [], meant: offers.get(o.start)?.meant ?? null, from: when(t[0] ?? null), to: when(t.at(-1) ?? null) }; }),
       marking: { ask: order.ask, enough: order.enough, order: order.order, marks: Object.fromEntries(shots.filter((s) => s.mark).map((s) => [s.id, s.mark])) },
-      picker: { ...picker, proposals: picker.proposals.map((p) => ({ ...p, album: p.album && { ...p.album, copy: at.get(p.album.id) ?? null } })) }, gate: g, shortlisted: shortlisted(db, run.id), compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), rev: rev(db),
+      picker: { ...picker, proposals: picker.proposals.map((p) => ({ ...p, album: p.album && { ...p.album, copy: at.get(p.album.id) ?? null } })) }, gate: g, shortlisted: shortlisted(db, run.id), search: asked.search(run), compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), rev: rev(db),
     };
   }
 

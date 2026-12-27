@@ -105,7 +105,7 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   // How far the photos are with being ready for films, in every state it can be in, beside a step of Claude's and film previews that run at the same time.
   const now = { state: 'running', trip: run, name: 'A trip', started: new Date().toISOString(), logs: '', error: '', done: 3, total: 9 };
   let mock: any = {};
-  await page.route(/api\/(state|job)/, async (r: any) => { const s = await (await r.fetch()).json(); await r.fulfill({ json: { ...s, ...mock, queue: { ...s.queue, ready: { trip: run, name: 'A trip', done: 212, total: 410, bad: 0, mins: 80, problem: '', spares: { done: 12, total: 191, bad: 0, mins: 20, state: mock.ready?.state === 'done' ? 'working' : 'waiting' }, ...mock.ready }, asked: { items: mock.asked ?? [], spent: false }, ...(mock.items && { items: mock.items }), ...(mock.early && { early: mock.early }), yielding: !!mock.yielding } } }); });
+  await page.route(/api\/(state|job)/, async (r: any) => { const s = await (await r.fetch()).json(); await r.fulfill({ json: { ...s, ...mock, queue: { ...s.queue, ready: { trip: run, name: 'A trip', done: 212, total: 410, bad: 0, mins: 80, problem: '', spares: { done: 12, total: 191, bad: 0, mins: 20, state: mock.ready?.state === 'done' ? 'working' : 'waiting' }, ...mock.ready }, asked: { items: mock.asked ?? [], spent: false, alone: mock.alone ?? [] }, ...(mock.items && { items: mock.items }), ...(mock.early && { early: mock.early }), yielding: !!mock.yielding } } }); });
   const says = { off: 'Films not ready yet', working: 'Getting photos ready for films', waiting: 'Getting photos ready for films', paused: 'Getting photos ready: paused', stopped: 'Getting photos ready: stopped', done: 'Films ready' };
   for (const [state, words] of Object.entries(says)) for (const width of [390, 1000, 1530]) {
     mock = { ready: { state, problem: state === 'stopped' ? 'Lightroom Classic was closed.' : '' }, ...(state === 'waiting' && { job: { ...now, step: 'look', stage: 'describe the photos' }, filming: { ...now, step: 'films', stage: 'put on the films', kind: 'three', album: proposal, title: 'Faces That Look Back' } }) };
@@ -117,14 +117,14 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   assert.equal(wrong.join('\n'), '');
   // It says so once when the last photo is ready, and film previews never hold up a step of Claude's.
   mock = { ready: { state: 'working' }, filming: { ...now, step: 'films', stage: 'put on the films', kind: 'three', album: proposal, title: 'Faces That Look Back' } };
-  await page.goto(`${at}#look/${run}`); await page.reload(); await page.waitForSelector('#status [data-of=ready].on'); assert.equal(await page.getByRole('button', { name: 'Start', exact: true }).isEnabled(), true);
+  await page.goto(`${at}#look/${run}`); await page.reload(); await page.waitForSelector('#status [data-of=ready].back'); assert.equal(await page.getByRole('button', { name: 'Start', exact: true }).isEnabled(), true);
   mock = { ready: { state: 'done', done: 410 } }; await page.waitForSelector('#status .films'); await page.getByText('every photo is ready for films').waitFor();
   // A count says what it counts. Comparisons and batches show a percentage, because they would be read as photos.
-  for (const [step, stage, said] of [['prepare', 'read photos', 'Reading photos: 312 of 600 photos'], ['prepare', 'group near-identical photos', 'Finding near-identical photos: 38%'], ['look', 'choose the best of near-identical photos', 'Picking the best photo from each group: 38%'], ['look', 'describe every photo', 'Describing every photo: 38%']]) {
+  for (const [step, stage, said] of [['prepare', 'read photos', '312 of 600 photos'], ['prepare', 'group near-identical photos', 'Finding near-identical photos: 38%'], ['look', 'choose the best of near-identical photos', 'Picking the best photo from each group: 38%'], ['look', 'describe every photo', 'Describing every photo: 38%']]) {
     const [done, total] = stage === 'read photos' ? [312, 600] : [1300, 3359];
     mock = { ready: { state: 'working' }, job: { ...now, step, stage, done, total } };
-    await page.goto(`${at}#${step === 'prepare' ? 'read' : 'look'}/${run}`); await page.reload(); await page.waitForSelector('.job p');
-    assert.equal(await page.locator('main .job p').innerText(), said); assert.match(await page.locator('#status [data-of=job] .far').innerText(), stage === 'read photos' ? /^312 of 600 photos$/ : /: 38%$/); assert.equal(await page.locator('#status [data-of=ready] .far').innerText(), '212 of 410 photos');
+    await page.goto(`${at}#${step === 'prepare' ? 'read' : 'look'}/${run}`); await page.reload(); await page.waitForSelector('main .onit');
+    assert.equal(await page.locator('main progress').count(), 0); assert.equal(await page.locator('#status [data-of=job] .far').innerText(), said); assert.equal(await page.locator('#status [data-of=ready] .far').innerText(), '212 of 410 photos');
     if (process.env.SHOTS) for (const width of [1000, 1530]) { await page.setViewportSize({ width, height: 900 }); await page.screenshot({ path: `${process.env.SHOTS}/${stage.split(' ')[0]}-${width}.png` }); }
   }
   // Lightroom's progress beside it must not look like something this step waits for.
@@ -167,20 +167,19 @@ test('films pages: nothing covers anything else, at any width, size or place on 
     wrong.push(...(await page.evaluate(`(${CHECK})([0, 0, ${width < 900}])`) as string[]).map((f) => `early ${name}, ${width} wide: ${f}`));
   } assert.equal(wrong.join('\n'), '');
 
-  // Claude's own themes: greyed out until your three are written, and then they can wait behind what is running.
-  const three = (have: number) => ({ ...still, gate: { hidden: true, revealed: false, ready: false, have, need: 3 }, done: { prepare: { photos: 3, shots: 3 }, look: {} }, job: { ...now, step: 'gather', stage: 'find photos for Red doors' } }), go = page.getByRole('button', { name: 'Let Claude start' }); let waits: object[] = [], sent = '';
-  await page.route(/api\/(plan|run|asked)/, async (r: any) => { const what = r.request().url().split('/').at(-1); sent = what; waits = what === 'run' ? [{ id: 1, step: 'suggest', trip: run, name: 'A trip', problem: '', about: [] }] : what === 'plan' ? waits : []; mock = { ...mock, asked: waits }; await r.fulfill({ json: what === 'plan' ? { lines: ['Would ask Claude.'], problem: null } : { job: mock.job, queue: { items: [], held: '', ready: null, asked: { items: waits, spent: false } } } }); });
-  await page.setViewportSize({ width: 1530, height: 900 }); mock = three(2); await page.goto(`${at}#ideas/${run}`); await page.reload(); await page.getByText('once you have written 1 more').waitFor(); assert.equal(await go.isDisabled(), true);
-  mock = three(3); await page.reload(); await page.getByText('It will wait until Claude has found photos for your themes.').waitFor(); await go.click(); await page.getByRole('button', { name: 'Add to the queue' }).click();
-  await box.locator('[data-of=asked-1]').waitFor(); assert.equal(sent, 'run'); assert.equal(await go.count(), 0); await page.locator('main').getByText('is queued').waitFor();
-  for (const width of [390, 1000, 1530]) { await page.setViewportSize({ width, height: 900 }); wrong.push(...(await page.evaluate(`(${CHECK})([0, 0])`) as string[]).map((f) => `queued search, ${width} wide: ${f}`)); } assert.equal(wrong.join('\n'), '');
-  await page.locator('main').getByRole('button', { name: 'Take out' }).click(); await go.waitFor(); assert.equal(await go.isEnabled(), true); await page.unroute(/api\/(plan|run|asked)/);
-  // Once three ideas are written the panel leads on. Themes does what the page's own button does as soon as Claude's are ready, and before that leads to where they are started.
-  const shown = { hidden: true, revealed: false, ready: true, have: 3, need: 3 }, themes = flow.getByRole('link', { name: /Themes/ }); let reveals = 0;
-  await page.route(/api\/reveal/, async (r: any) => { reveals++; mock = { ...mock, gate: { ...shown, hidden: false, revealed: true } }; await r.fulfill({ json: await page.evaluate(`fetch('/api/state?trip=${run}').then((x) => x.json())`) }); });
-  await page.setViewportSize({ width: 1530, height: 900 }); mock = three(2); await page.reload(); await flow.getByText('After set-up').waitFor(); assert.equal(await themes.count(), 0);
-  mock = three(3); await page.reload(); await themes.getByText('Let Claude start').waitFor(); await press(/Themes/, '#ideas'); assert.equal(reveals, 0);
-  mock = { ...three(3), gate: shown }; await page.reload(); await themes.getByText("Claude's are ready to see").waitFor(); assert.equal(reveals, 0); await press(/Themes/, '#themes'); assert.equal(reveals, 1); await spot(/Themes/); await page.unroute(/api\/reveal/);
+  // Claude looks for its own themes by itself. The page says how that is going, and has a button only once it has stopped.
+  const three = (have: number, more = {}) => ({ ...still, gate: { hidden: true, revealed: false, ready: false, have, need: 3 }, search: { held: null, problem: '' }, places: [], marking: { ask: 1, enough: 0, order: [], marks: {} }, done: { prepare: { photos: 3, shots: 3 }, look: {} }, ...more }), themes = flow.getByRole('link', { name: /Themes/ }), body = page.locator('main'), own = { ...now, step: 'suggest', stage: 'check every album', early: true };
+  await page.setViewportSize({ width: 1530, height: 900 }); mock = three(2, { job: own }); await page.goto(`${at}#ideas/${run}`); await page.reload(); await body.getByText('Claude is finding its own themes').waitFor(); await flow.getByText('After set-up').waitFor(); assert.equal(await themes.count(), 0);
+  assert.equal(await body.locator('progress').count(), 0); await box.locator('[data-of=behind] ~ [data-of=job].back progress').waitFor(); await box.locator('[data-of=job]').getByRole('button', { name: 'Stop' }).waitFor(); // one place for progress, under "In the background"
+  mock = three(3, { job: own }); await page.reload(); await body.getByText('They show up here').waitFor(); await themes.getByText('Claude is finding its own').waitFor(); await press(/Themes/, '#ideas');
+  mock = three(3, { job: { ...now, step: 'gather', stage: 'find photos for Red doors' }, alone: [{ trip: run, name: 'A trip' }] }); await page.reload(); await body.getByText('Claude looks for its own themes next').waitFor(); await box.getByText("Claude's own themes: waiting").waitFor(); await box.locator('[data-of=job].on').waitFor();
+  mock = three(3, { marking: { ask: 9, enough: 8, order: [], marks: {} } }); await page.reload(); await body.getByRole('link', { name: 'mark what you like' }).waitFor();
+  mock = three(3, { search: { held: { state: 'stopped', error: 'It broke.', logs: '' }, problem: '' } }); let sent: any; await page.reload(); await body.getByText('It broke.').waitFor(); await box.locator('[data-of=held].you').waitFor(); await themes.getByText("Claude's search has stopped").waitFor();
+  for (const width of [390, 1000, 1530]) { await page.setViewportSize({ width, height: 900 }); wrong.push(...(await page.evaluate(`(${CHECK})([0, 0])`) as string[]).map((f) => `own search, ${width} wide: ${f}`)); } assert.equal(wrong.join('\n'), '');
+  await page.route(/api\/run/, async (r: any) => { sent = r.request().postDataJSON(); mock = three(3, { job: own }); await r.fulfill({ json: { job: own } }); }); await body.getByRole('button', { name: 'Carry on' }).click(); await until0(async () => sent?.step === 'suggest'); await page.unroute(/api\/run/);
+  // Once they may be seen, the page leads to them, but never takes away what you are typing.
+  mock = three(2, { job: own }); await page.setViewportSize({ width: 1530, height: 900 }); await page.reload(); await page.locator('#idea').fill('half a thou'); mock = { ...three(3), gate: { hidden: false, revealed: true, ready: true, have: 3, need: 3 } };
+  await page.getByRole('link', { name: 'See all the themes' }).waitFor({ timeout: 9000 }); assert.equal(await page.locator('#idea').inputValue(), 'half a thou'); await page.locator('#idea').fill(''); await page.reload(); await page.waitForURL((u: URL) => u.hash.startsWith('#themes'));
   mock = {}; await page.unroute(/api\/(state|job)/);
 
   // Naming places: real ones are offered to press and as you type, and nothing half-typed is lost or saved by accident.
@@ -274,7 +273,7 @@ test('themes page: Remove takes a theme off the list, and it can come back', { s
   const run = await prepare(db, log, folder, 'Another trip'), shots = runShots(db, run);
   const add = (title: string, rank: number, passed = 1) => { const id = Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?, ?, 'colour', ?, ?, ?)").run(run, title, passed, rank, JSON.stringify({ strangerSaid: [], same: `What links ${title}`, different: 'Near and far, day and night', scores: { obvious: 8, variety: 8, strength: 7, interest: 7 }, weakest: '' })).lastInsertRowid); shots.forEach((s, i) => db.prepare("INSERT INTO proposal_shot (proposal_id, shot_id, role, position) VALUES (?, ?, 'member', ?)").run(id, s.id, i)); return id; };
   const [one, two, three, four] = [add('Made-up reds', 4), add('Made-up circles', 3), add('A much longer made-up title about quiet corners and long shadows', 2), add('Made-up blur', 1, 0)];
-  finishStage(db, run, 'suggest'); finishStage(db, run, 'reveal'); const own = addTheme(db, run, 'a theme in my own words');
+  finishStage(db, run, 'suggest'); const own = addTheme(db, run, 'a theme in my own words');
   class Never extends Jobs { start(what: any) { return this.current = { ...what, folder: null, state: 'done', stage: '', done: 0, total: 0, started: new Date().toISOString(), error: '', logs: '' }; } } // nothing here may start Claude
   const server = await serve(db, log, 0, new Never(log)), browser = await chromium.launch(), page = await browser.newPage({ viewport: { width: 1530, height: 1210 } });
   t.after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
@@ -333,6 +332,7 @@ const CHECK = `async ([size, place, over]) => {
     if (x.scrollWidth > x.clientWidth + 1 && !x.matches('select')) out.push(name(x) + ' has text cut off');
     if (r.left < 0 || r.right > innerWidth) out.push(name(x) + ' is cut off');
     if (r.top < innerHeight) for (const [px, py] of [[.5, .5], [.1, .2], [.9, .2], [.1, .8], [.9, .8]]) {
+      if (r.top + r.height * py >= innerHeight) continue; // half below the window's edge, which scrolling shows
       const hit = document.elementFromPoint(r.left + r.width * px, r.top + r.height * py);
       if (!x.contains(hit)) { out.push(name(x) + ' is covered by ' + (hit ? name(hit) : 'nothing')); break; }
     }
