@@ -829,16 +829,25 @@ function narrowPage() {
 let openCut = false;
 /** What changes with every cut, without touching the photos. */
 function narrowSays(p) {
-  const a = p.album, n = a.shots.length, want = a.target, most = S.picker.max, over = n - want, full = n > most;
-  $('tocut').textContent = !n ? 'You cut them all' : over > 0 ? `${n} down to ${want}` : over ? `${count(n, 'photo')}, room for ${-over} more` : `Down to ${n}. Nice.`;
+  const a = p.album, n = a.shots.length, want = a.target, most = S.picker.max, over = n - want;
+  $('tocut').textContent = !n ? 'You cut them all' : over > 0 && a.narrowed ? `${n} photos, all in` : over > 0 ? `${n} down to ${want}` : over ? `${count(n, 'photo')}, room for ${-over} more` : `Down to ${n}. Nice.`;
   $('aimed').textContent = want; for (const b of document.querySelectorAll('[data-aim]')) b.disabled = want + Number(b.dataset.aim) < 1 || want + Number(b.dataset.aim) > most;
   const box = $('cut'); if (box) {
     box.hidden = !a.cut.length; box.firstChild.textContent = `Cut (${a.cut.length})`;
     box.lastChild.replaceChildren(...[...a.cut].reverse().map((s) => h('div', {}, photo(s, a.cut), h('button', { className: 'small', 'data-back': s, 'aria-label': `Bring back ${info(s).name}`, onclick: () => choose(s) }, 'Bring back'))));
   }
-  foot(full ? `Instagram takes ${most} at most. Cut ${n - most} more.` : over > 0 ? `${over} more to cut` : n ? 'These are the ones' : 'Bring some back, or choose others', S.picker.undo && h('button', { onclick: () => change({ do: 'undo' }), title: `Undo ${S.picker.undo}` }, 'Undo'), h('a', { className: 'btn', href: albumLink(p) }, 'Choose more'),
-    n > 0 && (a.narrowed ? h('a', { className: `btn ${candidate(p) ? '' : 'main'}`, href: filmLink(p) }, 'Compare films') : h('button', { id: 'narrowed', className: over > 0 ? '' : 'main', disabled: full, onclick: () => change({ do: 'narrowed', album: a.id }).then((s) => { if (s) location.hash = filmLink(p); }) }, over > 0 ? `Keep all ${n}` : 'Done, compare films')));
+  foot(over > 0 && a.narrowed ? `Keeping all ${n}` : over > 0 ? `${over} more to cut${n > most ? `. Instagram takes ${most} at most.` : ''}` : n ? 'These are the ones' : 'Bring some back, or choose others', S.picker.undo && h('button', { onclick: () => change({ do: 'undo' }), title: `Undo ${S.picker.undo}` }, 'Undo'), h('a', { className: 'btn', href: albumLink(p) }, 'Choose more'),
+    n > 0 && (a.narrowed ? h('a', { className: `btn ${candidate(p) ? '' : 'main'}`, href: filmLink(p) }, 'Compare films') : h('button', { id: 'narrowed', className: over > 0 ? '' : 'main', onclick: () => (over > 0 ? askSure(p) : narrowed(p)) }, over > 0 ? `Keep all ${n}` : 'Done, compare films')));
 }
+const narrowed = (p) => change({ do: 'narrowed', album: p.album.id }).then((s) => { if (s) location.hash = filmLink(p); });
+/** More photos than you aimed for, or than a post takes: it asks once, and then it is up to you. */
+function askSure(p) {
+  const box = $('sure'), n = p.album.shots.length, most = S.picker.max, close = () => box.close();
+  box.replaceChildren(h('h2', { id: 'surehead' }, 'Are you sure?'), h('p', { id: 'suresay' }, n > most ? `That's ${n} photos. Instagram takes ${most} at most in one post, and you aimed for ${p.album.target}.` : `That's ${n} photos. You aimed for ${p.album.target}.`),
+    h('div', { className: 'row' }, h('button', { id: 'cutmore', onclick: close }, 'Keep cutting'), h('button', { className: 'main', onclick: () => { close(); narrowed(p); } }, `Yes, keep all ${n}`)));
+  box.showModal(); $('cutmore').focus();
+}
+$('sure').addEventListener('click', (e) => { if (e.target === $('sure')) $('sure').close(); }); // beside it
 /** After a change: a photo you cut leaves the wall, and the others stay as they are, without being loaded again. */
 function narrowAgain() {
   const p = album_(), cells = [...document.querySelectorAll('.wall.narrow .cell')], of = (b) => Number(b.dataset.shot);
@@ -1285,7 +1294,7 @@ $('side').addEventListener('focusout', (e) => { if (e.relatedTarget && e.target.
 
 /** The trip from start to end, the same on every page: where you are in it, and a way to every part. Set-up opens into its steps while you are in it, and albums are always listed. */
 function tripFlow(page) {
-  const list = inTurn(), on = SETUP.includes(page) ? 1 : page === 'themes' ? 2 : ALBUM[page] ? 3 : page === 'upload' ? 4 : page === 'finish' ? 5 : 0, sent = uploads(), free = candidates().length, copyOut = sent.filter((p) => sending(p).kind === 'you').length, busy = sent.some((p) => sending(p).kind === 'work'), steps = setupSteps(), at = steps.find((s) => !s.done), yours = list.filter((p) => standing(p).kind === 'you').length, making = list.some((p) => standing(p).kind === 'work'), over = list.filter((p) => standing(p).kind === 'done').length, go = begun();
+  const list = inTurn(), on = SETUP.includes(page) ? 1 : page === 'themes' ? 2 : ALBUM[page] ? 3 : page === 'upload' ? 4 : page === 'finish' ? 5 : 0, sent = uploads(), free = candidates().length, copyOut = sent.filter((p) => sending(p).kind === 'you').length, busy = sent.some((p) => sending(p).kind === 'work'), steps = setupSteps(), at = steps.find((s) => !s.done), yours = list.filter((p) => standing(p).kind === 'you').length, making = list.some((p) => ['work', 'queued'].includes(standing(p).kind)), over = list.filter((p) => standing(p).kind === 'done').length, go = begun();
   const more = S.picker.proposals.filter((p) => !p.cleared && !p.album && (p.passed || p.own || p.axis === 'asked')).length;
   // Claude's own themes stay out of sight until yours are written. Then Themes opens with yours, and says how Claude's are coming along.
   const suits = S.gate.hidden && written(), looking = suits && searching(), stuck = suits && !looking && !waitsHere('suggest') && (S.search.held || searchNeeds() || S.costs.problem), first = list.find((p) => standing(p).kind === 'you') ?? list[0];
@@ -1521,7 +1530,7 @@ function jobWords() {
 function header(page) {
   const p = ALBUM[page] && album_(), on = p && standing(p), hidden = page !== 'trips' && folded(), now = hidden && jobWords();
   $('nav').replaceChildren(...[hidden && h('button', { id: 'unfold', className: 'small', onclick: () => fold(false) }, 'Show trip'), p && h('h1', {}, p.title), p && renameButton(p),
-    p && h('ol', { className: 'five', 'aria-label': 'Steps of this album' }, STEPS.map((x, i) => { const done = x.done(p.album), words = [h('span', { 'aria-hidden': 'true' }, done ? '✓' : i + 1), x.t], cls = done ? 'done' : on.at === x.id && on.kind === 'work' ? 'work' : '';
+    p && h('ol', { className: 'five', 'aria-label': 'Steps of this album' }, STEPS.map((x, i) => { const done = x.done(p.album), words = [h('span', { 'aria-hidden': 'true' }, done ? '✓' : i + 1), x.t], cls = done ? 'done' : on.at === x.id && ['work', 'queued'].includes(on.kind) ? 'work' : '';
       return h('li', {}, x.auto ? h('div', { className: cls, title: 'This happens by itself.' }, words) : h('a', { href: x.to(p), className: cls, 'aria-current': ALBUM[page] === x.id ? 'step' : null }, words)); })),
     now && h('button', { id: 'jobsay', className: `plain small ${now.busy ? 'machine' : ''} ${now.back ? 'back' : ''}`, 'aria-haspopup': 'dialog', title: 'All jobs', onclick: openJobs }, now.say)].filter(Boolean));
   const five = document.querySelector('.five'), here = five?.querySelector('[aria-current]'); if (here) five.scrollLeft = here.offsetLeft + here.offsetWidth - five.offsetLeft - five.clientWidth + 20;
@@ -1553,7 +1562,7 @@ function draw() {
 let filmSpot = null; // where you were among all the films, for when you come back from the shortlist
 addEventListener('hashchange', async () => {
   if (draw.at?.startsWith('#films/')) filmSpot = { hash: draw.at, at: filmAt() };
-  takeFilms(false); trying = null; drawer = false; $('jobs').close(); $('naming').close();
+  takeFilms(false); trying = null; drawer = false; $('jobs').close(); $('sure').close(); $('naming').close();
   await load(); await openFilms(); draw();
   if (filmSpot?.hash === location.hash) goToFilm(filmSpot.at);
 });
@@ -1569,7 +1578,7 @@ async function checkVersion() {
     $('fresh').hidden = now === version; if (S || T.trips.length) header(where().page);
   } catch { /* restarting, or stopped */ }
 }
-const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '') || $('big').open || $('jobs').open || $('naming').open;
+const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '') || $('big').open || $('jobs').open || $('sure').open || $('naming').open;
 $('fresh').addEventListener('click', () => location.reload());
 document.addEventListener('visibilitychange', async () => { if (document.hidden) return; await checkVersion(); if (!$('fresh').hidden && !typing()) location.reload(); });
 checkVersion(); setInterval(checkVersion, 30_000);

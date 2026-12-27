@@ -8,7 +8,7 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink); }
-/* Blue means it waits for you, yellow that what you asked for is being worked on, and grey that nothing is needed: it is done, in the queue, or background work. Red is no state: it is for buttons, what you picked, where you are, and warnings. */
+/* Blue means it waits for you, yellow that it is in progress, also while it waits its turn, and grey that nothing is needed: it is done, or background work. Red is no state: it is for buttons, what you picked, where you are, and warnings. */
 .machine, #jobsay.machine { color: var(--gold); } #jobsay.machine.back { color: var(--soft); }
 .onit { color: var(--gold); font-weight: 600; } .onit::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 9px; background: currentColor; animation: breathe 1.8s ease-in-out infinite alternate; } .onit.back { color: var(--soft); }
 @keyframes breathe { to { opacity: .3; } } @media (prefers-reduced-motion: reduce) { .onit::before { animation: none; } }
@@ -40,8 +40,8 @@ body { margin: 0; background: var(--bg); color: var(--ink); }
 .items a { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; align-items: center; padding: 9px; border-radius: 8px; color: inherit; text-decoration: none; } .items a:hover { background: var(--card); } .items a[aria-current] { background: var(--sink); box-shadow: inset 0 0 0 1px var(--line); }
 .items img, .nocover { width: 52px; height: 62px; object-fit: cover; border-radius: 4px; background: var(--sink); } .items strong { display: block; line-height: 1.3; overflow-wrap: anywhere; } .say { display: block; font-size: .875rem; color: var(--soft); font-variant-numeric: tabular-nums; }
 .pips { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; margin-top: 6px; } .pips i { height: 4px; border-radius: 2px; background: var(--line); } .pips .past, .pips .now { background: var(--soft); }
-/* One in the queue has only the outline of its bar: it is next, and nothing happens yet. */
-.subs .you .say, .item.you .say { color: var(--blue); } .item.you .pips .now { background: var(--blue); } .subs .work .say, .item.work .say, .stage.work > a .say { color: var(--gold); } .item.work .pips .now { background: var(--gold-bar); } .item.queued .pips .now { background: none; box-shadow: inset 0 0 0 1px var(--soft); }
+/* One in the queue looks the same as one being made: to the owner both are in progress, and the words tell them apart. */
+.subs .you .say, .item.you .say { color: var(--blue); } .item.you .pips .now { background: var(--blue); } .subs .work .say, :is(.item.work, .item.queued) .say, .stage.work > a .say { color: var(--gold); } :is(.item.work, .item.queued) .pips .now { background: var(--gold-bar); }
 /* The trip's own steps, joined by a line. What belongs to a step is listed under it. */
 .flow, .subs { list-style: none; margin: 0; padding: 0; display: grid; } .flow { gap: 6px; } .stage { position: relative; } .stage:not(:last-child)::before { content: ''; position: absolute; left: 22px; top: 42px; bottom: -10px; width: 2px; background: var(--line); }
 .stage > :is(a, .shut) { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; padding: 7px 9px; border-radius: 8px; color: inherit; text-decoration: none; } .stage > a:hover, .subs a:hover { background: var(--card); } .stage > .shut { color: var(--soft); } .stage strong { display: block; line-height: 1.3; } .stage.yours > a .say { color: var(--blue); }
@@ -291,6 +291,8 @@ dialog .row { padding: 10px 16px; justify-content: space-between; }
 dialog button:not(.main) { background: #2a2622; border-color: #47413a; color: #f1ede7; }
 dialog button[aria-pressed=true] { border-color: var(--red); }
 /* All jobs: a sheet over the page, with room for the queue. */
+#sure { width: min(420px, 100vw - 32px); height: max-content; margin: auto; padding: 24px; background: var(--card); color: var(--ink); color-scheme: light dark; border: 1px solid var(--line); border-radius: 14px; } #sure[open] { display: grid; gap: 10px; } #sure::backdrop { background: rgb(13 12 11 / .72); }
+#sure :is(h2, p) { margin: 0; } #sure .row { padding: 10px 0 0; flex-wrap: wrap; justify-content: flex-end; gap: 10px; } #sure button:not(.main) { background: none; border-color: var(--line); color: var(--ink); }
 #jobs { display: none; background: none; color: var(--ink); color-scheme: light dark; overflow-y: auto; overscroll-behavior: contain; padding: clamp(12px, 5vh, 56px) clamp(10px, 3vw, 40px); } #jobs[open] { display: block; } #jobs::backdrop { background: rgb(13 12 11 / .72); } html:has(#jobs[open]) { overflow: hidden; }
 .sheet { container: sheet / inline-size; max-width: 1140px; margin: 0 auto; background: var(--bg); border-radius: 16px; display: grid; grid-template-columns: minmax(0, 1fr) 308px; box-shadow: 0 24px 80px #0008; } .sheet > header { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; padding: 32px 36px 26px; }
 .sheet h1 { font-size: 2.6rem; line-height: 1; margin-bottom: 10px; } .sheet p { margin: 0; max-width: none; overflow-wrap: anywhere; } .sheet > header p { font-size: 1.0625rem; color: var(--soft); } .sheet h3 { margin: 0; font-family: Headline, system-ui, sans-serif; line-height: 1.25; }

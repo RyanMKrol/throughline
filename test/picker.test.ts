@@ -72,7 +72,9 @@ test('9. another near-identical frame can stand in, but only one of its own', ()
 test('10. a second tab showing an old state is refused', () => { const t = trip({ A: range(1, 6), B: range(6, 15) }), old = rev(t.db); act(t.db, { do: 'pick', proposal: t.id.A }, old); assert.throws(() => act(t.db, { do: 'pick', proposal: t.id.B }, old), { name: 'Stale' }); assert.equal(t.see('B').album, null); });
 test('11. a change that is refused changes nothing', () => {
   const t = trip({ B: range(11, 31) }), b = t.pick('B', range(11, 31)), before = rev(t.db);
-  assert.throws(() => t.go({ do: 'narrowed', album: b }), /holds 20 photos.*Cut 1 more/); assert.equal(rev(t.db), before); assert.deepEqual(t.see('B').album!.shots, range(11, 31));
+  assert.throws(() => t.go({ do: 'target', album: b, size: 21 }), /1 to 20/); assert.equal(rev(t.db), before); assert.deepEqual(t.see('B').album!.shots, range(11, 31));
+  // More than a post takes is up to you. The page asks if you are sure.
+  t.go({ do: 'narrowed', album: b }); t.go({ do: 'film', album: b, film: 'x' }); t.go({ do: 'upload', album: b, on: true }); assert.deepEqual([t.see('B').album!.shots.length, t.see('B').album!.narrowed, t.see('B').album!.upload], [21, true, true]);
 });
 test('12. no clears a theme, unless you picked it', () => { const t = trip({ A: range(1, 6), B: range(1, 6) }); setVerdict(t.db, t.id.A, 'no', ''); assert.equal(t.see('A').cleared, true); t.pick('B'); setVerdict(t.db, t.id.B, 'no', ''); assert.equal(t.see('B').cleared, false); });
 test('13. an album is portrait or landscape once you say so, and a crop belongs to the photo in that album', () => {

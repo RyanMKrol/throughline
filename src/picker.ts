@@ -119,7 +119,6 @@ function change(db: Db, a: Exclude<Action, { do: 'undo' }>): string {
       return `aiming for ${a.size} in ${album.title}`;
     case 'narrowed':
       if (!now.length) throw new Refused('Choose some photos for this album first.');
-      if (now.length > max) throw new Refused(`A post holds ${max} photos, which is Instagram's limit. Cut ${now.length - max} more.`);
       db.prepare('UPDATE album SET narrowed = 1 WHERE id = ?').run(album.id); return `settling on the photos of ${album.title}`;
     case 'upload':
       if (a.on && now.length && !album.narrowed) throw new Refused(`Narrow down ${album.title} first.`);
