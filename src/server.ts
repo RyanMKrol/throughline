@@ -26,7 +26,7 @@ import { Preparer, readySecs } from './ready.ts';
 import { when } from './stages/look.ts';
 import { pageVersion } from './update.ts';
 
-const FILES: Record<string, [string, string]> = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'] };
+const FILES: Record<string, [string, string]> = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'], '/headline.woff2': ['headline.woff2', 'font/woff2'] };
 const SIZES = [360, 900, config.prepare.previewPx];
 
 /** The pages. Answers only to this Mac, and only to requests its own pages make. */
@@ -234,7 +234,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
     if (g.hidden) { picker.proposals = picker.proposals.filter((p) => p.own || p.album); picker.leftovers = []; }
     const offers = names.offers(db, run.id), at = await copies(db, run, (stagesDone(run).export as { home?: string } | undefined)?.home ?? exportHome(run));
     return {
-      trips: runs, trip: { id: run.id, name: run.name, folder: run.folder }, job: jobs.current, copy: copying.current, ...films(run.id), done: stagesDone(run), config: { minMarks: config.taste.minMarks },
+      trips: runs, trip: { id: run.id, name: run.name, folder: run.folder }, job: jobs.current, copy: copying.current, ...films(run.id), done: stagesDone(run), costs: { look: planLook(db, run).calls, problem: planSuggest(db, run).problem ?? '' }, config: { minMarks: config.taste.minMarks },
       films: filmPack().films.map((f) => ({ name: f.name, kind: f.kind })), pack: filmPack().pack, looks: looksFound(db), lightroom: isSetUp(), filmSecs: { picture: Number((db.prepare("SELECT value FROM meta WHERE key = 'film-secs'").get() as { value: string } | undefined)?.value ?? 0.63), photo: readySecs(db) },
       placeList: names.state(db, run.id),
       places: readOutings(db, run.id).map((o) => { const t = o.shots.map((s) => shots.find((x) => x.id === s)?.taken ?? null).filter((x) => x !== null); return { ...o, near: offers.get(o.start)?.near ?? [], meant: offers.get(o.start)?.meant ?? null, from: when(t[0] ?? null), to: when(t.at(-1) ?? null) }; }),

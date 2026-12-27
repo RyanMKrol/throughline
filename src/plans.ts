@@ -39,10 +39,11 @@ export async function planPrepare(typed: string): Promise<Plan & { folder: strin
   };
 }
 
-export function planLook(db: Db, r: Run): Plan {
+export function planLook(db: Db, r: Run): Plan & { calls: number } {
   const left = runShots(db, r.id).filter((s) => !s.note).length;
   const groups = (db.prepare("SELECT COUNT(*) n FROM shot s JOIN run_shot x ON x.shot_id = s.id WHERE x.run_id = ? AND s.lead_by = 'measured' AND (SELECT COUNT(*) FROM shot_photo p WHERE p.shot_id = s.id) > 1").get(r.id) as { n: number }).n;
-  return { lines: [`Would send small copies (no location data) of ${n(left, 'photo')} to Claude on your plan, in about ${n(Math.ceil(left / 18) + Math.ceil(groups / 8) + 2, 'call')}.`, 'Claude picks the best of each near-identical set, describes every photo, and names the places from those descriptions.'] };
+  const calls = Math.ceil(left / 18) + Math.ceil(groups / 8) + 2;
+  return { calls, lines: [`Would send small copies (no location data) of ${n(left, 'photo')} to Claude on your plan, in about ${n(calls, 'call')}.`, 'Claude picks the best of each near-identical set, describes every photo, and names the places from those descriptions.'] };
 }
 
 export function planSuggest(db: Db, r: Run): Plan {
