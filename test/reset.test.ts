@@ -16,10 +16,11 @@ const { Jobs } = await import('../src/jobs.ts');
 const { Log } = await import('../src/log.ts');
 const { act, pickerState, rev, setVerdict } = await import('../src/picker.ts');
 const { catalogPath, filmPath, rawPath } = await import('../src/previews.ts');
-const { planReset, resetTrip } = await import('../src/reset.ts');
+const { clearForgotten, planReset, resetTrip } = await import('../src/reset.ts');
 const { serve } = await import('../src/server.ts');
 const { look } = await import('../src/stages/look.ts');
 const { prepare } = await import('../src/stages/prepare.ts');
+const { Tidier } = await import('../src/tidy.ts');
 
 const db = openDb(), log = new Log('test', true), trash = join(home, 'Bin'); mkdirSync(trash);
 let binned: string[] = [], put = 0;
@@ -40,6 +41,13 @@ async function trip(name: string, seed: number, folder = join(home, name)) {
   db.prepare('INSERT INTO film_photo VALUES (?,?,0)').run(proposal, shots[0].id); db.prepare("INSERT INTO film_kept VALUES (?, 'A')").run(proposal); db.prepare("INSERT INTO direction (run_id, text) VALUES (?, 'more')").run(id); db.prepare('INSERT INTO film_ready (run_id) VALUES (?)').run(id); db.prepare("INSERT INTO asked (step, run_id, name) VALUES ('look', ?, ?)").run(id, name);
   for (const { lead } of shots) { for (const f of [rawPath(lead), filmPath(lead, 'base'), filmPath(lead, 'A'), join(paths.copies(), `${lead}-page-360.jpg`), join(paths.copies(), `film-${lead}-A-360.jpg`)]) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, 'x'); } db.prepare("INSERT OR IGNORE INTO film_base VALUES (?, '{}')").run(lead); db.prepare("INSERT OR IGNORE INTO film_render VALUES (?, 'A', '')").run(lead); }
   return { id, name, folder, shots, proposal, album };
+}
+class Pretend extends Jobs {
+  on = false; started: any[] = []; slow = false;
+  get busy() { return this.on; }
+  start(what: any) { if (this.on) throw new Error('busy'); this.on = true; this.started.push(what); this.last = this.current; return this.current = { ...what, folder: null, state: 'running', stage: 'x', done: 0, total: 0, started: `${this.started.length}`, error: '', logs: '' }; }
+  stop() { if (this.slow) setTimeout(() => this.end('interrupted'), 50); else this.end('interrupted'); }
+  end(state: any) { Object.assign(this.current!, { state }); this.on = false; this.onEnd(this.current!); }
 }
 const TABLES = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as { name: string }[]).map((t) => t.name).filter((t) => !['meta', 'look'].includes(t));
 
@@ -85,6 +93,27 @@ test('reset: stopped before the Bin has the copy, the trip is whole, and it can 
   await resetTrip(db, log, t.id, false); assert.equal(n('run'), 0); assert.ok(!existsSync(join(config.home, 'resets')));
 });
 
+test('reset: stopped while it clears the pictures, the rest goes the next time the pages start', async () => {
+  const t = await trip('halfway', 450), other = await trip('beside', 480), lead = t.shots[0].lead; await resetTrip(db, log, t.id, false); assert.equal(n("meta WHERE key = 'forgotten'"), 0);
+  // As a stop right after the trip was forgotten would leave it. The last photo was read again since.
+  const back = other.shots[0].lead, part = join(paths.raw(), `${lead}.dng.part`); for (const f of [previewPath(lead), rawPath(lead), part, filmPath(lead, 'A'), join(paths.copies(), `film-${lead}-A-360.jpg`)]) { mkdirSync(dirname(f), { recursive: true }); writeFileSync(f, 'x'); }
+  db.prepare("INSERT INTO meta (key, value) VALUES ('forgotten', ?)").run(JSON.stringify([lead, back])); await clearForgotten(db);
+  for (const f of [previewPath(lead), rawPath(lead), part, dirname(filmPath(lead, 'A')), join(paths.copies(), `film-${lead}-A-360.jpg`)]) assert.ok(!existsSync(f), f); assert.ok(existsSync(previewPath(back)) && existsSync(rawPath(back)) && existsSync(filmPath(back, 'A'))); assert.equal(n("meta WHERE key = 'forgotten'"), 0);
+  await resetTrip(db, log, other.id, false);
+});
+
+test('tidy: Lightroom is cleared once nothing else is to do, and only a trip that ended may open it', async () => {
+  mkdirSync(join(config.lightroom.folder, 'photos'), { recursive: true }); writeFileSync(catalogPath(), ''); const lane = new Pretend(log), tidier = new Tidier(lane, 0, 20), one = join(config.lightroom.folder, 'photos', `${'a'.repeat(32)}-small.dng`), alive = join(config.lightroom.folder, 'alive.txt'), steps = () => lane.started.map((s) => s.step);
+  lane.onEnd = (job) => { tidier.ended(job); tidier.next(); };
+  tidier.next(); assert.deepEqual(steps(), []); writeFileSync(one, 'x');
+  tidier.next(); assert.deepEqual(steps(), []); // Lightroom is closed, and stays closed
+  writeFileSync(alive, 'state=done\n'); await new Promise((ok) => setTimeout(ok, 60)); assert.deepEqual(steps(), ['tidy']); assert.ok(tidier.working); // you opened it
+  lane.end('stopped'); lane.end('stopped'); lane.end('stopped'); assert.equal(lane.started.length, 3); tidier.next(); assert.equal(lane.on, false); // it doesn't try for ever
+  rmSync(alive); tidier.owe(); tidier.next(); assert.equal(lane.started.length, 4); rmSync(one); lane.end('done'); assert.equal(lane.on, false);
+  writeFileSync(one, 'x'); tidier.next(); assert.equal(lane.on, false); // once was all it was allowed
+  lane.start({ step: 'films', trip: 1 }); tidier.next(); assert.equal(lane.started.length, 5); tidier.owe(); lane.end('done'); assert.equal(steps().at(-1), 'tidy'); rmSync(one); lane.end('done'); rmSync(catalogPath());
+});
+
 test('reset: copied album folders stay unless you say so', async () => {
   const out = join(home, 'albums'); for (const too of [false, true]) {
     const t = await trip(`copied ${too}`, 500), run = getRun(db, t.name); for (const p of await planExport(db, run, out)) await exportAlbum(log, run, p); finishStage(db, t.id, 'export', { home: out });
@@ -92,13 +121,6 @@ test('reset: copied album folders stay unless you say so', async () => {
   }
 });
 
-class Pretend extends Jobs {
-  on = false; started: any[] = []; slow = false;
-  get busy() { return this.on; }
-  start(what: any) { if (this.on) throw new Error('busy'); this.on = true; this.started.push(what); this.last = this.current; return this.current = { ...what, folder: null, state: 'running', stage: 'x', done: 0, total: 0, started: `${this.started.length}`, error: '', logs: '' }; }
-  stop() { if (this.slow) setTimeout(() => this.end('interrupted'), 50); else this.end('interrupted'); }
-  end(state: any) { Object.assign(this.current!, { state }); this.on = false; this.onEnd(this.current!); }
-}
 test('reset: what runs or waits for the trip is stopped first, and other trips carry on', async () => {
   mkdirSync(config.lightroom.folder, { recursive: true }); writeFileSync(catalogPath(), '');
   const a = await trip('mine', 600), b = await trip('other', 700); db.exec('DELETE FROM asked');
@@ -112,7 +134,10 @@ test('reset: what runs or waits for the trip is stopped first, and other trips c
   copying.start({ step: 'export', trip: a.id, name: 'mine' }); assert.match((await reset()).error, /being copied/); copying.end('done');
   claude.slow = lightroom.slow = true; const going = reset(); await new Promise((ok) => setTimeout(ok, 15)); assert.match((await post('mark', { trip: a.id, shot: a.shots[0].id, mark: 'no' })).error, /is being reset/);
   const r = await going; assert.equal(r.status, 200, r.error); assert.deepEqual([claude.current!.step, claude.current!.trip], ['reset', a.id]); assert.equal(n(`asked WHERE run_id = ${a.id}`), 0); assert.equal(lightroom.current!.trip, b.id);
-  await resetTrip(db, log, a.id, false); claude.end('done');
+  await resetTrip(db, log, a.id, false);
+  // What it left in Lightroom goes once the other trip's work is done, though Lightroom is closed.
+  const one = join(config.lightroom.folder, 'photos', `${'a'.repeat(32)}.cr3`); mkdirSync(dirname(one), { recursive: true }); writeFileSync(one, 'x'); claude.end('done'); db.prepare('UPDATE film_ready SET "on" = 0').run(); lightroom.end('done');
+  assert.equal(lightroom.current!.step, 'tidy'); assert.equal(lightroom.on, true); assert.equal((await (await fetch(`${at}job`)).json() as any).queue.tidying, true); rmSync(one); lightroom.end('done'); assert.equal(lightroom.on, false);
   assert.deepEqual([claude.current!.step, claude.current!.trip], ['look', b.id]); // what waited for the other trip goes on
   const now = await fetch(`${at}job?trip=${a.id}`); assert.equal(now.status, 200); assert.equal((await now.json() as any).last.step, 'reset'); assert.match((await post('mark', { trip: a.id, shot: 1, mark: 'no' })).error, /No trip/);
   // One that fails lets go of the trip again.

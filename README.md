@@ -61,7 +61,7 @@ These need setting up once:
 2. Copy `lightroom/AlbumFilms.lrplugin` into `~/Pictures/Album film previews`. The tool keeps that copy up to date from then on.
 3. In Lightroom Classic, choose File > Plug-in Manager > Add, and choose that copy.
 
-The plug-in works on copies of your photos and only in that catalog, never in your own. If Lightroom Classic is open with another catalog, it asks you to quit first. After each small batch it takes the photos out of that catalog and deletes its full-size copies. It keeps one small raw copy of each photo, about a megabyte, until you finish the trip. Afterwards, File > Open Recent goes back to your own catalog. About 200 films on three photos takes roughly 6 minutes. Getting a photo ready takes 3 to 7 seconds, depending on what else the Mac is doing, and uses most of the processor while it runs. You can add other albums meanwhile: they wait their turn, and the queue is still there if the tool or your Mac restarts. If one album fails, the rest carry on.
+The plug-in works on copies of your photos and only in that catalog, never in your own. If Lightroom Classic is open with another catalog, it asks you to quit first. After each small batch it takes the photos out of that catalog and deletes its full-size copies. If you stop a job, its copies go as soon as Lightroom has nothing else to do. It keeps one small raw copy of each photo, about a megabyte, until you finish or reset the trip. Finishing or resetting a trip can open Lightroom Classic in the background, to clear what is left of it there. Afterwards, File > Open Recent goes back to your own catalog. About 200 films on three photos takes roughly 6 minutes. Getting a photo ready takes 3 to 7 seconds, depending on what else the Mac is doing, and uses most of the processor while it runs. You can add other albums meanwhile: they wait their turn, and the queue is still there if the tool or your Mac restarts. If one album fails, the rest carry on.
 
 Claude can also suggest films in words. To use another pack for those, put a `films.json` in the data folder with the same shape as the list in [`src/films.ts`](src/films.ts).
 
@@ -106,6 +106,7 @@ Each command shows its plan and changes nothing until you add `--go`. If one sto
 | `npm run albums -- export --go` | Makes a folder per album in `~/Pictures/Photo albums`. Add `--album <name>` for only one. |
 | `npm run albums -- finish --go --sure` | Moves the trip's originals to the Bin. |
 | `npm run albums -- reset --trip <name> --go` | Forgets a trip, so you can start it again. The originals stay. Stop anything running for it first: only the page does that for you. |
+| `npm run albums -- tidy --go` | Clears what a stopped job left in the previews catalog. The pages do this by themselves. |
 | `npm run albums -- status` | Says where each trip is and what to do next. |
 
 Every run keeps its logs in the data folder, under `logs`: `run.log` is what the screen showed, and `journal.jsonl` has one line per event. Claude's raw replies, which describe your photos, are in `claude-calls` next to it.

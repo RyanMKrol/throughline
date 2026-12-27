@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { constants, existsSync, rmSync } from 'node:fs';
+import { constants, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +30,10 @@ export const disk = {
 const at = {
   job: () => join(config.lightroom.folder, 'job.lua'), alive: () => join(config.lightroom.folder, 'alive.txt'), out: () => join(config.lightroom.folder, 'out'), photos: () => join(config.lightroom.folder, 'photos'),
 };
-const fresh = async () => { const s = await stat(at.alive()).catch(() => null); return !!s && Date.now() - s.mtimeMs < config.lightroom.aliveMs; };
+const age = (file: string) => { const s = statSync(file, { throwIfNoEntry: false }); return s ? Date.now() - s.mtimeMs : Infinity; };
+/** Whether Lightroom is open with the previews catalog, and its plug-in answers. */
+export const answering = () => age(at.alive()) < config.lightroom.aliveMs;
+const fresh = async () => answering();
 /** The plug-in's version. The one Lightroom has loaded must match, or the two halves could misunderstand each other. */
 const VERSION = '6';
 /** Lightroom loads the plug-in from beside its catalog, so this keeps that copy up to date with ours. */
@@ -111,7 +114,7 @@ async function place(db: Db, photos: FilmPhoto[]): Promise<void> {
 export const CLOSED = `${config.lightroom.app} was closed.`;
 type Send = (id: string, job: object) => Promise<void>;
 
-/** Opens Lightroom, hands it jobs, and leaves its catalog empty however that ends. */
+/** Opens Lightroom and hands it jobs. One that ends well leaves its catalog empty. One that is stopped can't wait for that, so `tidy` does it afterwards. */
 export async function withLightroom(log: Log, lr: Lightroom, work: (send: Send) => Promise<void>): Promise<void> {
   const send: Send = (id, job) => writeAtomic(at.job(), `return ${lua({ id, out: at.out(), px: config.lightroom.px, ...job })}\n`);
   // The plug-in stops as soon as the job is gone, however this ends.
@@ -216,8 +219,31 @@ const copyOf = (p: { photo: string; path: string }) => join(at.photos(), `${p.ph
 export async function forget(db: Db, log: Log, photos: string[], lr: Lightroom = classic): Promise<void> {
   for (const p of photos) await rm(rawPath(p), { force: true });
   db.prepare('DELETE FROM film_unready WHERE photo_id IN (SELECT value FROM json_each(?))').run(JSON.stringify(photos));
-  // Usually nothing is left, and Lightroom isn't opened. Trouble here is noted: a trip's end shouldn't hang on Lightroom.
-  if ((await readdir(at.photos()).catch(() => [])).some((f) => OURS.test(f))) await withLightroom(log, lr, async () => {}).catch((e: Error) => log.event('not-cleared', { why: e.message }));
+  await leaveLightroom(log, lr);
+}
+
+/** Whether a job that was stopped left copies behind, in Lightroom or beside its catalog. The files go last, so while any photo is still in Lightroom its file is here. */
+export function leftovers(): boolean {
+  const list = (dir: string) => { try { return readdirSync(dir); } catch { return []; } };
+  return list(at.photos()).some((f) => OURS.test(f)) || list(at.out()).length > 0;
+}
+/** Whether a job is under way, perhaps one started in Terminal. One that was killed leaves its job file, which counts for a while only. */
+export function inUse(): boolean {
+  const old = age(at.job()); if (old === Infinity) return false;
+  let said = ''; try { said = readFileSync(at.alive(), 'utf8'); } catch { /* it isn't open */ }
+  return old < 600_000 || answering() && pairs(said).state === 'working';
+}
+/** Takes what stopped jobs left out of Lightroom, and deletes those copies. */
+export async function tidy(log: Log, lr: Lightroom = classic): Promise<void> {
+  if (!leftovers()) return;
+  await withLightroom(log, lr, async () => {});
+  if (leftovers()) throw new Error(`${config.lightroom.app} still has some of the copies it worked on. Look at Lightroom: it may be asking you something.`);
+}
+/** The same at the end of a trip. Trouble here is noted: that shouldn't hang on Lightroom. The pages do it themselves afterwards, in Lightroom's own lane, because it may be busy with another trip. */
+export async function leaveLightroom(log: Log, lr: Lightroom = classic): Promise<void> {
+  if (process.env.ALBUMS_FROM_PAGE) return;
+  if (inUse()) return void log.event('not-cleared', { why: 'Lightroom is busy with another job, which clears this too' });
+  await tidy(log, lr).catch((e: Error) => log.event('not-cleared', { why: e.message }));
 }
 
 /** Takes the copies out of the previews catalog, then deletes them. Only files this tool named are deleted. */

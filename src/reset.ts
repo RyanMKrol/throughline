@@ -1,15 +1,16 @@
 import { constants, existsSync } from 'node:fs';
-import { copyFile, link, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { copyFile, link, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, sep } from 'node:path';
 import Database from 'better-sqlite3';
 import { config, paths } from './config.ts';
 import { getRun, stagesDone, usedId, type Db, type Run } from './db.ts';
 import { copies, exportHome, safe } from './export.ts';
 import { bin, size } from './finish.ts';
-import { previewPath } from './images.ts';
+import { clearCopies, previewPath } from './images.ts';
 import { pool, type Log } from './log.ts';
 import { gb, n, type Plan } from './plans.ts';
 import { rawPath } from './previews.ts';
+import { classic, leaveLightroom, type Lightroom } from './stages/films.ts';
 
 const HAS = '(SELECT value FROM json_each(?))';
 const ids = (db: Db, sql: string, ...of: unknown[]) => (db.prepare(sql).all(...of) as { id: number }[]).map((r) => r.id);
@@ -57,9 +58,9 @@ export async function planReset(db: Db, run: Run): Promise<Plan & { albums: stri
 }
 
 /** Forgets a trip, so it can start again. The originals are never touched. Until the last step but one nothing is lost, so a stop before that leaves the trip whole. */
-export async function resetTrip(db: Db, log: Log, runId: number, albumsToo: boolean): Promise<void> {
+export async function resetTrip(db: Db, log: Log, runId: number, albumsToo: boolean, lr: Lightroom = classic): Promise<void> {
   const run = getRun(db, String(runId)), p = await log.stage('check', () => planReset(db, run)), mine = belongings(db, run), all = await pictures(mine.photos);
-  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '.'), folder = join(config.home, 'resets', `Throughline reset, ${safe(run.name)}, ${stamp} UTC`);
+  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '.'), folder = join(resets(), `Throughline reset, ${safe(run.name)}, ${stamp} UTC`);
   await log.stage('keep a copy', async (progress) => {
     await rm(dirname(folder), { recursive: true, force: true }); await mkdir(folder, { recursive: true }); // what a stopped one left
     await db.backup(join(folder, 'albums.sqlite'));
@@ -73,14 +74,25 @@ export async function resetTrip(db: Db, log: Log, runId: number, albumsToo: bool
   if (albumsToo && p.albums.length) await log.stage('move the album copies to the Bin', async () => { log.event('binning', { albums: p.albums }); await bin.move(p.albums); });
   await log.stage('forget the trip', async () => forgetTrip(db, run, mine));
   await log.stage('clear its pictures', async () => {
-    for (const f of all) await rm(f, { force: true });
-    for (const photo of mine.photos) await rm(join(paths.films(), photo), { recursive: true, force: true });
-    // Page-sized copies are made again when they are needed. With no trip left, none are.
-    const gone = new Set(mine.photos), none = !db.prepare('SELECT 1 FROM run').get();
-    for (const f of await readdir(paths.copies()).catch(() => [])) if (none || gone.has(f.replace(/^film-/, '').split('-')[0])) await rm(join(paths.copies(), f), { force: true });
+    await clearForgotten(db);
     await rm(dirname(folder), { recursive: true, force: true });
   });
+  await log.stage('clear what it left in Lightroom', () => leaveLightroom(log, lr));
   log.event('reset-trip', { photos: mine.photos.length, themes: mine.proposals.length, shared: mine.shared.length, albums: albumsToo ? p.albums.length : 0 });
+}
+
+const resets = () => join(config.home, 'resets');
+/** Deletes the pictures of photos a reset has forgotten. Which ones is written down with the reset itself, so a stop in between leaves nothing behind: the pages do this when they start. */
+export async function clearForgotten(db: Db): Promise<void> {
+  // The copy meant for the Bin, from a reset that was stopped before it cleared anything. A recent one may still be going on.
+  const s = await stat(resets()).catch(() => null); if (s && Date.now() - s.mtimeMs > 3_600_000) await rm(resets(), { recursive: true, force: true });
+  const row = db.prepare("SELECT value FROM meta WHERE key = 'forgotten'").get() as { value: string } | undefined; if (!row) return;
+  // One you have read again since is in use.
+  const gone = new Set((JSON.parse(row.value) as string[]).filter((p) => !db.prepare('SELECT 1 FROM photo WHERE id = ?').get(p)));
+  for (const dir of [paths.previews(), paths.raw()]) for (const f of await readdir(dir).catch(() => [])) if (gone.has(f.split('.')[0])) await rm(join(dir, f), { force: true });
+  for (const photo of gone) await rm(join(paths.films(), photo), { recursive: true, force: true });
+  await clearCopies(gone, !db.prepare('SELECT 1 FROM run').get());
+  db.prepare("DELETE FROM meta WHERE key = 'forgotten' AND value = ?").run(row.value);
 }
 
 type Snapshot = { album?: { id: number; proposal_id: number }[]; album_shot?: { album_id: number }[]; album_cut?: { album_id: number }[]; album_crop?: { album_id: number }[] };
@@ -105,6 +117,8 @@ function forgetTrip(db: Db, run: Run, { shots, photos, proposals }: ReturnType<t
     del('shot WHERE id', shots);
     for (const t of ['film_base', 'film_unready', 'film_render', 'photo_file']) del(`${t} WHERE photo_id`, photos);
     del('photo WHERE id', photos);
+    const before = db.prepare("SELECT value FROM meta WHERE key = 'forgotten'").get() as { value: string } | undefined;
+    db.prepare("INSERT INTO meta (key, value) VALUES ('forgotten', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify([...new Set([...before ? JSON.parse(before.value) as string[] : [], ...photos])]));
     db.prepare("INSERT INTO meta (key, value) VALUES ('rev', '1') ON CONFLICT(key) DO UPDATE SET value = value + 1").run(); // a page showing the albums as they were has to look again
   }).immediate();
 }

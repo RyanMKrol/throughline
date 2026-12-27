@@ -124,6 +124,7 @@ export class Early {
 
   /** Called when any of Lightroom's jobs ends. */
   ended(job: Job): void {
+    if (job.step === 'tidy') return; // it says nothing about whether you want previews
     if (quit(job)) { this.problem = job.error; if (job.step !== 'ready') this.preparer.quit(job.error);
       // Your shortlists would open it again. They come back by themselves with it.
       this.db.prepare("DELETE FROM film_queue WHERE kind = 'whole' AND (problem = '' OR proposal_id = ?)").run(job.kind === 'whole' ? job.album : 0); }

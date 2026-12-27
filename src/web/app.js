@@ -94,7 +94,7 @@ const running = () => job?.state === 'running';
 const copying = () => copy?.state === 'running';
 /** A step of Claude's or a read that you asked for. Claude's own search for themes is background work: it makes way for these. */
 const busy_ = () => running() && !job.early;
-const live = (j) => j?.state === 'running', making_ = () => live(filming), readying = () => [queue.ready?.state, queue.ready?.spares?.state].some((s) => s === 'working' || s === 'waiting') || !!queue.ready?.other || ahead().items.length > 0 && !ahead().problem;
+const live = (j) => j?.state === 'running', making_ = () => live(filming), readying = () => [queue.ready?.state, queue.ready?.spares?.state].some((s) => s === 'working' || s === 'waiting') || !!queue.ready?.other || ahead().items.length > 0 && !ahead().problem || !!queue.tidying;
 /** Film previews the tool makes before you ask: the one running now, what is still to come, and what stopped it. The rest of the film work is what you asked for. */
 const ahead = () => ({ items: [], left: [], problem: '', ...queue.early }), early_ = () => making_() && !!filming.early, early_ahead = (p, kind = 'three') => ahead().items.some((x) => x.album === p.id && x.kind === kind), asked_ = () => making_() && !filming.early;
 let timer;
@@ -1372,7 +1372,7 @@ let earlyOpen = false;
 /** Everything there is to say: what you asked for that runs, what needs you, what waits, and the background, with what runs there first. */
 function allJobs() {
   const r = queue.ready, now = [!early_() && filming, busy_() && job, copy].filter(live).map(jobOf);
-  const back = [running() && job.early && jobOf(job), earlyJob(), r && r.state !== 'done' && readyJob(r), r?.other && r.state === 'done' && { of: 'other', kind: 'back', on: true, title: 'Getting another trip ready', say: `Lightroom is working on ${r.other}. Nothing here waits for it.` }, r?.state === 'done' && r.spares && r.spares.state !== 'done' && spareJob(r), ...(queue.asked?.alone ?? []).map(aloneJob)].filter(Boolean);
+  const back = [running() && job.early && jobOf(job), earlyJob(), r && r.state !== 'done' && readyJob(r), r?.other && r.state === 'done' && { of: 'other', kind: 'back', on: true, title: 'Getting another trip ready', say: `Lightroom is working on ${r.other}. Nothing here waits for it.` }, r?.state === 'done' && r.spares && r.spares.state !== 'done' && spareJob(r), queue.tidying && { of: 'tidy', kind: 'back', on: true, title: 'Tidying up in Lightroom', say: 'It takes out the copies it worked on. Your own photos and catalog stay as they are.' }, ...(queue.asked?.alone ?? []).map(aloneJob)].filter(Boolean);
   const stuck = [queue.held && waiting().length > 0 && { of: 'lightroom', kind: 'you', title: 'Lightroom needs you', warn: queue.held, actions: () => [small('Try again', () => queued(ofTrip(waiting()[0].trip)))] },
     ...queue.items.filter((q) => q.problem && !making(q)).map((q) => ({ of: `film-${q.id}`, kind: 'you', title: `${q.kind === 'whole' ? 'Whole album' : 'Film previews'}: stopped`, about: () => h('a', { className: 'about', href: toFilms(q) }, q.title), warn: q.problem, actions: () => [small('Try again', () => start('films', { album: q.album, trip: q.trip, looks: q.kind === 'whole' ? q.looks : undefined }), `Try ${q.title} again`), small('Take out', () => queued({ remove: q.id, ...ofTrip(q.trip) }), `Take ${q.title} out of the queue`)] })),
     stoppedJob(job), heldJob(), ...asked().filter((q) => q.problem).map((q) => ({ of: `asked-${q.id}`, kind: 'you', title: `${WAITS[q.step]}: stopped`, about: askedFor(q), warn: q.problem, actions: () => waitingButtons(q, 'small') }))].filter(Boolean);
@@ -1481,6 +1481,7 @@ function jobWords() {
   if (now.length) return { busy: true, back, say: `${now[0]}${now.length > 1 ? `, and ${now.length - 1} more running` : ''}${n ? `, ${n} waiting` : ''}` };
   if (n > albums) return { busy: false, say: `${WAITS[asked()[0].step]} waiting${albums ? `, and ${count(albums, 'album')}` : ''}` };
   if (n) return { busy: !queue.held, say: queue.held ? `Queue stopped, ${n} waiting` : `${count(n, 'album')} waiting` };
+  if (queue.tidying) return { busy: true, back: true, say: 'Tidying up in Lightroom' };
   if (r?.state === 'done') return { busy: s?.state === 'working', back: true, say: `✓ Films ready${s?.state === 'working' ? `, spare photos ${s.done} of ${s.total}` : ''}` };
   return r && r.state !== 'off' ? { busy: r.state === 'waiting', back: true, say: `Ready for films: ${r.done} of ${r.total} photos${{ paused: ', paused', stopped: ', stopped' }[r.state] ?? ''}` } : { busy: false, say: 'Nothing is running' };
 }

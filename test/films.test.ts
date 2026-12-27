@@ -18,7 +18,7 @@ const { act, pickerState, rev } = await import('../src/picker.ts');
 const { catalogPath, contrasting, filmPath, keepFilm, setFilmPhotos } = await import('../src/previews.ts');
 const { readyOrder } = await import('../src/ready.ts');
 const { ready } = await import('../src/stages/ready.ts');
-const { disk, films, howMany, forget, lua, planFilms, toMake } = await import('../src/stages/films.ts');
+const { disk, films, howMany, forget, lua, planFilms, toMake, inUse, leaveLightroom, leftovers, makeReady, original, tidy, withLightroom } = await import('../src/stages/films.ts');
 const { prepare } = await import('../src/stages/prepare.ts');
 Object.assign(config.lightroom, { pollMs: 20, openMs: 4000, stallMs: 4000 });
 
@@ -171,6 +171,21 @@ test('ready: one bad photo is left behind, and closing Lightroom is noticed', { 
   db.exec('DELETE FROM film_unready'); rmSync(paths.raw(), { recursive: true, force: true }); await quit(); const was = config.lightroom.aliveMs; Object.assign(config.lightroom, { aliveMs: 300 });
   const lr = lightroom({ FAKE_QUIT: '1' }); await assert.rejects(ready(db, log, run, lr), /Lightroom Classic was closed/); Object.assign(config.lightroom, { aliveMs: was });
   await quit(); await ready(db, log, run, lightroom()); await forget(db, log, runShots(db, run).map((s) => s.lead)); assert.deepEqual(readdirSync(paths.raw()), []); assert.ok(existsSync(filmPath(bad.lead, 'base')));
+});
+
+test('tidy: what a stopped job left is taken out of Lightroom and off the disk', { skip }, async () => {
+  await quit(); rmSync(paths.raw(), { recursive: true, force: true }); db.exec('DELETE FROM film_render; DELETE FROM film_base'); const lr = lightroom(), left = () => readdirSync(join(config.lightroom.folder, 'photos')), holds = () => readFileSync(`${catalogPath()}.contents.txt`, 'utf8');
+  // A stop ends the job at once, before it could clear anything.
+  await assert.rejects(withLightroom(log, lr, async (send) => { await makeReady(db, log, lr, send, readyOrder(db, run).left.slice(0, 2).map((r) => original(db, { photo: r.photo, base: null, ready: false }, r.name) as any), () => {}); throw new Error('stopped'); }), /stopped/);
+  assert.equal(left().length, 4); assert.ok(leftovers()); writeFileSync(join(config.lightroom.folder, 'photos', 'mine.jpg'), 'x');
+  await tidy(log, lr); assert.deepEqual(left(), ['mine.jpg']); assert.equal(holds(), '/elsewhere/mine.jpg\n'); assert.ok(!leftovers()); rmSync(join(config.lightroom.folder, 'photos', 'mine.jpg'));
+  await tidy(log, { running: async () => { throw new Error('asked for nothing'); }, open: async () => {} });
+  // A job started elsewhere is left to clear up after itself.
+  const job = join(config.lightroom.folder, 'job.lua'), one = join(config.lightroom.folder, 'photos', `${'a'.repeat(32)}.cr3`); writeFileSync(one, 'x'); writeFileSync(job, ''); assert.ok(inUse()); await leaveLightroom(log, lr); assert.ok(existsSync(one)); rmSync(job); assert.ok(!inUse());
+  await leaveLightroom(log, lr); assert.ok(!existsSync(one));
+  // Lightroom that won't let go is said, not hidden.
+  await quit(); const was = config.lightroom.clearMs; Object.assign(config.lightroom, { clearMs: 0 }); writeFileSync(one, 'x');
+  await assert.rejects(tidy(log, lightroom()), /still has some of the copies/); Object.assign(config.lightroom, { clearMs: was }); rmSync(one, { force: true });
 });
 
 test('films: several that come out the same are not believed', { skip }, async () => {

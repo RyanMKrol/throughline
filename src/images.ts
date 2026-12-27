@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync } from 'node:fs';
-import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -179,4 +179,10 @@ export async function lettered(photoIds: string[], code: string): Promise<string
   parts.push({ input: strip(W, 32, code), left: 0, top: H });
   await writeAtomic(out, await sharp({ create: { width: W, height: H + 32, channels: 3, background: '#282828' } }).composite(parts).jpeg({ quality: 80 }).toBuffer());
   return out;
+}
+
+/** Deletes the page-sized copies of these photos, with and without a film, and those Claude was sent. They are made again when they are needed. `all` is for when no trip is left to need any. */
+export async function clearCopies(photos: Set<string>, all = false): Promise<void> {
+  // A sheet of near-identical frames doesn't say whose it is, so all of those go.
+  for (const f of await readdir(paths.copies()).catch(() => [])) if (all || f.startsWith('strip-') || photos.has(f.replace(/^film-/, '').split('-')[0])) await rm(join(paths.copies(), f), { force: true });
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+const { paths } = await import('../src/config.ts');
 const { getRun, openDb, runShots, stagesDone, finishStage } = await import('../src/db.ts');
 const { exportAlbum, planExport } = await import('../src/export.ts');
 const { bin, finishTrip, planFinish } = await import('../src/finish.ts');
@@ -55,6 +56,13 @@ test('finish: the folder goes, the pictures and decisions stay, and the album co
   mkdirSync(t.folder); renameSync(join(was, 'F0.jpg'), join(t.folder, 'F0.jpg')); await assert.rejects(prepare(db, log, t.folder, 'whole'), /originals went to the Bin/); assert.equal(runShots(db, t.id).length, 3);
   renameSync(join(was, 'F1.jpg'), join(t.folder, 'F1.jpg')); renameSync(join(was, 'day 2'), join(t.folder, 'day 2')); await prepare(db, log, t.folder, 'whole'); assert.equal(stagesDone(t.run()).finish, undefined);
   binned = []; await finishTrip(db, log, t.id, true).catch((e) => assert.fail(e)); assert.equal(binned.length, 2); assert.ok(!existsSync(join(out, 'Album of whole')));
+});
+
+test('finish: page-sized pictures go, with and without a film, and nothing of the trip waits in the queue', async () => {
+  const t = await trip('small', 250); await t.copy(); mkdirSync(paths.copies(), { recursive: true }); const lead = t.shots[0].lead;
+  for (const f of [`${lead}-page-360.jpg`, `film-${lead}-A1-360.jpg`, 'strip-abc-HNQ.jpg', `film-${'b'.repeat(32)}-A1-360.jpg`]) writeFileSync(join(paths.copies(), f), 'x');
+  db.prepare("INSERT INTO film_queue (proposal_id, problem) SELECT id, 'Lightroom said no' FROM proposal WHERE run_id = ?").run(t.id);
+  await finishTrip(db, log, t.id, false); assert.deepEqual(readdirSync(paths.copies()).filter((f) => /360|strip/.test(f)), [`film-${'b'.repeat(32)}-A1-360.jpg`]); assert.equal((db.prepare('SELECT COUNT(*) n FROM film_queue').get() as { n: number }).n, 0);
 });
 
 test('finish: anything the tool did not read, or that changed, stays where it is', async () => {
