@@ -78,6 +78,16 @@ export const config = {
     standouts: 12, // at most this many in an album, so the mark keeps meaning something
     mergeOverlap: 0.6, // two suggestions sharing this much are one idea. 0.7 let two albums called "Still Water" through
   },
+  tips: {
+    // The films Claude would have you look at, which you see on the way to your whole album.
+    minFilms: 30, // with fewer you have seen them all
+    films: 60, // most films Claude is shown. Each stands for the ones that look like it
+    perSheet: 12, // films in one picture
+    twin: 0.02, // films closer than this in OKLab look the same
+    ask: 12, // how many Claude may name, so that some are left once those you have are taken out
+    gate: 8, // how much a film has to be worth, out of 10
+    show: 3,
+  },
   lightroom: {
     app: 'Adobe Lightroom Classic',
     /** The plug-in works only in a catalog of this name, so it can never touch your own. */

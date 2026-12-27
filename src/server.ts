@@ -20,12 +20,13 @@ import { addDirection, addTheme, compare, directions, gate, renameTheme, reopen,
 import { markingOrder } from './marking.ts';
 import { act, pickerState, Refused, rev, setFrame, setVerdict, Stale, ungathered } from './picker.ts';
 import { editPlace, readOutings } from './places.ts';
-import { folderPath, next, planCopies, planFilmPreviews, planGather, planSteer, planLook, planPrepare, planReady, planSuggest, STEPS, type Step } from './plans.ts';
+import { folderPath, next, planCopies, planFilmPreviews, planAdvise, planGather, planSteer, planLook, planPrepare, planReady, planSuggest, STEPS, type Step } from './plans.ts';
 import { filmPath, isSetUp, keepFilm, looksFound, setFilmPhotos } from './previews.ts';
 import { FilmQueue } from './queue.ts';
 import { planReset } from './reset.ts';
 import { Preparer, readySecs } from './ready.ts';
 import { when } from './stages/look.ts';
+import { showTips } from './tips.ts';
 import { Tidier } from './tidy.ts';
 import { pageVersion } from './update.ts';
 
@@ -67,7 +68,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
   }
   /** What Lightroom and copying are doing for a theme goes by the title it has now, also when Claude has just given it one. */
   function retitled() {
-    for (const j of [lightroom.current, lightroom.last, copying.current, copying.last]) if (j?.album && j.title) j.title = (db.prepare('SELECT title FROM proposal WHERE id = ?').get(j.album) as { title: string } | undefined)?.title ?? j.title;
+    for (const j of [jobs.current, lightroom.current, lightroom.last, copying.current, copying.last]) if (j?.album && j.title) j.title = (db.prepare('SELECT title FROM proposal WHERE id = ?').get(j.album) as { title: string } | undefined)?.title ?? j.title;
   }
   /** A page may still ask about a trip that has just been reset. */
   const known = (trip: string | null) => (trip && db.prepare('SELECT 1 FROM run WHERE id = ?').get(Number(trip)) ? Number(trip) : undefined);
@@ -161,6 +162,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           log.event('change', { what: 'asked', step, trip: run.id });
           return send(200, { job: jobs.current, ...films(run.id) });
         }
+        if (what === 'run' && step === 'advise') { await asked.retry(); return send(200, { job: jobs.current, ...films(run.id) }); }
         if (what === 'run' && step === 'reset') return send(200, { job: await reset(run, b.albumsToo === true), ...films() });
         if (what === 'run' && step === 'finish' && copying.busy) throw new Refused('Wait until the album being copied is finished.');
         if (what === 'run' && step === 'finish' && lightroom.busy && lightroom.current!.step === 'films' && !lightroom.current!.early && lightroom.current!.trip === run.id) throw new Refused('Wait until the film previews being made are finished, or stop them first.');
@@ -179,7 +181,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           } finally { asked.hold = false; if (!jobs.busy) wake(); }
         }
         if (what === 'run') throw new Refused('Unknown step.');
-        const p = step === 'prepare' ? await planPrepare(run.folder) : step === 'look' ? planLook(db, run) : step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'films' ? await planFilmPreviews(db, run, Number(b.album)) : step === 'ready' ? planReady(db, run) : step === 'finish' ? await planFinish(db, run) : step === 'reset' ? await planReset(db, run) : await planCopies(db, run, undefined, b.album ? Number(b.album) : undefined);
+        const p = step === 'prepare' ? await planPrepare(run.folder) : step === 'look' ? planLook(db, run) : step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'advise' ? planAdvise(db, run) : step === 'films' ? await planFilmPreviews(db, run, Number(b.album)) : step === 'ready' ? planReady(db, run) : step === 'finish' ? await planFinish(db, run) : step === 'reset' ? await planReset(db, run) : await planCopies(db, run, undefined, b.album ? Number(b.album) : undefined);
         return send(200, { lines: p.lines, problem: p.problem ?? null, again: (p as { again?: boolean }).again ?? false, albums: (p as { albums?: unknown[] }).albums?.length ?? 0 });
       }
       if (what === 'mark') {
@@ -202,7 +204,8 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           if (queue.making(Number(b.proposal), 'three') && !lightroom.current!.early) throw new Refused('Wait until the previews being made are finished, or stop them first.');
           setFilmPhotos(db, Number(b.proposal), album.shots, (Array.isArray(b.shots) ? b.shots : []).map(Number));
         }
-      } else if (what === 'ready') { if (b.on === true) early.problem = ''; preparer.set(run.id, b.on === true); }
+      } else if (what === 'film-tips') { const a = albumOf(run.id, Number(b.proposal)); showTips(db, Number(b.proposal), a.tips.list.map((t) => t.look)); }
+      else if (what === 'ready') { if (b.on === true) early.problem = ''; preparer.set(run.id, b.on === true); }
       else if (what === 'film-open') { const album = Number(b.proposal), a = albumOf(run.id, album), kind = b.whole ? 'whole' as const : 'three' as const; if (early.opened(album, kind)) { if (b.whole) queue.whole(album, a.whole.looks, true); else queue.add(run.id, album, a.shots); } }
       else if (what === 'early') { if (b.leave) { albumOf(run.id, Number(b.leave)); early.leave(Number(b.leave), b.whole ? 'whole' : 'three'); } else early.problem = ''; }
       else if (what === 'film-queue') { if (b.remove) { const q = queue.list().find((x) => x.id === Number(b.remove)); queue.remove(Number(b.remove)); if (q) early.leave(q.album, q.kind); } else if (b.move) { if (!['up', 'down', 'now'].includes(b.to)) throw new Refused('Unknown move.'); queue.move(Number(b.move), b.to); } else queue.go(); } else return send(404, { error: 'Not found' });

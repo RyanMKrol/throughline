@@ -143,7 +143,7 @@ export function codeFor(shotId: number): string {
   return s;
 }
 
-const strip = (w: number, h: number, text: string) =>
+export const strip = (w: number, h: number, text: string) =>
   Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="#000"/><text x="8" y="${h - 8}" font-family="Helvetica, Arial, DejaVu Sans, sans-serif" font-weight="700" font-size="${h - 8}" fill="#fff">${text}</text></svg>`);
 
 /** How tall the strip with the code is, in pixels. */

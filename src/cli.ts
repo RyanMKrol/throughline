@@ -9,11 +9,13 @@ import { finishTrip, planFinish } from './finish.ts';
 import { importAnswers, readAnswers } from './import.ts';
 import { Jobs } from './jobs.ts';
 import { Log } from './log.ts';
-import { n, next, planCopies, planFilmPreviews, planGather, planLook, planPrepare, planReady, planSteer, planSuggest } from './plans.ts';
+import { n, next, planAdvise, planCopies, planFilmPreviews, planGather, planLook, planPrepare, planReady, planSteer, planSuggest } from './plans.ts';
 import { clearForgotten, planReset, resetTrip } from './reset.ts';
 import { serve } from './server.ts';
 import { wholeLooks } from './previews.ts';
 import { films, inUse, leftovers, tidy } from './stages/films.ts';
+import { advise } from './stages/advise.ts';
+import { adviseDue } from './tips.ts';
 import { ready } from './stages/ready.ts';
 import { gather } from './stages/gather.ts';
 import { look } from './stages/look.ts';
@@ -32,6 +34,7 @@ const HELP = `Finds Instagram album ideas in a folder of holiday photos.
   suggest                   Claude learns your taste, then suggests and checks themes for albums.
   gather                    Claude finds every photo that could fit the themes you picked or wrote.
   steer                     Claude looks for more themes in the directions you gave on the Themes page.
+  advise                    Claude looks at the film previews, and names films you might have missed.
   ready                     Lightroom Classic gets every photo of the trip ready, so films are quick later. No Claude.
   films                     Lightroom Classic puts every film in your pack on three photos of an album. No Claude.
   export                    Copy the photos you chose for each album into folders, with film and edit notes.
@@ -41,11 +44,11 @@ const HELP = `Finds Instagram album ideas in a folder of holiday photos.
   status                    Show each trip and what to do next.
   import <file>             Load marks and places you already gave, matched by file name.
 
-  prepare, look, suggest, gather, steer, ready, films, export, finish, reset, tidy and import only show their plan until you add --go.
+  prepare, look, suggest, gather, steer, advise, ready, films, export, finish, reset, tidy and import only show their plan until you add --go.
 
   --go           do it
   --trip <name>  which trip (default: the newest; reset always needs it)
-  --album <name> which album, for films
+  --album <name> which album, for films and advise
   --whole        for films: the whole album, in the films on your shortlist and the one you chose
   --name <name>  name for a new trip (default: the folder's name)
   --sure         for finish: your albums are in Lightroom, and the originals are safe somewhere else
@@ -102,7 +105,7 @@ async function main(): Promise<void> {
     for (const { name } of runs) { const r = getRun(db, name), done = stagesDone(r), shots = runShots(db, r.id); say(`${r.name}: ${n(shots.length, 'photo')} after grouping, ${shots.filter((s) => s.mark).length} marked`, `  finished: ${Object.entries(done).filter(([k]) => k !== 'held').map(([k, v]) => `${k} (${v.at.slice(0, 16).replace('T', ' ')} UTC)`).join(', ') || 'nothing yet'}`, `  next: ${next(db, r).command}`); }
     return say(`Data: ${config.home}`, `Logs: ${paths.logs()}`);
   }
-  if (!['serve', 'look', 'suggest', 'gather', 'steer', 'films', 'ready', 'export', 'finish', 'reset', 'tidy', 'import'].includes(command)) throw new Error(`There is no command called "${command}". Run it with --help to see them all.`);
+  if (!['serve', 'look', 'suggest', 'gather', 'steer', 'advise', 'films', 'ready', 'export', 'finish', 'reset', 'tidy', 'import'].includes(command)) throw new Error(`There is no command called "${command}". Run it with --help to see them all.`);
   if (command === 'tidy') {
     if (!leftovers()) return say('Nothing is left in Lightroom.');
     if (!o.go) return plan('Would take the copies a stopped job left out of the previews catalog, and delete them. Lightroom Classic opens in the background if it is closed.');
@@ -165,7 +168,9 @@ async function main(): Promise<void> {
       say('', `Your albums are in ${home}`);
     });
   }
-  const work = { look, suggest, gather, steer }[command as 'look' | 'suggest' | 'gather' | 'steer'], p = { look: planLook, suggest: planSuggest, gather: planGather, steer: planSteer }[command as 'look' | 'suggest' | 'gather' | 'steer'](db, r);
+  const adviseAll: typeof look = async (db, log, claude, run) => { const only = o.album ? albumNamed().id : 0; for (const { album } of adviseDue(db, r)) if (!only || album === only) await advise(db, log, claude, run, album); };
+  type Asks = 'look' | 'suggest' | 'gather' | 'steer' | 'advise';
+  const work = { look, suggest, gather, steer, advise: adviseAll }[command as Asks], p = { look: planLook, suggest: planSuggest, gather: planGather, steer: planSteer, advise: planAdvise }[command as Asks](db, r);
   if (p.problem) return say(p.problem);
   if (!o.go) return plan(`Trip: ${r.name}`, ...p.lines);
   await logged(command, async (log) => { const c = new Claude(log); try { await work(db, log, c, r.id); } finally { spent(log, c); } });
