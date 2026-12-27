@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { config } from './config.ts';
+import type { Job } from './jobs.ts';
 import type { Log } from './log.ts';
 
 export const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -37,6 +39,17 @@ export async function update(root = ROOT, skip = '', run = runIn(root)): Promise
 
 /** Updating by itself runs whatever is newest on GitHub, so each copy has to ask for it: `git config albums.autoupdate true`. */
 export const updatesItself = (root = ROOT, run = runIn(root)): Promise<boolean> => run('git', 'config', '--type=bool', '--get', 'albums.autoupdate').then((v) => v === 'true', () => false);
+
+/**
+ * Whether an update may restart the pages now. Film previews and getting photos ready don't hold it up: there is often no gap between
+ * them for hours, their pictures are kept, and the queue is in the database, so they carry on after it. Each restart costs Lightroom a
+ * little, so while it works they are `updateGapMs` apart, and changes that land together go in together. Everything else is finished first.
+ * `up` is how long the pages have been running, and `still` how long since the last change on a page.
+ */
+export function mayUpdate({ claude, copying, lightroom, up, still }: { claude: Pick<Job, 'early'> | null; copying: object | null; lightroom: Pick<Job, 'step'> | null; up: number; still: number }): boolean {
+  if ((claude && !claude.early) || copying || still <= 20_000) return false;
+  return !lightroom || (lightroom.step !== 'tidy' && up >= config.updateGapMs);
+}
 
 /** Looks for a new version now and then, while nothing is running and nobody is in the middle of something. */
 export function keepUpdated(log: Log, quiet: () => boolean, stop: () => void, every = 120_000): void {

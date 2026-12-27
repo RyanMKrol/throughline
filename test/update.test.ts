@@ -5,7 +5,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 const { setStartAtLogin, startsAtLogin } = await import('../src/login.ts');
-const { update, updatesItself } = await import('../src/update.ts');
+const { config } = await import('../src/config.ts');
+const { mayUpdate, update, updatesItself } = await import('../src/update.ts');
 
 test('update: moves forward only, says what the change needs, and leaves your own changes and branches alone', async () => {
   const far = join(home, 'far'), near = join(home, 'near'), git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...a], { cwd, encoding: 'utf8' }).trim();
@@ -19,6 +20,15 @@ test('update: moves forward only, says what the change needs, and leaves your ow
   commit('src/a.ts', '3'); writeFileSync(join(near, 'src/a.ts'), 'mine'); assert.equal(await update(near), 'none'); assert.equal(readFileSync(join(near, 'src/a.ts'), 'utf8'), 'mine');
   git(near, 'checkout', '-q', 'src/a.ts'); git(near, 'switch', '-qc', 'other'); assert.equal(await update(near), 'none');
   git(near, 'switch', '-q', 'main'); git(near, 'commit', '-q', '--allow-empty', '-m', 'mine'); assert.equal(await update(near), 'none');
+});
+
+test('update: films make way for it, but not twice in a row, and nothing else is cut short', () => {
+  const calm = { claude: null, copying: null, lightroom: null, up: config.updateGapMs, still: 60_000 }, just = { up: 60_000 };
+  assert.equal(mayUpdate(calm), true); assert.equal(mayUpdate({ ...calm, ...just }), true); assert.equal(mayUpdate({ ...calm, still: 5_000 }), false);
+  for (const step of ['films', 'ready'] as const) { assert.equal(mayUpdate({ ...calm, lightroom: { step } }), true); assert.equal(mayUpdate({ ...calm, ...just, lightroom: { step } }), false); }
+  assert.equal(mayUpdate({ ...calm, lightroom: { step: 'tidy' } }), false);
+  assert.equal(mayUpdate({ ...calm, copying: {} }), false);
+  assert.equal(mayUpdate({ ...calm, claude: {} }), false); assert.equal(mayUpdate({ ...calm, claude: { early: true } }), true); // finish and reset are never early
 });
 
 test('start at login: on writes one file with a clean path, off removes it', async () => {

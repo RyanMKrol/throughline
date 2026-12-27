@@ -67,13 +67,13 @@ Claude can also suggest films in words. To use another pack for those, put a `fi
 
 ### Keeping it up to date
 
-Run `git pull`, then `npm install`. To have it update itself from this repo every two minutes while it's idle, run this in its folder:
+Run `git pull`, then `npm install`. To have it update itself from this repo every two minutes, run this in its folder:
 
 ```sh
 git config albums.autoupdate true
 ```
 
-That runs whatever is newest here without asking you, so it's off unless you turn it on.
+That runs whatever is newest here without asking you, so it's off unless you turn it on. It waits for Claude and for albums being copied. Film previews stop for a moment and then carry on, at most once every ten minutes.
 
 ## What happens to your photos
 

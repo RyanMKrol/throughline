@@ -17,7 +17,7 @@ import { films, inUse, leftovers, tidy } from './stages/films.ts';
 import { ready } from './stages/ready.ts';
 import { gather } from './stages/gather.ts';
 import { look } from './stages/look.ts';
-import { keepUpdated, supervise } from './update.ts';
+import { keepUpdated, mayUpdate, supervise } from './update.ts';
 import { prepare } from './stages/prepare.ts';
 import { steer, suggest } from './stages/suggest.ts';
 
@@ -114,8 +114,8 @@ async function main(): Promise<void> {
     const jobs = new Jobs(log), copying = new Jobs(log), lightroom = new Jobs(log), seen = { change: 0 }, server = await serve(db, log, config.port, jobs, seen, copying, lightroom);
     say('', `Open http://localhost:${(server.address() as { port: number }).port}`, 'Press Ctrl+C to stop.', `Logs: ${log.dir}`);
     for (const s of ['SIGINT', 'SIGTERM'] as const) process.once(s, () => { log.end('stopped'); process.exit(0); });
-    // Background work can take hours and carries on after a restart, so an update doesn't wait for it.
-    keepUpdated(log, () => !(jobs.busy && !jobs.current!.early) && !copying.busy && !(lightroom.busy && lightroom.current!.step !== 'ready' && !lightroom.current!.early) && Date.now() - seen.change > 20_000, () => log.end('done', { why: 'restarting with a new version' }));
+    const now = (lane: Jobs) => (lane.busy ? lane.current : null);
+    keepUpdated(log, () => mayUpdate({ claude: now(jobs), copying: now(copying), lightroom: now(lightroom), up: process.uptime() * 1000, still: Date.now() - seen.change }), () => log.end('done', { why: 'restarting with a new version' }));
     return;
   }
   const r = getRun(db, o.trip);
