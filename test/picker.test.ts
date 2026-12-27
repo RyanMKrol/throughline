@@ -96,10 +96,11 @@ test('14. any number of photos can be candidates, and you cut them down to the s
   t.go({ do: 'narrowed', album: a }); assert.equal(at().narrowed, true); t.go({ do: 'cut', album: a, shot: 2 }); assert.equal(at().narrowed, true); // changing your mind downwards is no reason to do it again
   t.go({ do: 'add', album: a, shot: 2 }); assert.equal(at().narrowed, false); assert.throws(() => t.go({ do: 'narrowed', album: b }), /Choose some photos/);
 });
-test('15. an album that is done stays done until it grows past its size, or past a post once it has a film', () => {
+test('15. an album that is done stays done until it grows past its size, or past a post once it has a film, and a finalized one stays', () => {
   const t = trip({ A: range(1, 6) }), a = t.pick('A', range(1, 4)), at = () => t.see('A').album!; t.go({ do: 'target', album: a, size: 5 }); t.go({ do: 'narrowed', album: a });
-  t.go({ do: 'add', album: a, shot: 5 }); assert.equal(at().narrowed, true); t.go({ do: 'add', album: a, shot: 6 }); assert.equal(at().narrowed, false); t.go({ do: 'narrowed', album: a }); t.go({ do: 'film', album: a, film: 'x' }); t.go({ do: 'upload', album: a, on: true });
-  for (const s of range(7, 20)) t.go({ do: 'add', album: a, shot: s }); assert.deepEqual([at().narrowed, at().upload], [true, true]); t.go({ do: 'add', album: a, shot: 21 }); assert.deepEqual([at().narrowed, at().upload], [false, false]);
+  t.go({ do: 'add', album: a, shot: 5 }); assert.equal(at().narrowed, true); t.go({ do: 'add', album: a, shot: 6 }); assert.equal(at().narrowed, false); t.go({ do: 'narrowed', album: a }); t.go({ do: 'film', album: a, film: 'x' });
+  for (const s of range(7, 20)) t.go({ do: 'add', album: a, shot: s }); assert.equal(at().narrowed, true); t.go({ do: 'add', album: a, shot: 21 }); assert.equal(at().narrowed, false);
+  t.go({ do: 'undo' }); t.go({ do: 'upload', album: a, on: true }); t.go({ do: 'add', album: a, shot: 21 }); assert.deepEqual([at().narrowed, at().final, at().upload], [true, true, true]); // so you can add one before you cut another
   for (const s of range(1, 21)) t.go({ do: 'cut', album: a, shot: s }); assert.deepEqual([at().shots, at().narrowed, at().cut.length], [[], false, 21]); t.go({ do: 'unpick', album: a }); t.go({ do: 'undo' }); assert.equal(at().cut.length, 21);
 });
 test('a crop: what stays, and in words', () => {
@@ -117,7 +118,7 @@ test('an album is finished once you finalize it, and not before', () => {
   t.go({ do: 'add', album: a, shot: 1 }); t.go({ do: 'film', album: a, film: 'x' }); assert.throws(on, /Narrow down A first/); t.go({ do: 'narrowed', album: a }); assert.equal(final(), false); on(); assert.equal(final(), true);
   t.go({ do: 'film', album: a, film: 'y' }); assert.equal(final(), true); t.go({ do: 'film', album: a, film: '' }); assert.equal(final(), false); t.go({ do: 'undo' }); assert.equal(final(), true);
   t.go({ do: 'upload', album: a, on: true }); t.go({ do: 'final', album: a, on: false }); assert.deepEqual([final(), t.see('A').album!.upload], [false, false]); on();
-  for (let s = 2; s <= 21; s++) t.go({ do: 'add', album: a, shot: s }); assert.deepEqual([final(), t.see('A').album!.narrowed], [false, false]); // more than a post holds, so it is open again
+  for (let s = 2; s <= 21; s++) t.go({ do: 'add', album: a, shot: s }); assert.deepEqual([final(), t.see('A').album!.narrowed], [true, true]); // more than a post holds, which the pages say
 });
 test('albums from before you finalized them: one chosen to upload is finished, and one with a film keeps it and waits for you', () => {
   const file = join(mkdtempSync(join(tmpdir(), 'final-')), 'albums.sqlite'), old = openDb(file); old.exec("INSERT INTO run (id, name, folder) VALUES (1, 't', '/t'); INSERT INTO photo (id, name, width, height, facts) VALUES ('p1', 'P', 3, 2, '{}'); INSERT INTO shot (id, lead_id) VALUES (1, 'p1'); INSERT INTO shot_photo VALUES ('p1', 1); INSERT INTO run_shot VALUES (1, 1, 1)");

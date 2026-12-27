@@ -195,7 +195,7 @@ function view(list, at, choose) {
   const box = $('big'), paint = () => {
     const s = list[at], x = info(s), mine = choose && album_().album.shots.includes(s);
     // Each button has its own place, whatever the name or the number of frames, so it doesn't move from photo to photo.
-    box.replaceChildren(img(s, 1620), h('div', { className: 'viewer' },
+    box.replaceChildren(bigImg(s, 1620), h('div', { className: 'viewer' },
       h('button', { onclick: () => step(-1), disabled: at === 0 }, 'Previous'), h('div', { className: 'about' }, h('span', {}, `${x.name} · ${x.when}${choose && standout(album_(), s) && remember('labels') !== 'off' ? " · Claude's standout" : ''}`),
       choose && x.frames.length > 0 && h('span', { className: 'row' }, 'Similar frames: ', x.frames.map((f, i) => h('button', { ariaPressed: String(f.id === x.lead), 'aria-label': `Frame ${i + 1}, ${f.name}`, onclick: () => frame(s, f.id).then(paint) }, i + 1)))),
       choose && h('button', { className: `choose ${mine ? '' : 'main'}`, onclick: () => choose(s).then(paint) }, pressWords(mine)),
@@ -205,10 +205,10 @@ function view(list, at, choose) {
   box.onkeydown = (e) => { if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1); };
   paint(); box.showModal();
 }
-const photo = (s, list, extra = {}) => h('button', { className: 'ph', type: 'button', onclick: () => view(list, list.indexOf(s)), 'aria-label': `Open ${info(s).name}` }, img(s, extra.size));
+const photo = (s, list, extra = {}) => h('button', { className: 'ph', type: 'button', onclick: () => view(list, list.indexOf(s)), 'aria-label': `Open ${info(s).name}` }, bigImg(s, extra.size));
 
 /** An album as a post: one large photo at a time, swiped in order, in the album's shape. Until it has one, tall photos are trimmed to 4:5 and wide ones have bands. Its place is kept when the page redraws. */
-function post45(p, list, { draw = (s) => img(s, 1620), open = (i) => view(list, i), key = 'reel', start = 0, moved = () => {} } = {}) {
+function post45(p, list, { draw = (s) => bigImg(s, 1620), open = (i) => view(list, i), key = 'reel', start = 0, moved = () => {} } = {}) {
   if (!list.length) return h('div', { className: 'post' }, h('p', { className: 'quiet empty' }, 'It has no example photos.'));
   const at = () => Math.max(0, Math.min(list.length - 1, Math.round(reel.scrollLeft / (reel.clientWidth || 1))));
   const go = (i) => reel.scrollTo({ left: i * reel.clientWidth, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
@@ -586,7 +586,7 @@ const removed = (ps) => ps.length > 0 && h('details', { className: 'section', op
   h('ul', { className: 'removed' }, ps.map((p) => h('li', { id: `a${p.id}` }, h('div', { className: 'thumbs' }, (p.own ? p.examples : p.members).slice(0, 3).map((s, i, few) => photo(s, few))),
     h('div', { className: 'what' }, h('strong', {}, p.title), !sameWords(p) && h('span', { className: 'small quiet' }, p.detail.same), p.note && h('span', { className: 'small quiet' }, `You wrote: ${p.note}`)),
     h('button', { 'aria-label': `Bring back ${p.title}`, onclick: () => verdict(p, '', p.note) }, 'Bring back')))));
-const albumLink = (p) => `#album/${S.trip.id}/${p.id}`;
+const albumLink = (p) => `#album/${S.trip.id}/${p.id}${goingBack(p) ? '/upload' : ''}`;
 
 function card(p) {
   const open = openThemes.has(p.id), post = post45(p, p.members), d = p.detail;
@@ -760,7 +760,7 @@ const standout = (p, s) => p.album.standouts.includes(s), star = (title) => h('s
 /** One photo in the wall. Pressing it chooses it; the corner button shows it larger. */
 function cell(p, s, list) {
   const x = info(s), box = h('div', { className: 'cell', 'data-shot': s });
-  const pick = h('button', { className: 'pick' }, h('span', { className: 'whole' }, img(s, 1620), h('span', { className: 'keeps' })), h('span', { className: 'badge' }), standout(p, s) && star("One of Claude's standouts for this theme"));
+  const pick = h('button', { className: 'pick' }, h('span', { className: 'whole' }, bigImg(s, 1620), h('span', { className: 'keeps' })), h('span', { className: 'badge' }), standout(p, s) && star("One of Claude's standouts for this theme"));
   drag(pick, s);
   box.append(pick,
     h('button', { className: 'larger', 'aria-label': `See ${x.name} larger`, title: 'See it larger', onclick: () => view(list, list.indexOf(s), choose) }, '⤢'),
@@ -777,7 +777,7 @@ function paintCell(box, p) {
   pick.setAttribute('aria-label', `${pressWords(at >= 0)} ${x.name}${standout(p, s) ? ", one of Claude's standouts" : ''}`);
   box.querySelector('.badge').textContent = at >= 0 ? at + 1 : '';
   box.querySelectorAll('[data-frame]').forEach((f) => { f.ariaPressed = String(f.dataset.frame === x.lead); });
-  const im = pick.querySelector('img'), want = src(s, 1620);
+  const im = pick.querySelector('img'), want = bigSrc(s, 1620);
   if (im.getAttribute('src') !== want) im.src = want;
   // Every photo shows whole. Only one you chose shows its crop, so there is something to drag once there is something to decide.
   const c = sits(p, s), cut = at >= 0 && c.cut, pc = (n) => `${n * 100}%`, off = (1 - c.keep) * c.at;
@@ -793,13 +793,14 @@ let changing = Promise.resolve();
 function change(action) {
   if (cropping && action.do !== 'crop') cropping.go();
   if (aiming && action.do !== 'target') aiming.go();
-  return changing = changing.then(async () => { const was = album_()?.album.shape, s = await post('album', { action, rev: S.rev }); if (!s) return; S = s; album_()?.album.shape !== was ? draw() : where().page === 'album' ? repaint() : where().page === 'narrow' ? narrowAgain() : draw(); return s; });
+  return changing = changing.then(async () => { const was = album_()?.album.shape, s = await post('album', { action, rev: S.rev }); if (!s) return; S = s; job = s.job; filming = s.filming; queue = s.queue; follow(); album_()?.album.shape !== was ? draw() : where().page === 'album' ? repaint() : where().page === 'narrow' ? narrowAgain() : draw(); return s; });
 }
 const choose = (s) => { const a = album_().album; return change({ do: !a.shots.includes(s) ? 'add' : where().page === 'narrow' ? 'cut' : 'remove', album: a.id, shot: s }); };
 async function frame(shot, id) { const s = await post('frame', { shot, photo: id }); if (s) { S = s; where().page === 'album' ? repaint() : draw(); } }
 
 function bar(p) {
   const a = p.album;
+  if (returning(p)) return backFoot(p, h('a', { className: 'btn', href: narrowLink(p) }, 'Narrow down'));
   $('bar').hidden = false;
   $('bar').replaceChildren(h('div', { className: 'tray' }, a.shots.length ? a.shots.map((s) => shaped(h('button', { className: 'ph', 'aria-label': `See ${info(s).name} larger`, onclick: () => view(a.shots, a.shots.indexOf(s)) }, img(s, 360, '')), p, s)) : h('span', { className: 'quiet' }, 'Nothing chosen yet')),
     h('div', { className: 'row' }, S.picker.undo && h('button', { onclick: () => change({ do: 'undo' }), title: `Undo ${S.picker.undo}` }, 'Undo'), h('span', {}, `${a.shots.length} chosen`), !a.shots.length ? null : a.narrowed ? h('a', { className: `btn ${candidate(p) ? '' : 'main'}`, href: filmLink(p) }, 'Compare films') : h('a', { className: 'btn main', href: narrowLink(p) }, 'Narrow down')));
@@ -831,6 +832,7 @@ function narrowSays(p) {
     box.hidden = !a.cut.length; box.firstChild.textContent = `Cut (${a.cut.length})`;
     box.lastChild.replaceChildren(...[...a.cut].reverse().map((s) => h('div', {}, photo(s, a.cut), h('button', { className: 'small', 'data-back': s, 'aria-label': `Bring back ${info(s).name}`, onclick: () => choose(s) }, 'Bring back'))));
   }
+  if (returning(p)) return backFoot(p, h('a', { className: 'btn', href: albumLink(p) }, 'Choose more'));
   foot(over > 0 && a.narrowed ? `Keeping all ${n}` : over > 0 ? `${over} more to cut${n > most ? `. Instagram takes ${most} at most.` : ''}` : n ? 'These are the ones' : 'Bring some back, or choose others', S.picker.undo && h('button', { onclick: () => change({ do: 'undo' }), title: `Undo ${S.picker.undo}` }, 'Undo'), h('a', { className: 'btn', href: albumLink(p) }, 'Choose more'),
     n > 0 && (a.narrowed ? h('a', { className: `btn ${candidate(p) ? '' : 'main'}`, href: filmLink(p) }, 'Compare films') : h('button', { id: 'narrowed', className: over > 0 ? '' : 'main', onclick: () => (over > 0 ? askSure(p) : narrowed(p)) }, over > 0 ? `Keep all ${n}` : 'Done, compare films')));
 }
@@ -881,15 +883,32 @@ function uploadPage() {
 const otherFilms = (p) => `#${p.album.whole.looks.length + p.album.aside.length > 1 ? 'whole' : 'films'}/${S.trip.id}/${p.id}/upload`;
 /** One album on that page: all of it in its film, whether you chose it, and where its copies are. */
 function pickRow(p, over) {
-  const a = p.album, ask = needsShape(p), x = a.upload && sending(p), look = S.looks.find((l) => lookName(l) === a.film), made = new Map(a.whole.photos.map((y) => [y.shot, look && y.done.includes(look.id) && y.photo])), short = a.shots.filter((s) => !made.get(s)).length, id = `pick-${p.id}`;
-  const strip = h('div', { className: 'whole-strip', 'data-keep': id }, h('div', {}, a.shots.map((s) => { const b = shaped(photo(s, a.shots, { size: 900 }), p, s); if (made.get(s)) b.querySelector('img').src = filmSrc(made.get(s), look.id); return b; })));
+  const a = p.album, ask = needsShape(p), x = a.upload && sending(p), look = S.looks.find((l) => lookName(l) === a.film), n = a.shots.length, short = a.shots.filter((s) => !inFilm(p, s, 900)).length, soon = look && coming(p), id = `pick-${p.id}`;
+  const strip = h('div', { className: 'whole-strip', 'data-keep': id }, h('div', {}, a.shots.map((s) => { const b = shaped(photo(s, a.shots, { size: 900 }), p, s); const film = inFilm(p, s, 900); if (film) b.querySelector('img').src = film; return b; })));
   strip.style.setProperty('--sum', sumOf(p, a.shots));
   return h('section', { className: a.upload ? 'picked' : '', 'aria-labelledby': id },
-    h('div', { className: 'head' }, h('div', {}, h('h2', { id }, h('a', { href: stepLink(p, standing(p).at) }, p.title)), h('p', { className: 'quiet small' }, `${count(a.shots.length, 'photo')}${a.shape && `, ${a.shape}`}${short && a.film ? `. ${short === a.shots.length ? 'Shown' : `${count(short, 'photo')} shown`} without the film, which isn't made yet.` : ''}`),
-      h('p', { className: 'infilm' }, h('strong', {}, a.film), !over && h('a', { href: otherFilms(p), 'aria-label': `Change the film of ${p.title}` }, 'Change film'))),
+    h('div', { className: 'head' }, h('div', {}, h('h2', { id }, h('a', { href: stepLink(p, standing(p).at) }, p.title)), h('p', { className: 'inphotos small' }, h('span', { className: 'quiet' }, `${count(n, 'photo')}${a.shape && `, ${a.shape}`}${n > S.picker.max ? `. Instagram takes ${S.picker.max} at most.` : ''}`), !over && h('a', { href: `#narrow/${S.trip.id}/${p.id}/upload`, 'aria-label': `Change the photos of ${p.title}` }, 'Change photos')),
+      h('p', { className: 'infilm' }, h('strong', {}, a.film), !over && h('a', { href: otherFilms(p), 'aria-label': `Change the film of ${p.title}` }, 'Change film')),
+      short > 0 && a.film && h('p', { className: 'small nofilm' }, h('span', { className: soon ? 'work' : 'quiet' }, soon ? `${short === n ? 'All' : short} on the way in this film.` : `${short === n ? 'Shown' : `${count(short, 'photo')} shown`} without the film, which isn't made yet.`), look && !soon && !over && h('a', { href: `#whole/${S.trip.id}/${p.id}/upload`, 'aria-label': `Make the film pictures of ${p.title}` }, short === 1 ? 'Make it' : 'Make them'))),
       ask && h('div', { className: 'row' }, h('span', { className: 'you small' }, 'Portrait or landscape?'), ['portrait', 'landscape'].map((s) => h('button', { 'data-shape': s, onclick: () => sayShape(p, s) }, s === 'portrait' ? 'Portrait' : 'Landscape'))),
       !over && (!ask || a.upload) && h('button', { className: 'choose', ariaPressed: String(a.upload), onclick: () => album({ do: 'upload', album: a.id, on: !a.upload }) }, a.upload ? 'Chosen to upload' : 'Choose')),
     strip, x && h('p', { className: 'small next' }, h('span', { className: x.kind }, x.say), !over && a.copy?.state === 'done' && x.kind !== 'work' && [' to ', h('code', {}, a.copy.dir)]));
+}
+/** This photo in the album's own film, once that picture is made. */
+function inFilm(p, s, size) {
+  const look = p.album.film && S.looks.find((l) => lookName(l) === p.album.film), x = look && p.album.whole.photos.find((y) => y.shot === s);
+  return x?.done.includes(look.id) ? filmSrc(x.photo, look.id, size) : null;
+}
+/** Narrowing down from the upload page shows the photos the way they will be posted: in the album's film. */
+const bigSrc = (s, size) => { const p = where().page === 'narrow' && album_(); return p && goingBack(p) && inFilm(p, s, size) || src(s, size); };
+const bigImg = (s, size) => { const x = img(s, size), want = bigSrc(s, size); if (want !== x.getAttribute('src')) x.src = want; return x; };
+/** You came from the upload page to change this album's photos. It stays finalized meanwhile, unless you cut them all. */
+const returning = (p) => goingBack(p) && !!p.album.film && !S.done.finish;
+function backFoot(p, way) {
+  const a = p.album, n = a.shots.length, most = S.picker.max, plain = a.shots.filter((s) => !inFilm(p, s, 360)).length;
+  foot(!n ? 'No photos left, so this album is off the upload page' : n > most ? `${n} photos. Instagram takes ${most} at most.` : `${count(n, 'photo')}${!plain ? `, all in ${a.film}` : coming(p) ? `. ${plain} on the way in ${a.film}` : ''}`,
+    S.picker.undo && h('button', { onclick: () => change({ do: 'undo' }), title: `Undo ${S.picker.undo}` }, 'Undo'), way,
+    a.final ? h('a', { className: 'btn main', href: link('upload') }, 'Back to upload') : n > 0 && h('button', { className: 'main', onclick: async () => { if (await change({ do: 'narrowed', album: a.id }) && await change({ do: 'final', album: a.id, on: true })) location.hash = link('upload'); } }, 'Put it back on upload'));
 }
 /** The strip along the bottom: what you have settled, and the way on from here. */
 function foot(say, ...ways) { $('bar').hidden = false; $('bar').replaceChildren(h('strong', { className: 'say' }, say), h('div', { className: 'row' }, ways)); }
@@ -915,9 +934,9 @@ function wayOn(p) {
 
 // ---- films ----
 let trying = null; // the photos being chosen for an album's previews: { album, shots, order }
-/** You came from the upload page to give this album another film, and go back there. The address says so, so it lasts from one film page to the other. */
+/** You came from the upload page to give this album another film or other photos, and go back there. The address says so, so it lasts from one of its pages to the other. */
 const goingBack = (p) => where().from === 'upload' && where().id === p.id;
-const narrowLink = (p) => `#narrow/${S.trip.id}/${p.id}`, filmLink = (p) => `#films/${S.trip.id}/${p.id}${goingBack(p) ? '/upload' : ''}`, wholeLink = (p) => `#whole/${S.trip.id}/${p.id}${goingBack(p) ? '/upload' : ''}`, onFilms = (page) => page === 'films' || page === 'whole';
+const narrowLink = (p) => `#narrow/${S.trip.id}/${p.id}${goingBack(p) ? '/upload' : ''}`, filmLink = (p) => `#films/${S.trip.id}/${p.id}${goingBack(p) ? '/upload' : ''}`, wholeLink = (p) => `#whole/${S.trip.id}/${p.id}${goingBack(p) ? '/upload' : ''}`, onFilms = (page) => page === 'films' || page === 'whole';
 const filmSrc = (photo, look, size = 900) => `/film/${photo}/${look}/${size}`;
 const filmJob = (p, kind = 'three') => filming?.kind === kind && filming.trip === S.trip.id && filming.album === p.id;
 const lookName = (l) => (S.looks.filter((x) => x.name === l.name).length > 1 ? `${l.name} (${l.grp})` : l.name);
@@ -1706,7 +1725,7 @@ function draw() {
 }
 let filmSpot = null; // where you were among all the films, for when you come back
 addEventListener('hashchange', async () => {
-  const came = draw.at?.match(/^#(?:films|whole)\/\d+\/(\d+)\/upload$/)?.[1];
+  const came = draw.at?.match(/^#(?:album|narrow|films|whole)\/\d+\/(\d+)\/upload$/)?.[1];
   if (draw.at?.startsWith('#films/')) filmSpot = { hash: draw.at, at: filmAt() };
   // Going to your shortlist and back is one visit. Anywhere else ends it, and next time the films are shuffled again.
   const { page, id } = where(), same = onFilms(page) && filmOrder?.album === id; if (!same) filmOrder = null;
@@ -1715,7 +1734,7 @@ addEventListener('hashchange', async () => {
   await load(); await openFilms(); draw();
   if (filmSpot?.hash === location.hash && !goTo) (same ? goToFilm : goToKindOf)(filmSpot.at);
   showFilm(); goTo = null;
-  if (came && where().page === 'upload') $(`pick-${came}`)?.closest('section').scrollIntoView({ block: 'center', behavior: 'instant' }); // back at the album whose film you changed
+  if (came && where().page === 'upload') $(`pick-${came}`)?.closest('section').scrollIntoView({ block: 'center', behavior: 'instant' }); // back at the album you changed
 });
 const last = lastSpot(); filmOrder = last?.order ?? null;
 load().then(openFilms).then(() => { draw(); (last?.order ? goToFilm : goToKindOf)(last?.at); }, () => { main.textContent = 'The tool is not running. Start it with: npm run albums -- serve'; });

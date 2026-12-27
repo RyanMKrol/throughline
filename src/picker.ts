@@ -83,8 +83,8 @@ function change(db: Db, a: Exclude<Action, { do: 'undo' }>): string {
   const get = (id: number) => { const x = db.prepare('SELECT * FROM album WHERE id = ?').get(id) as AlbumRow | undefined; if (!x) throw new Refused('That album is no longer picked.'); return x; };
   const album = get(a.album);
   const now = shotsIn(db, album.id), held = () => db.prepare('UPDATE album SET upload = 0, final = 0 WHERE id = ?').run(album.id); // without photos or a film it isn't finished, so there is nothing to upload
-  /** More photos than you wanted, once you had settled on them, are candidates again. With its film chosen, an album only goes back when it no longer fits a post. */
-  const grown = (n: number, target: number) => { if (album.narrowed && n > (album.film ? max : target)) { db.prepare('UPDATE album SET narrowed = 0 WHERE id = ?').run(album.id); held(); } };
+  /** More photos than you wanted, once you had settled on them, are candidates again. With its film chosen, an album only goes back when it no longer fits a post, and a finalized one never does: you may add a photo before you cut another. */
+  const grown = (n: number, target: number) => { if (album.narrowed && !album.final && n > (album.film ? max : target)) { db.prepare('UPDATE album SET narrowed = 0 WHERE id = ?').run(album.id); held(); } };
   switch (a.do) {
     case 'unpick':
       for (const t of ['album_shot WHERE album_id', 'album_cut WHERE album_id', 'album_crop WHERE album_id', 'album WHERE id']) db.prepare(`DELETE FROM ${t} = ?`).run(album.id);
