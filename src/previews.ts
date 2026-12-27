@@ -63,7 +63,7 @@ function made(db: Db, using: number[], shots: Map<number, Shot>, known: Set<stri
 
 /** What the pages show about an album's film previews. Whether they are ready is worked out here, never stored. */
 export function filmState(db: Db, proposal: number, chosen: number[], shots: Map<number, Shot>, looks = looksFound(db)) {
-  const photos = made(db, showing(db, proposal, chosen, shots), shots, new Set(looks.map((l) => l.id))).map((p) => ({ ...p, stand: !chosen.includes(p.shot) }));
+  const cut = justCut(db, proposal), photos = made(db, showing(db, proposal, chosen, shots), shots, new Set(looks.map((l) => l.id))).map((p) => ({ ...p, stand: !chosen.includes(p.shot), cut: cut.includes(p.shot) }));
   const n = photos.reduce((s, p) => s + p.done.length, 0), tried = n + photos.reduce((s, p) => s + p.failed.length, 0), all = photos.length * looks.length;
   return { photos, suggested: contrasting(chosen.flatMap((s) => shots.get(s) ?? []), config.lightroom.photos), made: n, all, status: !n ? 'none' as const : tried < all ? 'some' as const : 'ready' as const, kept: (db.prepare('SELECT look_id FROM film_kept WHERE proposal_id = ?').all(proposal) as { look_id: string }[]).map((r) => r.look_id) };
 }

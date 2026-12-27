@@ -304,9 +304,8 @@ test('early: a film you shortlist goes on the whole album by itself, and opening
 });
 
 test('early: narrowing an album down never starts its previews over, and only a photo that was cut is replaced once you are done', async () => {
-  start(); const T = theme(shots.slice(4, 12)), { jobs, post } = await open(), was = config.lightroom.settleMs, now = () => jobs.current!, on = () => album(T).previews.photos.map((x) => x.shot);
+  start(); for (const l of [ID, 'N1']) db.prepare("INSERT OR IGNORE INTO look (id, name, grp, position) VALUES (?, ?, 'RNI Test', 60)").run(l, `Film ${l}`); const T = theme(shots.slice(4, 12)), { jobs, post } = await open(), was = config.lightroom.settleMs, now = () => jobs.current!, on = () => album(T).previews.photos.map((x) => x.shot);
   const go = (action: any) => post('album', { action: { album: album(T).id, ...action }, rev: rev(db) }), same = (a: number[], b: number[]) => assert.deepEqual(new Set(a), new Set(b)); (config.lightroom as any).settleMs = 0;
-  db.prepare("INSERT OR IGNORE INTO look (id, name, grp, position) VALUES ('N1', 'Film N1', 'RNI Test', 60)").run();
   try {
     await pick(post, T); for (const shot of shots.slice(4, 12)) await go({ do: 'add', shot }); const three = [...now().shots!], runs = jobs.started.length; assert.equal(now().album, T); same(three, on()); assert.equal(three.length, 3);
     // Cutting one that shows the films leaves the run going. It is no longer the album's own, and says so.

@@ -52,8 +52,8 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   // The frame around every page: the side panel, the album's three steps, and the panel folded away.
   const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
   await page.goto(at); await page.evaluate("localStorage.setItem('panel', 'on')");
-  act(db, { do: 'film', album, film: 'Made-up Slide 4' }, rev(db)); act(db, { do: 'upload', album, on: true }, rev(db)); // so the strip along the bottom is there
-  for (const panel of ['on', 'off']) for (const name of ['album', 'films', 'whole', 'upload', 'places', 'finish', 'reset']) for (const width of [390, 820, 1000, 1530, 2200]) {
+  act(db, { do: 'narrowed', album }, rev(db)); act(db, { do: 'film', album, film: 'Made-up Slide 4' }, rev(db)); act(db, { do: 'upload', album, on: true }, rev(db)); // so the strip along the bottom is there
+  for (const panel of ['on', 'off']) for (const name of ['album', 'narrow', 'films', 'whole', 'upload', 'places', 'finish', 'reset']) for (const width of [390, 820, 1000, 1530, 2200]) {
     await page.setViewportSize({ width, height: 900 }); await page.evaluate(`localStorage.setItem('panel', '${panel}')`); await page.goto(`${at}#${name}/${run}/${proposal}`); await page.reload(); await page.waitForSelector('main > :not(.quiet)');
     if (width < 900 && panel === 'on') { await page.locator('#unfold').click(); await page.waitForSelector('#side a'); }
     assert.equal(await page.locator("#side").isVisible(), panel === "on", `${name} at ${width}`);
@@ -111,10 +111,23 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   await tile.locator('.pick').click(); await settle(() => albumNow().shots.length === chosen - 1, 'a press still takes it out'); await page.waitForFunction(() => !(globalThis as any).document.querySelector('.cell').matches('.cropped, .chosen')); assert.equal(await size(), size1);
   await pull(80); await tile.locator('.pick').focus(); await page.keyboard.press('ArrowRight'); await page.waitForTimeout(800); assert.equal(albumNow().crops[shot], crop1); assert.equal(albumNow().shots.length, chosen - 1);
   assert.equal(await page.locator('.cell.cropped:not(.chosen)').count(), 0); await tile.locator('.pick').click(); await page.locator('.cell.chosen.cropped').first().waitFor(); await settle(() => albumNow().shots.length === chosen, 'and puts it back'); assert.equal(albumNow().crops[shot], crop1); assert.equal(await tile.evaluate((e: any) => e.matches('.cropped')), true);
-  for (const shape of ['portrait', 'landscape'] as const) { act(db, { do: 'shape', album, shape }, rev(db)); for (const name of ['album', 'films', 'whole', 'upload']) for (const width of [390, 1000, 1530, 2200]) {
+  for (const shape of ['portrait', 'landscape'] as const) { act(db, { do: 'shape', album, shape }, rev(db)); for (const name of ['album', 'narrow', 'films', 'whole', 'upload']) for (const width of [390, 1000, 1530, 2200]) {
     await page.setViewportSize({ width, height: 900 }); await page.goto(`${at}#${name}/${run}/${proposal}`); await page.reload(); await page.waitForSelector('main > :not(.quiet)');
     for (const place of [0, 90, 1]) wrong.push(...(await page.evaluate(`(${CHECK})([0, ${place}])`) as string[]).map((f) => `${shape} ${name}, ${width} wide, scrolled ${place}: ${f}`)); } }
   assert.equal(wrong.join('\n'), ''); await page.setViewportSize({ width: 1530, height: 900 });
+
+  // Narrowing down: a press cuts a photo, a drag still only moves the crop, and a cut photo can come back. The aim guides, and only Done says that these are the ones.
+  db.prepare('UPDATE album SET narrowed = 0, target = 0 WHERE id = ?').run(album); act(db, { do: 'shape', album, shape: 'portrait' }, rev(db)); act(db, { do: 'target', album, size: 2 }, rev(db));
+  await page.goto(`${at}#album/${run}/${proposal}`); await page.reload(); await page.locator('#bar').getByRole('link', { name: 'Narrow down' }).click(); await page.getByRole('heading', { name: '3 down to 2' }).waitFor(); await page.getByRole('button', { name: 'Keep all 3' }).waitFor();
+  for (const width of [390, 820, 1000, 1530, 2200]) for (const size of [0, 1000]) { await page.setViewportSize({ width, height: 900 }); for (const place of [0, 90, 0.5, 1]) wrong.push(...(await page.evaluate(`(${CHECK})([${size}, ${place}])`) as string[]).map((f) => `narrow, ${width} wide, size ${size}, scrolled ${place}: ${f}`)); }
+  assert.equal(wrong.join('\n'), ''); await page.setViewportSize({ width: 1530, height: 900 }); await page.locator('#size').fill('300'); await page.evaluate('scrollTo(0, 0)');
+  const cells = page.locator('.wall.narrow .cell'), cell2 = cells.nth(1), cut = Number(await cell2.getAttribute('data-shot')), settleCells = async (n: number) => { for (let i = 0; i < 60 && await cells.count() !== n; i++) await page.waitForTimeout(50); assert.equal(await cells.count(), n); };
+  { const b = (await cell2.locator('.pick').boundingBox())!, x = b.x + b.width / 2, y = b.y + b.height / 2, had = albumNow().crops[cut]; await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 20, y); await page.mouse.move(x + 40, y); await page.mouse.up(); await settle(() => albumNow().crops[cut] !== had, 'a drag moves the crop'); assert.equal(albumNow().shots.length, 3); }
+  await cell2.locator('.pick').click(); await settle(() => albumNow().shots.length === 2, 'a press cuts it'); assert.deepEqual(albumNow().cut, [cut]); await page.getByRole('button', { name: 'Done, compare films' }).waitFor(); await settleCells(2);
+  await page.locator('#cut summary').click(); await page.locator(`[data-back="${cut}"]`).click(); await settle(() => albumNow().shots.length === 3, 'it comes back'); await settleCells(3); assert.deepEqual(albumNow().cut, []); await page.getByRole('heading', { name: '3 down to 2' }).waitFor();
+  await page.getByRole('button', { name: 'Aim for one more' }).click(); await settle(() => albumNow().target === 3, 'the aim is saved'); assert.equal(albumNow().shots.length, 3); assert.equal(albumNow().narrowed, false);
+  await page.getByRole('button', { name: 'Put in order' }).click(); await page.getByText('1, cover').waitFor(); assert.equal(wrong.push(...(await page.evaluate(`(${CHECK})([0, 0])`) as string[])), 0);
+  await page.goto(`${at}#whole/${run}/${proposal}`); await page.locator('#bar').getByRole('link', { name: 'Narrow down' }).click(); await page.getByRole('button', { name: 'Done, compare films' }).click(); await page.locator('.filmwall').first().waitFor(); assert.equal(albumNow().narrowed, true);
 
   // How far the photos are with being ready for films, in every state it can be in, beside a step of Claude's and film previews that run at the same time.
   const now = { state: 'running', trip: run, name: 'A trip', started: new Date().toISOString(), logs: '', error: '', done: 3, total: 9 };

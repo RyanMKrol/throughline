@@ -234,6 +234,12 @@ dialog .fitted { container-type: size; min-height: 0; display: grid; place-items
 .bothways .as { display: flex; min-width: 0; gap: 6px; justify-content: center; align-items: center; height: 170px; } .bothways img { flex: 0 1 126px; min-width: 0; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 4px; } .bothways [data-shape=landscape] img { flex-basis: 180px; aspect-ratio: 3 / 2; }
 .pick:disabled { opacity: 1; }
 .chosen .pick { outline: 5px solid var(--red); outline-offset: 3px; }
+/* Narrowing down: every photo is in, so it is the way out that shows. */
+.aim { display: flex; flex-wrap: wrap; gap: 10px 32px; align-items: center; justify-content: space-between; } .aim h1 { margin: 0; font-size: clamp(1.9rem, 4vw, 2.75rem); line-height: 1.1; } .aim .row { gap: 10px; } .aim button { width: 40px; padding: 0; justify-content: center; font-size: 1.25rem; } #aimed { min-width: 1.6em; text-align: center; font-size: 1.375rem; font-variant-numeric: tabular-nums; }
+.narrow .chosen .pick { outline: none; } .narrow .chosen .badge { background: rgb(13 12 11 / .6); color: #fff; border-color: transparent; }
+.narrow .pick::after { content: 'Cut'; position: absolute; left: 12px; bottom: 12px; padding: 5px 16px; border-radius: 99px; background: rgb(13 12 11 / .72); color: #fff; font-weight: 600; font-size: .9375rem; } .narrow .pick:is(:hover, :focus-visible)::after { background: var(--red); color: var(--on-red); }
+.narrow .pick .star { inset: auto 12px 10px auto; }
+.cuts { display: flex; flex-wrap: wrap; gap: 16px 12px; margin-top: 10px; } .cuts > div { display: grid; gap: 6px; justify-items: start; } .cuts img { height: 130px; width: auto; border-radius: 4px; opacity: .6; } .cuts .ph:is(:hover, :focus-visible) img { opacity: 1; }
 .badge { position: absolute; top: 12px; left: 12px; min-width: 36px; height: 36px; padding: 0 8px; border-radius: 99px; display: grid; place-items: center; font-weight: 700; border: 2px solid #fff; background: rgb(13 12 11 / .35); color: #fff; }
 .chosen .badge { background: var(--red); color: var(--on-red); border-color: var(--red); }
 .larger { position: absolute; top: 10px; right: 10px; width: 40px; padding: 0; justify-content: center; border: 0; border-radius: 50%; background: rgb(13 12 11 / .6); color: #fff; font-size: 1.1rem; }
