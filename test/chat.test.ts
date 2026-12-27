@@ -30,7 +30,7 @@ for (const { lead } of shots) for (const id of ['base', 'A', 'B']) {
   if (id === 'base') db.prepare("INSERT INTO film_base (photo_id, base) VALUES (?, '{}')").run(lead); else db.prepare("INSERT INTO film_render (photo_id, look_id, problem) VALUES (?, ?, '')").run(lead, id);
 }
 for (const p of [circles, rain]) { act(db, { do: 'pick', proposal: p }, rev(db)); const album = pickerState(db, trip).proposals.find((x) => x.id === p)!.album!.id; for (const s of shots.slice(0, 3)) act(db, { do: 'add', album, shot: s.id }, rev(db)); act(db, { do: 'film', album, film: 'Warm One' }, rev(db)); }
-keepFilm(db, rain, 'B', true);
+keepFilm(db, rain, 'B', true); keepFilm(db, circles, 'B', true); keepFilm(db, circles, 'B', false);
 
 const nothing = { films: [], photos: [], albums: [] }, say = (text: string, show = {}) => ({ look: [], say: text, show: { ...nothing, ...show } }), look = (...l: object[]) => ({ look: l.map((x) => ({ album: 0, films: [], ...x })), say: '', show: nothing });
 /** Stands in for Claude, and keeps what it was asked. An answer the real check would refuse fails here too. */
@@ -43,7 +43,7 @@ const fresh = () => { db.prepare('DELETE FROM chat').run(); };
 
 test('chat: what Claude is told about the trip', () => {
   const said = brief(db, run());
-  assert.match(said, new RegExp(`Album ${rain}, "Rain"`)); assert.match(said, /Shortlist: Cold One/); assert.match(said, /The same film is on more than one album: Warm One on "Circles" and "Rain"/);
+  assert.match(said, new RegExp(`Album ${rain}, "Rain"`)); assert.match(said, /Shortlist: Cold One/); assert.match(said, /Set aside[^:]*: Cold One/); assert.match(said, /The same film is on more than one album: Warm One on "Circles" and "Rain"/);
   assert.match(said, /Unmade One/); assert.match(said, /2 of 3 films are made/);
   assert.doesNotMatch(said, /SECRET|\.jpg|2020|10\.5|20\.5/); // no file names, dates or positions
 });

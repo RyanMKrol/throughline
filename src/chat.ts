@@ -30,7 +30,7 @@ const SYSTEM = `You are the chat in Throughline, a tool that helps one photograp
 How it works: they shortlist themes, and each becomes an album. For each album they choose photos, narrow them down, compare films (looks from their Lightroom pack, on three of its photos), shortlist films, see the whole album in those, and pick one. Then they finalize it, and in the end choose which albums to upload.
 - Themes: Shortlist, Remove, and a box for their own ideas.
 - Choose photos: press a photo to choose it. Narrow down: press one to cut it, and drag to put them in order.
-- Compare films: "Shortlist" and "Use this film" under each film. Whole album: a row for each shortlisted film, with "Take off" and "Use this film".
+- Compare films: "Shortlist" and "Use this film" under each film. Whole album: a row for each shortlisted film, with "Take off" and "Use this film". Films taken off are under "Set aside" there, with "Bring back" and "Use this film".
 
 What you get: the state of the trip as it is right now, what they are looking at, and the conversation. It is fresh with every message, so trust it over what was said before.
 You can ask to see more with "look". The tool then shows it to you and asks you again. Leave "say" empty when you do.
@@ -81,7 +81,7 @@ export function brief(db: Db, run: Run, t: Trip = read(db, run)): string {
     const a = p.album, v = a.previews;
     return [`Album ${p.id}, ${quoted(p.title)}. ${about(p)}`,
       `  ${n(a.shots.length, 'photo')} chosen, aiming for ${a.target}, ${a.narrowed ? 'narrowed down' : 'not narrowed down yet'}. ${a.shape || 'Portrait or landscape not decided yet'}. ${n(a.strong.length, 'photo')} would fit it well.`,
-      `  Film: ${a.film || 'not chosen yet'}. Shortlist: ${names(v.kept)}. Set aside (shortlisted before, then taken off): ${names((a as { aside?: string[] }).aside ?? [])}.`,
+      `  Film: ${a.film || 'not chosen yet'}. Shortlist: ${names(v.kept)}. Set aside (shortlisted before, then taken off): ${names(a.aside)}.`,
       `  Previews: ${looks.length ? `${looks.filter((l) => v.photos.some((x) => x.done.includes(l.id))).length} of ${looks.length} films are made` : 'none'}.${!p.own && p.detail.films.length ? ` Suggested in words when the theme was found: ${p.detail.films.map((f) => f.film).join(', ')}.` : ''}`,
       `  ${a.final ? `Finalized${a.upload ? ', and chosen to upload' : ', not chosen to upload'}` : 'Not finalized'}.${p.note ? ` Their note: ${quoted(p.note)}` : ''}`].join('\n');
   };

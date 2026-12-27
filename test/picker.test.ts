@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 const { openDb } = await import('../src/db.ts');
 const { act, pickerState, rev, setFrame, setVerdict } = await import('../src/picker.ts');
+const { keepFilm } = await import('../src/previews.ts');
 const { crop, cropWords } = await import('../src/shape.ts');
 type Db = ReturnType<typeof openDb>;
 
@@ -132,4 +133,22 @@ test('albums from before they were narrowed down: one already at its films is do
   // A step from then, which Undo can still go back to.
   old.prepare("INSERT INTO event (action, detail, before) VALUES ('add', '{\"what\":\"adding\"}', ?)").run(JSON.stringify({ album: old.prepare('SELECT * FROM album').all(), album_shot: old.prepare('SELECT * FROM album_shot').all(), album_crop: [] })); old.close();
   for (let i = 0; i < 2; i++) { const db = openDb(file), now = () => pickerState(db, 1).proposals.sort((a, b) => a.id - b.id).map((p) => [p.album!.shots.length, p.album!.target, p.album!.narrowed]), want = [[14, 14, true], [4, 4, true], [5, 5, true], [3, 3, true], [2, 10, false], [0, 10, false]]; assert.deepEqual(now(), want); if (i) { act(db, { do: 'undo' }, rev(db)); assert.deepEqual(now(), want); } db.close(); }
+});
+
+test('16. a film taken off the shortlist, or changed for another, stays at hand, and nothing is made for it', () => {
+  const t = trip({ A: range(1, 6) }), a = t.pick('A', [1, 2]); for (const [i, l] of ['X', 'Y', 'Z'].entries()) t.db.prepare('INSERT INTO look (id, name, grp, position) VALUES (?,?,?,?)').run(l, `Film ${l}`, 'g', i);
+  const see = () => { const { aside, whole, previews } = t.see('A').album!; return [aside, whole.looks, previews.kept]; }, keep = (l: string, on: boolean) => keepFilm(t.db, t.id.A, l, on);
+  keep('X', true); keep('Y', true); keep('X', false); keep('Y', false); assert.deepEqual(see(), [['Y', 'X'], [], []]); keep('Z', false); assert.deepEqual(see()[0], ['Y', 'X']); // never on it
+  keep('X', true); assert.deepEqual(see(), [['Y'], ['X'], ['X']]);
+  // One that was only ever the album's film stays too. While it is the film, it is among the ones to compare.
+  t.go({ do: 'film', album: a, film: 'Film Z' }); assert.deepEqual(see(), [['Y'], ['X', 'Z'], ['X']]); t.go({ do: 'film', album: a, film: 'Film Y' }); assert.deepEqual(see(), [['Z'], ['X', 'Y'], ['X']]); t.go({ do: 'undo' }); assert.deepEqual(see(), [['Y'], ['X', 'Z'], ['X']]);
+});
+test('films taken off before that was remembered are found by the pictures made for the whole album', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'aside-')), 'albums.sqlite'), old = openDb(file), made = (photo: number, look: string) => old.prepare('INSERT INTO film_render (photo_id, look_id) VALUES (?,?)').run(`p${photo}`, look), all = range(1, 12).map((i) => `L${i}`);
+  old.exec("INSERT INTO run (id, name, folder) VALUES (1, 't', '/t'); INSERT INTO proposal (id, run_id, title, axis, passed, rank, detail) VALUES (1, 1, 'A', 'own', 1, 0, '{}'); INSERT INTO album (id, proposal_id, title, film) VALUES (1, 1, 'A', '')"); all.forEach((l, i) => old.prepare('INSERT INTO look (id, name, grp, position) VALUES (?,?,?,?)').run(l, l, 'g', i));
+  for (let i = 1; i <= 7; i++) { old.prepare("INSERT INTO photo (id, name, width, height, facts) VALUES (?, 'P', 3, 2, '{}')").run(`p${i}`); old.prepare('INSERT INTO shot (id, lead_id) VALUES (?,?)').run(i, `p${i}`); old.prepare('INSERT INTO shot_photo VALUES (?,?)').run(`p${i}`, i); old.prepare('INSERT INTO run_shot VALUES (1,?,?)').run(i, i); old.prepare('INSERT INTO album_shot VALUES (?,1,?)').run(i, i); }
+  // Three show the films: two in all of them, one still being made. One more was swapped out after it had them all.
+  for (const l of all) { made(1, l); made(2, l); made(4, l); } made(3, 'L9'); for (const s of [1, 2, 3]) old.prepare('INSERT INTO film_photo VALUES (1,?,?)').run(s, s);
+  for (const s of [5, 6, 7]) { made(s, 'L1'); made(s, 'L2'); } made(5, 'L3'); old.exec("INSERT INTO film_kept VALUES (1, 'L1'); DROP TABLE film_aside"); old.close(); // L3 is only there because of another album
+  for (let i = 0; i < 2; i++) { const db = openDb(file); assert.deepEqual(pickerState(db, 1).proposals[0].album!.aside, i ? [] : ['L2']); keepFilm(db, 1, 'L2', true); db.close(); }
 });

@@ -64,7 +64,7 @@ function toast(text, undo) {
 }
 
 /** The address holds the page and the trip, such as #albums/3, so reloading and Back keep your place. */
-const where = () => { const [page, trip, id] = location.hash.slice(1).split('/'); return { page: PAGES[page] ? page : 'trips', trip, id: Number(id) }; };
+const where = () => { const [page, trip, id, from] = location.hash.slice(1).split('/'); return { page: PAGES[page] ? page : 'trips', trip, id: Number(id), from }; };
 const link = (page, trip = S?.trip?.id) => (page === 'trips' ? '#trips' : `#${page}/${trip}`);
 async function load() {
   await saving;
@@ -671,7 +671,7 @@ const STEPS = [
   { id: 'narrow', t: 'Narrow down', to: (p) => narrowLink(p), pages: ['narrow'], done: (a) => a.narrowed },
   { id: 'made', t: 'Film previews', to: (p) => filmLink(p), pages: [], auto: true, done: (a) => !!a.film || a.previews.kept.length > 0 || a.previews.status === 'ready' && !a.previews.photos.some((x) => x.stand) },
   { id: 'films', t: 'Compare films', to: (p) => filmLink(p), pages: ['films'], done: (a) => !!a.film || a.previews.kept.length > 0 },
-  { id: 'whole', t: 'Whole album', to: (p) => wholeLink(p), pages: ['whole'], done: (a) => a.whole.photos.length > 0 && !missing(a.whole, a.whole.looks).pictures }];
+  { id: 'whole', t: 'Whole album', to: (p) => wholeLink(p), pages: ['whole'], done: (a) => a.whole.looks.length > 0 && a.whole.photos.length > 0 && !missing(a.whole, a.whole.looks).pictures }];
 const stepAt = (id) => STEPS.findIndex((s) => s.id === id), stepDone = (p, id) => STEPS[stepAt(id)].done(p.album);
 const albumsNow = () => S.picker.proposals.filter((p) => p.album).sort((a, b) => a.album.id - b.album.id);
 const stepLink = (p, id) => STEPS[stepAt(id)].to(p);
@@ -877,13 +877,16 @@ function uploadPage() {
   foot(!mine.length ? 'Nothing chosen yet' : copying() ? 'Copying to folders' : ask ? `${count(ask, 'album')} to make portrait or landscape first` : togo ? `${count(mine.length, 'album')} chosen${togo < mine.length ? `, ${togo} to copy` : ''}` : `${count(mine.length, 'album')} copied, ready to import into Lightroom`,
     mine.length && !togo && !copying() ? h('a', { className: 'btn main', href: link('finish') }, 'Finish the trip') : h('button', { className: 'main', disabled: !togo || ask > 0 || copying(), onclick: () => start('export', {}) }, togo > 1 ? `Copy ${togo} albums to folders` : 'Copy to a folder'));
 }
+/** Where this album's other films are: the ones it was compared in, or every film when it has no others. */
+const otherFilms = (p) => `#${p.album.whole.looks.length + p.album.aside.length > 1 ? 'whole' : 'films'}/${S.trip.id}/${p.id}/upload`;
 /** One album on that page: all of it in its film, whether you chose it, and where its copies are. */
 function pickRow(p, over) {
   const a = p.album, ask = needsShape(p), x = a.upload && sending(p), look = S.looks.find((l) => lookName(l) === a.film), made = new Map(a.whole.photos.map((y) => [y.shot, look && y.done.includes(look.id) && y.photo])), short = a.shots.filter((s) => !made.get(s)).length, id = `pick-${p.id}`;
   const strip = h('div', { className: 'whole-strip', 'data-keep': id }, h('div', {}, a.shots.map((s) => { const b = shaped(photo(s, a.shots, { size: 900 }), p, s); if (made.get(s)) b.querySelector('img').src = filmSrc(made.get(s), look.id); return b; })));
   strip.style.setProperty('--sum', sumOf(p, a.shots));
   return h('section', { className: a.upload ? 'picked' : '', 'aria-labelledby': id },
-    h('div', { className: 'head' }, h('div', {}, h('h2', { id }, h('a', { href: stepLink(p, standing(p).at) }, p.title)), h('p', { className: 'quiet small' }, `${count(a.shots.length, 'photo')}${a.shape && `, ${a.shape}`}${a.film && `, ${a.film}`}${short && a.film ? `. ${short === a.shots.length ? 'Shown' : `${count(short, 'photo')} shown`} without the film, which isn't made yet.` : ''}`)),
+    h('div', { className: 'head' }, h('div', {}, h('h2', { id }, h('a', { href: stepLink(p, standing(p).at) }, p.title)), h('p', { className: 'quiet small' }, `${count(a.shots.length, 'photo')}${a.shape && `, ${a.shape}`}${short && a.film ? `. ${short === a.shots.length ? 'Shown' : `${count(short, 'photo')} shown`} without the film, which isn't made yet.` : ''}`),
+      h('p', { className: 'infilm' }, h('strong', {}, a.film), !over && h('a', { href: otherFilms(p), 'aria-label': `Change the film of ${p.title}` }, 'Change film'))),
       ask && h('div', { className: 'row' }, h('span', { className: 'you small' }, 'Portrait or landscape?'), ['portrait', 'landscape'].map((s) => h('button', { 'data-shape': s, onclick: () => sayShape(p, s) }, s === 'portrait' ? 'Portrait' : 'Landscape'))),
       !over && (!ask || a.upload) && h('button', { className: 'choose', ariaPressed: String(a.upload), onclick: () => album({ do: 'upload', album: a.id, on: !a.upload }) }, a.upload ? 'Chosen to upload' : 'Choose')),
     strip, x && h('p', { className: 'small next' }, h('span', { className: x.kind }, x.say), !over && a.copy?.state === 'done' && x.kind !== 'work' && [' to ', h('code', {}, a.copy.dir)]));
@@ -895,12 +898,13 @@ const nextAlbum = (p) => { const left = inTurn().filter((x) => x !== p && standi
 /** You are done with this album, so the next one opens. After the last one you stay, and the way on is to choose what to upload. */
 async function finalize(p) {
   const final = (on) => change({ do: 'final', album: p.album.id, on }), here = location.hash; if (!await final(true)) return;
-  const next = nextAlbum(album_() ?? p); if (next && location.hash === here) { location.hash = stepLink(next, standing(next).at); scrollTo(0, 0); }
+  const next = !goingBack(p) && nextAlbum(album_() ?? p); if (next && location.hash === here) { location.hash = stepLink(next, standing(next).at); scrollTo(0, 0); }
   toast(`${p.title} is finalized.`, async () => { if (await final(false)) location.hash = here; });
 }
 /** On the film pages, once an album has its film, that way on is always in sight. Changing the film stays as easy as before. */
 function wayOn(p) {
   if (S.done.finish) return void ($('bar').hidden = true);
+  if (goingBack(p) && p.album.final) return foot(`${p.album.film} is this album's film.`, h('a', { className: 'btn main', href: link('upload') }, 'Back to upload'));
   const next = nextAlbum(p), on = next && h('a', { className: 'btn main', href: stepLink(next, standing(next).at), title: next.title }, 'Next album');
   if (p.album.shots.length && !p.album.narrowed) return foot('Not narrowed down yet.', h('a', { className: 'btn main', href: narrowLink(p) }, 'Narrow down'));
   const listing = where().page === 'films' && p.album.previews.kept.length > 0; // with a shortlist, the way on is to compare it
@@ -911,7 +915,9 @@ function wayOn(p) {
 
 // ---- films ----
 let trying = null; // the photos being chosen for an album's previews: { album, shots, order }
-const narrowLink = (p) => `#narrow/${S.trip.id}/${p.id}`, filmLink = (p) => `#films/${S.trip.id}/${p.id}`, wholeLink = (p) => `#whole/${S.trip.id}/${p.id}`, onFilms = (page) => page === 'films' || page === 'whole';
+/** You came from the upload page to give this album another film, and go back there. The address says so, so it lasts from one film page to the other. */
+const goingBack = (p) => where().from === 'upload' && where().id === p.id;
+const narrowLink = (p) => `#narrow/${S.trip.id}/${p.id}`, filmLink = (p) => `#films/${S.trip.id}/${p.id}${goingBack(p) ? '/upload' : ''}`, wholeLink = (p) => `#whole/${S.trip.id}/${p.id}${goingBack(p) ? '/upload' : ''}`, onFilms = (page) => page === 'films' || page === 'whole';
 const filmSrc = (photo, look, size = 900) => `/film/${photo}/${look}/${size}`;
 const filmJob = (p, kind = 'three') => filming?.kind === kind && filming.trip === S.trip.id && filming.album === p.id;
 const lookName = (l) => (S.looks.filter((x) => x.name === l.name).length > 1 ? `${l.name} (${l.grp})` : l.name);
@@ -1053,14 +1059,18 @@ function shortTools(p) {
 /** Whether the whole album is being made in the shortlist, or will be without you doing anything. */
 const coming = (p) => { const q = queue.items.find((x) => x.album === p.id && x.kind === 'whole'); return q ? !q.problem && !queue.held : early_ahead(p, 'whole') && !ahead().problem; };
 const goingWords = (p) => (filmJob(p, 'whole') && making_() ? 'Going on the whole album now' : coming(p) ? 'Going on the whole album soon' : p.album.whole.photos.length && !missing(p.album.whole, p.album.whole.looks).pictures ? 'On the whole album' : '');
-/** Films taken off on the whole-album page, latest last. Kept while the tab is open, so an update doesn't lose them. */
-const offKey = (p) => `off-${S.trip.id}-${p.id}`;
-const takenOff = (p) => { try { return (JSON.parse(sessionStorage.getItem(offKey(p))) ?? []).filter((id) => !p.album.previews.kept.includes(id) && S.looks.some((l) => l.id === id)); } catch { return []; } };
-const setTakenOff = (p, ids) => { try { sessionStorage.setItem(offKey(p), JSON.stringify(ids)); } catch { /* private window */ } };
-const takeOff = (p, l) => { setTakenOff(p, [...takenOff(p).filter((id) => id !== l.id), l.id]); return changeFilm('film-keep', { proposal: p.id, look: l.id, keep: false }); };
-function putBack(p) {
-  const off = where().page === 'whole' ? takenOff(p) : [], last = S.looks.find((l) => l.id === off.at(-1));
-  return last && h('button', { 'data-undo': last.id, onclick: async () => { wholeFilm = last.id; if (!await changeFilm('film-keep', { proposal: p.id, look: last.id, keep: true })) return; document.querySelector(`[data-look="${last.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'instant' }); } }, `Undo: put back ${lookName(last)}`);
+/** A film you take off is only set aside. It stays at the bottom of the whole album, with the pictures it has. */
+async function takeOff(p, l) { if (await changeFilm('film-keep', { proposal: p.id, look: l.id, keep: false })) toast(`${lookName(l)} is set aside. It's at the bottom of the page.`, () => bringBack(p, l)); }
+/** Back on the shortlist, and into view. What it lacks on the whole album is made by itself. */
+async function bringBack(p, l) { wholeFilm = l.id; if (await changeFilm('film-keep', { proposal: p.id, look: l.id, keep: true })) document.querySelector(`.rows:not(.aside) [data-look="${l.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'instant' }); }
+let openAside = false, asideOf = '';
+/** The films you set aside, folded away under the ones you are comparing. From the upload page they are open, because that is what you came for. */
+function setAside(p, w) {
+  if (asideOf !== location.hash) { asideOf = location.hash; openAside = goingBack(p); }
+  const list = p.album.aside; if (!list.length || !w.photos.length) return false;
+  const rows = () => albumRows(p, { ...w, looks: list }, 'aside');
+  const box = h('details', { id: 'aside', className: 'section', open: openAside, ontoggle: () => { openAside = box.open; if (box.open && !box.querySelector('.rows')) { box.append(rows()); fitRows(); } } }, h('summary', {}, `Set aside (${list.length})`), h('p', { className: 'quiet small' }, 'Films you had before. Bring one back, and what it still lacks is made by itself.'), openAside && rows());
+  return box;
 }
 /** After the rows change size: asks for the larger pictures once they are needed, and gives the outline its place. */
 function fit() {
@@ -1117,8 +1127,9 @@ function paintFilm(box, p, l) {
 }
 function filmButtons(p, l) {
   const kept = p.album.previews.kept.includes(l.id), using = p.album.film === lookName(l);
-  if (where().page === 'whole') return [kept && h('button', { 'aria-label': `Take ${lookName(l)} off the shortlist`, onclick: () => takeOff(p, l) }, 'Take off'), useFilm(p, l, using)].filter(Boolean);
-  return [h('button', { ariaPressed: String(kept), onclick: () => changeFilm('film-keep', { proposal: p.id, look: l.id, keep: !kept }) }, kept ? 'On my shortlist' : 'Shortlist'), useFilm(p, l, using)].filter(Boolean);
+  const aside = p.album.aside.includes(l.id);
+  if (where().page === 'whole') return [kept && !using && h('button', { 'aria-label': `Take ${lookName(l)} off the shortlist`, onclick: () => takeOff(p, l) }, 'Take off'), aside && h('button', { 'aria-label': `Bring back ${lookName(l)}`, onclick: () => bringBack(p, l) }, 'Bring back'), useFilm(p, l, using)].filter(Boolean);
+  return [h('button', { ariaPressed: String(kept), onclick: () => changeFilm('film-keep', { proposal: p.id, look: l.id, keep: !kept }) }, kept ? 'On my shortlist' : aside ? 'Shortlist again' : 'Shortlist'), useFilm(p, l, using)].filter(Boolean);
 }
 const useFilm = (p, l, using) => h('button', { ariaPressed: String(using), onclick: () => changeFilm('album', { action: { do: 'film', album: p.album.id, film: using ? '' : lookName(l) }, rev: S.rev }).then((ok) => { if (ok && using) toast(`${p.title} has no film now${p.album.upload ? ', so it is no longer chosen to upload' : ''}.`); }) }, using ? "This album's film" : 'Use this film');
 /** Changes the page in place, so a wall of pictures never jumps. */
@@ -1164,7 +1175,7 @@ function missing(w, looks) {
 /** One photo in every film, stacked, so that changing the film moves nothing. */
 function filmStack(x, looks, size = 1620) {
   const one = (l, className) => h('img', { src: filmSrc(x.photo, l, size), loading: 'lazy', decoding: 'sync', alt: `${info(x.shot).name}${l === 'base' ? ' without a film' : `, ${lookName(S.looks.find((y) => y.id === l))}`}`, className, 'data-film': l });
-  const box = h('span', { className: 'stack' }, x.base ? one('base', 'without') : img(x.shot, size), looks.map((l) => (x.done.includes(l) ? one(l, 'with') : h('span', { className: 'with notyet', 'data-film': l, 'data-shot': x.shot, 'data-size': size }, h('span', {}, x.failed.includes(l) ? 'Lightroom could not do this one' : coming(album_()) ? 'On its way' : 'Not made yet')))));
+  const box = h('span', { className: 'stack' }, x.base ? one('base', 'without') : img(x.shot, size), looks.map((l) => (x.done.includes(l) ? one(l, 'with') : h('span', { className: 'with notyet', 'data-film': l, 'data-shot': x.shot, 'data-size': size }, h('span', {}, x.failed.includes(l) ? 'Lightroom could not do this one' : coming(album_()) && album_().album.whole.looks.includes(l) ? 'On its way' : 'Not made yet')))));
   return shaped(box, album_(), x.shot);
 }
 /** Puts in the pictures that were finished since the page was drawn. Nothing else changes, so nothing moves. */
@@ -1193,7 +1204,7 @@ function wholePage() {
   if (!looks.includes(wholeFilm)) wholeFilm = own ?? looks[0];
   wholeAt = Math.min(wholeAt, Math.max(0, w.photos.length - 1));
   const live = filmJob(p, 'whole') && making_(), at = waiting().findIndex((q) => q.album === p.id && q.kind === 'whole'), wait = at >= 0, broke = queue.items.find((q) => q.album === p.id && q.kind === 'whole' && q.problem);
-  if (!looks.length || !w.photos.length) return show(h('p', {}, !p.album.shots.length ? 'Choose some photos for this album first.' : 'Shortlist the films you like first. Then see the whole album in each one.'), h('div', { className: 'row' }, h('a', { className: 'btn main', href: p.album.shots.length ? filmLink(p) : albumLink(p) }, p.album.shots.length ? 'Compare films' : 'Choose photos'), putBack(p)));
+  if (!looks.length || !w.photos.length) return show(h('p', {}, !p.album.shots.length ? 'Choose some photos for this album first.' : 'Shortlist the films you like first. Then see the whole album in each one.'), h('div', { className: 'row' }, h('a', { className: 'btn main', href: p.album.shots.length ? filmLink(p) : albumLink(p) }, p.album.shots.length ? 'Compare films' : 'Choose photos')), setAside(p, w)), fitRows();
   const box = live ? h('p', { className: 'state-line' }, `Lightroom is putting ${films} on the whole album. They show up here as they come in.`)
     : wait && queue.held ? [h('p', { className: 'state-line' }, 'The queue has stopped.'), h('p', { className: 'warn' }, queue.held), h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => queued({}) }, 'Try again'))]
     : wait ? [h('p', { className: 'state-line' }, `${at ? `${nth(at + 1)} in the queue` : 'Next in the queue'}. It starts by itself.`), h('div', { className: 'row' }, makeNow(waiting()[at]), h('button', { onclick: () => queued({ remove: waiting()[at].id }) }, 'Take out of the queue'))]
@@ -1204,8 +1215,8 @@ function wholePage() {
       readyHere(p, w.photos), h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => enqueue(p, looks) }, untried(w) ? 'Make them' : 'Try those again'))] : null;
   const anything = coming(p) || w.photos.some((x) => x.done.length), side = wholeSide && looks.length > 1, flip = (on) => { wholeSide = on; remember('whole-side', on ? 'on' : 'off'); draw(); };
   show(h('p', { className: 'quiet' }, 'Previews for picking a film. The real edit is yours, in Lightroom.'), box && h('div', { className: 'found' }, box),
-    anything && [h('div', { className: 'row tools' }, looks.length > 1 && h('div', { className: 'row', role: 'group', 'aria-label': 'Show' }, h('button', { ariaPressed: String(!side), onclick: () => flip(false) }, 'One film'), h('button', { ariaPressed: String(side), onclick: () => flip(true) }, 'All films')), side ? rowTools() : filmTabs(looks), offSwitch(), h('a', { className: 'btn', href: filmLink(p) }, 'Find more films'), putBack(p), !side && h('span', { id: 'wholeuse', className: 'row' })),
-      side ? albumRows(p, w) : oneFilm(p, w)]);
+    anything && [h('div', { className: 'row tools' }, looks.length > 1 && h('div', { className: 'row', role: 'group', 'aria-label': 'Show' }, h('button', { ariaPressed: String(!side), onclick: () => flip(false) }, 'One film'), h('button', { ariaPressed: String(side), onclick: () => flip(true) }, 'All films')), side ? rowTools() : filmTabs(looks), offSwitch(), h('a', { className: 'btn', href: filmLink(p) }, 'Find more films'), !side && h('span', { id: 'wholeuse', className: 'row' })),
+      side ? albumRows(p, w) : oneFilm(p, w)], setAside(p, w));
   setWhole(wholeFilm); fit();
 }
 function oneFilm(p, w) {
@@ -1216,40 +1227,48 @@ function oneFilm(p, w) {
   return box;
 }
 /** A row for every film, with the whole album from left to right. All rows scroll sideways as one, so each photo stays under itself. */
-function albumRows(p, w) {
+function albumRows(p, w, kind = '') {
   const row = (l) => {
     const look = S.looks.find((x) => x.id === l), name = lookName(look);
     return h('section', { className: p.album.film === name ? 'using' : '', 'aria-label': name, 'data-look': l }, h('div', { className: 'head' }, h('strong', {}, name), h('span', { className: 'row' }, filmButtons(p, look))),
-      h('div', { className: 'along' }, w.photos.map((x, i) => { const s = filmStack(x, [l], 900); s.querySelector('[data-film]:not(.without)').classList.add('stay'); return h('button', { className: 'ph', 'aria-label': `See ${info(x.shot).name} large in ${name}`, onclick: () => { setWhole(l); wholeView(p, i); } }, s); })));
+      h('div', { className: 'along' }, w.photos.map((x, i) => { const s = filmStack(x, [l], 900); s.querySelector('[data-film]:not(.without)').classList.add('stay'); return h('button', { className: 'ph', 'aria-label': `See ${info(x.shot).name} large in ${name}`, onclick: () => wholeView(p, i, l) }, s); })));
   };
-  const box = h('div', { className: 'whole rows', tabIndex: 0, role: 'group', 'aria-label': 'The whole album in each film', 'data-keep': `rows-${p.id}`, onscroll: () => markAlong() }, w.looks.map(row));
+  // The films set aside go along with the others, so a photo stays under itself there too.
+  const along = () => { markAlong(); for (const x of document.querySelectorAll('.rows')) if (x !== box && Math.abs(x.scrollLeft - box.scrollLeft) > 1) x.scrollTo({ left: box.scrollLeft, behavior: 'instant' }); };
+  const box = h('div', { className: `whole rows ${kind}`, tabIndex: 0, role: 'group', 'aria-label': kind ? 'The whole album in each film you set aside' : 'The whole album in each film', 'data-keep': `rows-${kind}${p.id}`, onscroll: along }, w.looks.map(row));
   box.style.setProperty('--sum', sumOf(p, w.photos.map((x) => x.shot))); box.style.setProperty('--gaps', w.photos.length - 1); return box;
 }
 /** How tall the rows are: at the least, all of the album fits the width, unless that makes the photos too small to judge. */
 function fitRows() {
-  const box = document.querySelector('.rows'), size = $('size'); if (!box) return;
+  for (const box of document.querySelectorAll('.rows')) fitRow(box, where().page === 'whole' && $('size')?.value || 0);
+  markAlong();
+}
+function fitRow(box, size) {
+  if (!box.clientWidth) return; // folded away
   const all = (box.clientWidth - 8 - 6 * Number(box.style.getPropertyValue('--gaps'))) / Number(box.style.getPropertyValue('--sum')), least = Math.min(Math.max(all, 110), innerHeight * .45), most = Math.max(least, innerHeight * .75);
-  box.style.setProperty('--wide', `${box.clientWidth - 8}px`); box.style.setProperty('--h', `${Math.floor(least + (most - least) * size.value / 100)}px`); markAlong();
+  box.style.setProperty('--wide', `${box.clientWidth - 8}px`); box.style.setProperty('--h', `${Math.floor(least + (most - least) * size / 100)}px`);
 }
 function markAlong() {
-  const box = document.querySelector('.rows'), on = $('along'), far = box.scrollWidth - box.clientWidth; if (!on) return;
+  const box = document.querySelector('.rows'), on = $('along'); if (!box || !on) return;
+  const far = box.scrollWidth - box.clientWidth;
   on.hidden = far < 2; const [back, next] = on.children; back.disabled = box.scrollLeft < 2; next.disabled = box.scrollLeft > far - 2;
 }
 const slideRows = (d) => { const box = document.querySelector('.rows'); box.scrollBy({ left: d * box.clientWidth * .8, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }); };
 /** The size of the rows, and the way along an album that is wider than the window. */
 const rowTools = () => [h('label', { htmlFor: 'size' }, 'Size'), h('input', { type: 'range', id: 'size', min: 0, max: 100, value: remember('album-row') ?? 0, oninput: (e) => { remember('album-row', e.target.value); fitRows(); } }),
   h('span', { id: 'along', className: 'row', hidden: true }, h('button', { 'aria-label': 'Earlier photos', onclick: () => slideRows(-1) }, '←'), h('button', { 'aria-label': 'Later photos', onclick: () => slideRows(1) }, '→'))];
-/** One photo as large as the window. The film can be changed here too. */
-function wholeView(p, at) {
+/** One photo as large as the window, in this film. The film can be changed here too, and one you set aside can be held against the others. */
+function wholeView(p, at, film = wholeFilm) {
+  const more = p.album.whole.looks.includes(film) ? [] : [film]; setWhole(film);
   const box = $('big'), last = p.album.whole.photos.length - 1;
   const step = (d) => { at = Math.max(0, Math.min(last, at + d)); paint(); };
   const paint = () => {
     const w = (album_() ?? p).album.whole;
-    box.replaceChildren(h('div', { className: 'fitted' }, filmStack(w.photos[at], w.looks)), h('div', { className: 'row' }, h('button', { onclick: () => step(-1), disabled: at === 0 }, 'Previous'), h('span', {}, `${at + 1} of ${last + 1}`), filmTabs(w.looks), offSwitch(), h('span', { className: 'row' }, h('button', { onclick: () => step(1), disabled: at === last }, 'Next'), h('button', { onclick: () => box.close() }, 'Close'))));
+    box.replaceChildren(h('div', { className: 'fitted' }, filmStack(w.photos[at], [...w.looks, ...more])), h('div', { className: 'row' }, h('button', { onclick: () => step(-1), disabled: at === 0 }, 'Previous'), h('span', {}, `${at + 1} of ${last + 1}`), filmTabs([...w.looks, ...more]), offSwitch(), h('span', { className: 'row' }, h('button', { onclick: () => step(1), disabled: at === last }, 'Next'), h('button', { onclick: () => box.close() }, 'Close'))));
     setWhole(wholeFilm);
   };
   box.onkeydown = (e) => { if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1); };
-  box.addEventListener('close', () => { document.querySelector('.whole.one .reel')?.scrollTo({ left: at * document.querySelector('.whole.one .reel').clientWidth, behavior: 'instant' }); }, { once: true });
+  box.addEventListener('close', () => { const { looks } = (album_() ?? p).album.whole; if (looks.length && !looks.includes(wholeFilm)) setWhole(looks[0]); document.querySelector('.whole.one .reel')?.scrollTo({ left: at * document.querySelector('.whole.one .reel').clientWidth, behavior: 'instant' }); }, { once: true });
   paint(); box.showModal();
 }
 // 1, 2, 3 change the film.
@@ -1615,7 +1634,7 @@ function openers() {
 /** A film on an album, to press: it takes you to that film among all of them, where you can shortlist or use it. */
 function filmHint({ album, look }) {
   const p = S.picker.proposals.find((x) => x.id === album && x.album), l = S.looks.find((x) => x.id === look); if (!p || !l) return null;
-  const has = p.album.previews.photos.filter((x) => x.done.includes(look)), at = p.album.film === lookName(l) ? "This album's film" : p.album.previews.kept.includes(look) ? 'On your shortlist' : kindName(l.grp);
+  const has = p.album.previews.photos.filter((x) => x.done.includes(look)), at = p.album.film === lookName(l) ? "This album's film" : p.album.previews.kept.includes(look) ? 'On your shortlist' : p.album.aside.includes(look) ? 'You set it aside earlier' : kindName(l.grp);
   return h('a', { className: 'hint', href: filmLink(p), onclick: (e) => { goTo = look; if (location.hash === filmLink(p)) { e.preventDefault(); showFilm(); } } },
     has.length > 0 && h('span', { className: 'shots' }, has.map((x) => shaped(h('span', { className: 'pic' }, h('img', { src: filmSrc(x.photo, look, 360), alt: '', loading: 'lazy' })), p, x.shot))),
     h('span', {}, h('strong', {}, lookName(l)), h('span', { className: 'say' }, `${p.title} · ${at}`)));
@@ -1669,11 +1688,14 @@ function draw() {
 }
 let filmSpot = null; // where you were among all the films, for when you come back from the shortlist
 addEventListener('hashchange', async () => {
+  const came = draw.at?.match(/^#(?:films|whole)\/\d+\/(\d+)\/upload$/)?.[1];
   if (draw.at?.startsWith('#films/')) filmSpot = { hash: draw.at, at: filmAt() };
   takeFilms(false); trying = null; drawer = false; $('jobs').close(); $('sure').close(); $('naming').close();
+  if (where().from === 'upload' && where().page === 'whole') wholeSide = true; // to see them all at once
   await load(); await openFilms(); draw();
   if (filmSpot?.hash === location.hash && !goTo) goToFilm(filmSpot.at);
   showFilm(); goTo = null;
+  if (came && where().page === 'upload') $(`pick-${came}`)?.closest('section').scrollIntoView({ block: 'center', behavior: 'instant' }); // back at the album whose film you changed
 });
 load().then(openFilms).then(() => { draw(); backToFilm(); }, () => { main.textContent = 'The tool is not running. Start it with: npm run albums -- serve'; });
 

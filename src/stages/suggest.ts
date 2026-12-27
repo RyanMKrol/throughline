@@ -110,7 +110,7 @@ async function checkAndSave(db: Db, log: Log, claude: Claude, runId: number, sho
     }
     db.transaction(() => {
       const old = (db.prepare('SELECT id FROM proposal WHERE run_id = ?').all(runId) as { id: number }[]).map((r) => r.id).filter((id) => !stays.some((k) => k.id === id));
-      for (const id of old) for (const t of ['proposal_shot WHERE proposal_id', 'fit WHERE proposal_id', 'gathered WHERE proposal_id', 'verdict WHERE proposal_id', 'film_photo WHERE proposal_id', 'film_kept WHERE proposal_id', 'proposal WHERE id']) db.prepare(`DELETE FROM ${t} = ?`).run(id);
+      for (const id of old) for (const t of ['proposal_shot WHERE proposal_id', 'fit WHERE proposal_id', 'gathered WHERE proposal_id', 'verdict WHERE proposal_id', 'film_photo WHERE proposal_id', 'film_kept WHERE proposal_id', 'film_aside WHERE proposal_id', 'proposal WHERE id']) db.prepare(`DELETE FROM ${t} = ?`).run(id);
       for (const c of kept) {
         const fixes = c.j.per_photo.flatMap(({ code, ...f }) => { const s = byCode.get(code); return s && c.order.includes(s) ? [{ shot: s.id, ...f }] : []; });
         const detail: Detail = {

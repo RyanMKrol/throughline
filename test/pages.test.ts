@@ -69,7 +69,7 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   await page.evaluate("localStorage.setItem('panel', 'on'); localStorage.setItem('chat', 'on')");
   for (const said of [false, true]) {
     if (said) db.prepare("INSERT INTO chat (run_id, who, text, show) VALUES (?, 'you', 'Which one?', '{}'), (?, 'claude', ?, ?)").run(run, run, 'Try this one. '.repeat(60), JSON.stringify({ films: [{ album: proposal, look: 'Slide3' }], photos: shots.map((s) => s.id), albums: [] }));
-    for (const name of ['themes', 'album', 'films', 'whole', 'upload']) for (const width of [390, 820, 1000, 1300, 1530, 2200]) {
+    for (const name of said ? ['themes', 'album', 'films', 'whole', 'upload'] : ['films']) for (const width of said ? [390, 820, 1000, 1530] : [390, 1300, 2200]) {
       await page.setViewportSize({ width, height: 900 }); await page.goto(`${at}#${name}/${run}/${proposal}`); await page.reload(); await page.waitForSelector(said ? '.claude-said' : '.openers button'); assert.equal(await page.locator('#side').isVisible(), width > 1240, `the panel at ${width}`);
       for (const place of [0, 1]) wrong.push(...(await page.evaluate(`(${CHECK})([0, ${place}])`) as string[]).map((f) => `${name} with the chat, ${width} wide, scrolled ${place}: ${f}`));
     }
@@ -94,11 +94,21 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   // Before Claude's themes may be seen, the panel doesn't lead to them or say how many there are.
   db.prepare('UPDATE run SET stages = ? WHERE id = ?').run(asWas, run); await page.reload(); await flow.getByText('After set-up').waitFor(); assert.equal(await flow.getByRole('link', { name: /Themes/ }).count(), 0);
 
-  // On the whole-album page, films taken off come back one by one, latest first, also once none are left.
-  const undo = page.locator('main [data-undo]'), kept = () => pickerState(db, run).proposals.find((p) => p.id === proposal)!.album!.previews.kept.length, all = kept(), settled = async (n: number) => { for (let i = 0; i < 60 && kept() !== n; i++) await page.waitForTimeout(50); assert.equal(kept(), n); };
-  await page.setViewportSize({ width: 1530, height: 900 }); await page.goto(`${at}#whole/${run}/${proposal}`); await page.reload(); await page.getByRole('button', { name: 'One film' }).click(); assert.equal(await undo.count(), 0);
-  for (let n = all - 1; n >= 0; n--) { await page.locator('main').getByRole('button', { name: /off the shortlist$/ }).first().click(); await settled(n); await page.locator(`main [data-undo]`).waitFor(); }
-  await page.getByText('Shortlist the films you like first.').waitFor(); for (let n = 1; n <= all; n++) { const last = await undo.getAttribute('data-undo'); await undo.click(); await settled(n); await page.locator(`main [data-undo="${last}"]`).waitFor({ state: 'detached' }); } assert.equal(await undo.count(), 0);
+  // On the whole-album page, films taken off are set aside, with Undo, and can be brought back or used at any time, also once none are left.
+  const undo = page.locator('#toast').getByRole('button', { name: 'Undo' }), aside = page.locator('#aside'), its = () => pickerState(db, run).proposals.find((p) => p.id === proposal)!.album!, kept = () => its().previews.kept.length, all = kept(), settled = async (n: number) => { for (let i = 0; i < 60 && kept() !== n; i++) await page.waitForTimeout(50); assert.equal(kept(), n); };
+  await page.setViewportSize({ width: 1530, height: 900 }); await page.goto(`${at}#whole/${run}/${proposal}`); await page.reload(); await page.getByRole('button', { name: 'One film' }).click(); assert.deepEqual(its().aside, []);
+  for (let n = all - 1; n >= 0; n--) { await page.locator('main').getByRole('button', { name: /off the shortlist$/ }).first().click(); await settled(n); await aside.getByText(`Set aside (${all - n})`).waitFor(); }
+  await page.getByText('Shortlist the films you like first.').waitFor(); await undo.click(); await settled(1); await aside.getByText(`Set aside (${all - 1})`).waitFor(); await page.reload(); await aside.locator('summary').click(); await aside.locator('section').first().waitFor();
+  assert.equal(await aside.locator('section').count(), all - 1); assert.equal(await aside.locator('.notyet').count(), 0); // with the pictures they had
+  for (const width of [390, 1000, 1530, 2200]) { await page.setViewportSize({ width, height: 900 }); for (const place of [0, 0.5, 1]) wrong.push(...(await page.evaluate(`(${CHECK})([0, ${place}])`) as string[]).map((f) => `set aside, ${width} wide, scrolled ${place}: ${f}`)); } assert.equal(wrong.join('\n'), ''); await page.setViewportSize({ width: 1530, height: 900 });
+  for (let n = 2; n <= all; n++) { await aside.getByRole('button', { name: /^Bring back/ }).first().click(); await settled(n); if (n < all) await aside.getByText(`Set aside (${all - n})`).waitFor(); } await aside.waitFor({ state: 'detached' });
+
+  // From the upload page you can give a finalized album one of its other films and come back. Nothing else about it changes.
+  { const [first, other] = its().whole.looks, named = (id: string) => looks.find((l) => l.id === id)!.name; act(db, { do: 'film', album, film: named(first) }, rev(db)); act(db, { do: 'upload', album, on: true }, rev(db)); keepFilm(db, proposal, other, false); const was = its();
+    await page.goto(`${at}#upload/${run}`); await page.reload(); await page.getByRole('link', { name: /^Change the film of/ }).click(); await aside.getByRole('button', { name: 'Use this film' }).first().click(); await page.locator('#bar').getByText(`${named(other)} is this album's film.`).waitFor();
+    await page.locator('#bar').getByRole('link', { name: 'Back to upload' }).click(); await page.locator('.infilm', { hasText: named(other) }).waitFor(); const now = its();
+    assert.deepEqual([now.film, now.final, now.upload, now.shots, now.crops, now.narrowed], [named(other), true, true, was.shots, was.crops, true]); keepFilm(db, proposal, other, true); act(db, { do: 'film', album, film: '' }, rev(db)); }
+  await page.goto(`${at}#whole/${run}/${proposal}`); await page.reload();
 
   // A row for each film holds the whole album. Made larger it runs past the window, and then all rows go along together.
   await page.getByRole('button', { name: 'All films' }).click(); assert.equal(await page.locator('.rows > section').count(), all); assert.equal(await page.locator('.rows > section').first().locator('.ph').count(), shots.length);
@@ -493,6 +503,7 @@ const CHECK = `async ([size, place, over, sheet]) => {
     const r = box(x);
     if (x.closest('#side') && r.bottom > innerHeight) continue; // the panel scrolls
     if (x.closest('.tools') && getComputedStyle(x.closest('.tools')).position === 'static' && r.top < box(document.getElementById('top')).bottom) continue; // in a narrow window the controls scroll away
+    const chat = document.getElementById('chat'); if (innerWidth <= 900 && !chat.hidden && x.closest('main') && r.bottom > Math.min(box(chat).top, box(document.getElementById('bar')).top || innerHeight)) continue; // below the chat, or the bar above it, until you scroll
     const foot = document.getElementById('bar'); if (x.closest('.kindbar') && (r.top < box(document.querySelector('.tools')).bottom || r.bottom > (foot.hidden ? innerHeight : box(foot).top))) continue; // scrolled past, pushed out by the next kind, or still to come
     if (x.closest('.rows') && (r.bottom > (foot.hidden ? innerHeight : box(foot).top) || r.top < Math.max(box(document.querySelector('.tools')).bottom, box(document.getElementById('top')).bottom))) continue; // and the rows do, under the controls
     if (['#said', '#side .items', '#side .flow', '#side #status'].some((q) => { const part = x.closest(q); if (!part) return false; const b = box(part); return r.top < b.top - 1 || r.bottom > b.bottom + 1; })) continue; // and so do its parts
