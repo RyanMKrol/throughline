@@ -1024,18 +1024,28 @@ let held = null; // the film to keep in view while the slider moves
 const pinned = () => document.querySelector('.tools').getBoundingClientRect().top <= $('top').offsetHeight + 1;
 function filmWall(p, list) {
   const ready = p.album.previews.photos.filter((x) => x.base);
+  const kinds = [...new Set(S.looks.map((l) => l.grp))], shown = [...new Set(list.map((l) => l.grp))];
   return h('div', { className: 'filmwall' }, ready.length > 0 && h('figure', { 'data-at': 'base' }, h('div', { className: 'shots' }, ready.map((x) => filmImg(x, 'base', 'Without a film'))), h('figcaption', {}, h('span', {}, h('strong', {}, 'Without a film'), h('span', { className: 'small quiet' }, ' Only the brightness is evened out')))),
-    list.map((l, i) => [l.grp !== list[i - 1]?.grp && h('h2', { 'data-kind': l.grp }, kindName(l.grp)), filmCard(p, l, list)]));
+    shown.map((g, i) => { const films = list.filter((l) => l.grp === g), next = shown[i + 1]; return h('section', { className: 'kind', 'data-kind': g, style: `--ground: var(--ground-${kinds.indexOf(g) % 6})` },
+      h('div', { className: 'kindbar' }, h('div', {}, h('h2', {}, kindName(g)), h('span', { className: 'quiet nth' }, `1 of ${films.length}`), next && h('button', { className: 'small', onclick: () => goToKind(next) }, `Next: ${kindName(next)}`))),
+      films.map((l) => filmCard(p, l, list))); }));
 }
+/** Puts the start of a kind of film right under the controls. Its name is pinned there, so it can't be scrolled to itself. */
+function goToKind(g) { scrollBy({ top: document.querySelector(`.kind[data-kind="${CSS.escape(g)}"]`).getBoundingClientRect().top - document.querySelector('.tools').getBoundingClientRect().bottom + 1, behavior: 'instant' }); markKind(); }
 /** The kinds of film, down the right of the page, to jump to. Where the photos leave no room for it, it folds into a button. */
 function outline(groups, made) {
-  const go = (g) => { const box = document.querySelector('.outline'); if (box.classList.contains('over')) box.open = false; document.querySelector(`.filmwall [data-kind="${CSS.escape(g)}"]`).scrollIntoView({ behavior: 'instant' }); markKind(); };
+  const go = (g) => { const box = document.querySelector('.outline'); if (box.classList.contains('over')) box.open = false; goToKind(g); };
   return h('div', { className: 'side' }, h('details', { className: 'outline' }, h('summary', {}, 'Film types'), h('nav', { 'aria-label': 'Film types' }, groups.map((g) => h('button', { className: 'plain', 'data-to': g, onclick: () => go(g) }, h('span', {}, kindName(g)), h('span', { className: 'quiet' }, String(made.filter((l) => l.grp === g).length)))))));
 }
-/** Marks the kind of film that is on the screen now. */
+/** Marks the kind of film that is on the screen now, and says beside its name which of its films is the first in sight. */
 function markKind() {
+  if (!document.querySelector('.tools') || !document.querySelector('.kind')) return;
+  for (const k of document.querySelectorAll('.kind')) {
+    const b = k.getBoundingClientRect(); if (b.bottom < 0 || b.top > innerHeight) continue;
+    const films = [...k.querySelectorAll('figure')], edge = document.querySelector('.tools').getBoundingClientRect().bottom + k.querySelector('.kindbar').offsetHeight, first = films.findIndex((f) => { const r = f.getBoundingClientRect(); return (r.top + r.bottom) / 2 > edge; });
+    const nth = k.querySelector('.nth'), words = `${first < 0 ? films.length : first + 1} of ${films.length}`; if (nth.textContent !== words) nth.textContent = words;
+  }
   if (!document.querySelector('.outline')) return;
-  if (!document.querySelector('.tools')) return;
   const line = document.querySelector('.tools').getBoundingClientRect().bottom + innerHeight / 3, all = [...document.querySelectorAll('.filmwall [data-kind]')], now = (all.filter((x) => x.getBoundingClientRect().top < line).at(-1) ?? all[0])?.dataset.kind;
   document.querySelectorAll('.outline [data-to]').forEach((b) => { if (b.dataset.to === now) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
 }
@@ -1069,7 +1079,7 @@ function fit() {
 }
 addEventListener('resize', fit);
 /** The film in the middle of the window and which part of it, to come back to it when the rows change size or the page loads again. */
-const middle = () => ($('top').offsetHeight + document.querySelector('.tools').offsetHeight + innerHeight) / 2;
+const middle = () => ($('top').offsetHeight + document.querySelector('.tools').offsetHeight + (document.querySelector('.kindbar')?.offsetHeight ?? 0) + innerHeight) / 2;
 function filmAt() {
   if (!document.querySelector('.filmwall') || scrollY === 0) return null;
   const mid = middle(), far = (r) => Math.max(r.top - mid, mid - r.bottom, 0);
