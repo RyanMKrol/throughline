@@ -45,17 +45,18 @@ export class FilmQueue {
   /**
    * Puts these films on the whole album, ahead of any album still waiting for its three photos: that is a minute or two of work against
    * several, and it is what you look at next. An album being made on its three photos makes way, and carries on straight after, unless
-   * they are this album's own: you are looking at those. `first` is for when you are waiting for the whole album right now: then nothing but another whole album is finished first.
+   * they are this album's own: you are looking at those. `first` is for when you are waiting for the whole album right now: then those make way too.
+   * Whole albums are made in the order you asked for them. A later one never goes ahead of an earlier one: only you change that, with `move`.
    */
   whole(album: number, looks: string[], first = false): void {
     const list = this.list(), live = list.find((x) => this.making(x.album, x.kind)), old = list.find((x) => x.album === album && x.kind === 'whole');
-    if (old && old === live) return; // what it lacks is asked for again once it ends
-    const waits = old && !old.problem && !first, yields = live?.kind === 'three' && !waits && (first || live.album !== album);
+    if (old && old === live) return void this.db.prepare('UPDATE film_queue SET looks = ? WHERE id = ?').run(JSON.stringify(looks), old.id); // what this run lacks is made straight after it (`ended`)
+    const waits = !!old && !old.problem, yields = live?.kind === 'three' && (first || (!waits && live.album !== album));
     this.db.transaction(() => {
       this.db.prepare("INSERT INTO film_queue (proposal_id, kind, looks) VALUES (?,'whole',?) ON CONFLICT DO UPDATE SET looks = excluded.looks, problem = '', logs = ''").run(album, JSON.stringify(looks));
-      if (waits) return; // it keeps its turn
-      const now = this.list(), mine = now.find((x) => x.album === album && x.kind === 'whole')!, turns = now.filter((x) => !x.problem && x !== mine && x.id !== live?.id), at = first ? 0 : turns.findIndex((x) => x.kind === 'three');
-      turns.splice(at < 0 ? turns.length : at, 0, mine);
+      if (waits && !yields) return; // it keeps its turn
+      const now = this.list(), mine = now.find((x) => x.album === album && x.kind === 'whole')!, turns = now.filter((x) => !x.problem && (waits || x !== mine) && x.id !== live?.id);
+      if (!waits) turns.splice(turns.findLastIndex((x) => x.kind === 'whole') + 1, 0, mine);
       if (live) turns.splice(yields ? turns.indexOf(mine) + 1 : 0, 0, now.find((x) => x.id === live.id)!);
       this.order([...turns, ...now.filter((x) => x.problem)]);
     })();
@@ -125,6 +126,9 @@ export class FilmQueue {
     if (job.step !== 'films' || job.early) return;
     const stopped = this.stopping, yields = this.yielding && !stopped && job.state === 'interrupted'; this.stopping = this.yielding = false;
     if (yields) return void this.db.prepare('UPDATE film_queue SET togo = ? WHERE proposal_id = ? AND kind = ?').run(job.stage === 'put the films on the photos' ? Math.max(0, job.total - job.done) : 0, job.album, job.kind);
+    // You put more films or photos on this album meanwhile. It keeps its turn for those, ahead of what you asked for later.
+    const q = job.state === 'done' && !stopped && job.kind === 'whole' && this.list().find((x) => x.album === job.album && x.kind === 'whole');
+    if (q && (q.looks.some((l) => !job.looks?.includes(l)) || this.chosen(q.album).some((s) => !job.shots?.includes(s)))) return void this.db.prepare('UPDATE film_queue SET togo = 0 WHERE id = ?').run(q.id);
     if (job.state === 'done' || stopped) this.db.prepare('DELETE FROM film_queue WHERE proposal_id = ? AND kind = ?').run(job.album, job.kind);
     else if (job.stage === 'open Lightroom') this.held = job.error || 'Lightroom could not be opened.';
     else this.db.prepare('UPDATE film_queue SET problem = ?, logs = ? WHERE proposal_id = ? AND kind = ?').run(job.error || 'It stopped before it finished.', job.logs, job.album, job.kind);
