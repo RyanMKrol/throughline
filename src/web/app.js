@@ -1165,6 +1165,8 @@ function waitsFor(j) {
 }
 const carryOn = (j) => (['prepare', 'finish', 'reset', 'export'].includes(j.step) ? '' : j.step === 'look' && !(where().page !== 'trips' && S.done.look) ? 'You can already mark photos.' : j.step === 'suggest' ? 'You can mark photos and write your own.' : 'You can carry on with everything else.');
 const toJob = (j) => (j.step === 'films' ? toFilms(j) : j.step === 'export' ? link('upload', j.trip) : j.trip === null ? '#trips' : link({ prepare: 'read', look: 'look', suggest: 'ideas', finish: 'finish', reset: 'reset' }[j.step] ?? 'themes', j.trip));
+/** What a step is for. It leads to its page, and is only text on that page: a trip still being read has no page of its own, only the start page. */
+const aboutLink = (j, text) => { const to = toJob(j); return (to === '#trips' ? where().page === 'trips' : to === location.hash) ? h('p', { className: 'small' }, text) : h('a', { className: 'small', href: to }, text); };
 /** One thing in the status: what it is, what it is for, how far, and what waits for it. `more` is left out when there are several things to show. */
 const entry = (of, kind, title, { about, bar, far, say, more, warn, actions = [] }) => h('div', { className: `entry ${kind}`, 'data-of': of }, h('strong', {}, title), about, bar && h('progress', { ...(bar.total ? { max: bar.total, value: bar.done } : {}), 'aria-label': title }), far && h('p', { className: 'small far' }, far),
   actions.filter(Boolean).length > 0 && h('div', { className: 'acts' }, actions), warn && h('p', { className: 'small warn' }, warn), say && h('p', { className: 'small' }, say, more && h('span', { className: 'more' }, ` ${more}`)));
@@ -1173,7 +1175,7 @@ const titleOf = (j) => (j.step === 'export' ? (j.album ? 'Copying an album to it
 function jobEntry(j) {
   const theme = j.step === 'gather' && /^find photos for (.+)$/s.exec(j.stage)?.[1], stage = theme ? '' : stageOf(j), here = where().page !== 'trips' && j.trip === S.trip.id;
   const about = j.title || theme || (here ? '' : j.name), title = titleOf(j);
-  return entry(j.step === 'export' ? 'copy' : j.step === 'films' ? 'films' : 'job', 'on', title, { about: about && h('a', { className: 'small', href: toJob(j) }, about), bar: j,
+  return entry(j.step === 'export' ? 'copy' : j.step === 'films' ? 'films' : 'job', 'on', title, { about: about && aboutLink(j, about), bar: j,
     far: !j.total ? stage : COUNTS[j.stage] || !stage ? howFar(j) : `${stage}: ${howFar(j)}`, say: j.step === 'films' && queue.yielding ? `Pausing, so ${waiting()[0]?.title ?? 'another album'} can go first. Its finished pictures are kept, and it carries on after that.` : waitsFor(j), more: carryOn(j), actions: [j.step !== 'export' && small('Stop', () => stop(j))] });
 }
 /** A step of Claude's that stopped by itself. You may have been away when it did. */
@@ -1229,7 +1231,7 @@ function earlyEntry() {
 }
 let earlyOpen = false;
 /** A step you asked for that waits for its turn. A new trip has no page yet. */
-const askedEntry = (q) => { const here = where().page !== 'trips' && q.trip === S.trip.id, about = [!here && q.name, q.about.length > 0 && `${q.about[0]}${q.about.length > 1 ? `, and ${q.about.length - 1} more` : ''}`].filter(Boolean).join(': '); return entry(`asked-${q.id}`, '', `${WAITS[q.step]}: ${q.problem ? 'stopped' : 'waiting'}`, { about: about && (q.trip === null ? h('p', { className: 'small' }, about) : h('a', { className: 'small', href: toJob(q) }, about)), warn: q.problem, say: waitingWords(q), actions: waitingButtons(q, 'plain small') }); };
+const askedEntry = (q) => { const here = where().page !== 'trips' && q.trip === S.trip.id, about = [!here && q.name, q.about.length > 0 && `${q.about[0]}${q.about.length > 1 ? `, and ${q.about.length - 1} more` : ''}`].filter(Boolean).join(': '); return entry(`asked-${q.id}`, '', `${WAITS[q.step]}: ${q.problem ? 'stopped' : 'waiting'}`, { about: about && aboutLink(q, about), warn: q.problem, say: waitingWords(q), actions: waitingButtons(q, 'plain small') }); };
 function statusBox() {
   const r = queue.ready, now = [job, !early_() && filming, copy].filter(live).map(jobEntry), prep = r && r.state !== 'done' && readyEntry(r), spare = r?.state === 'done' && r.spares && r.spares.state !== 'done' && spareEntry(r), bad = r?.bad ?? 0;
   const wait = asked(), idle = !now.length && !wait.length && !waiting().length && !readying() && !early_() && !ahead().items.length;
