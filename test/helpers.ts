@@ -12,7 +12,7 @@ after(() => rmSync(home, { recursive: true, force: true }));
 
 const two = (n: number) => String(n).padStart(2, '0');
 /** A made-up photo: random shapes, so each seed looks different, with real camera details inside. */
-export async function photo(path: string, o: { seed: number; minute?: number; lat?: number; lon?: number; shift?: number; orientation?: number }): Promise<string> {
+export async function photo(path: string, o: { seed: number; minute?: number; lat?: number; lon?: number; shift?: number; orientation?: number; lens?: string }): Promise<string> {
   let s = o.seed * 7919 + 1; const r = (n: number) => ((s = (s * 48271) % 2147483647) % n);
   const shapes = Array.from({ length: 90 }, () => `<rect x="${r(900)}" y="${r(600)}" width="${10 + r(120)}" height="${10 + r(90)}" fill="rgb(${r(256)},${r(256)},${r(256)})" transform="rotate(${r(90)} ${r(900)} ${r(600)})"/>`).join('');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><rect width="900" height="600" fill="rgb(${r(256)},${r(256)},${r(256)})"/><g transform="translate(${o.shift ?? 0} 0)">${shapes}</g></svg>`;
@@ -20,6 +20,7 @@ export async function photo(path: string, o: { seed: number; minute?: number; la
   const dms = (v: number) => { const d = Math.floor(v), m = Math.floor((v - d) * 60); return `${d}/1 ${m}/1 ${Math.round(((v - d) * 60 - m) * 60_000)}/1000`; };
   const exif: Record<string, Record<string, string>> = { IFD0: { Make: 'Test', ...(o.orientation ? { Orientation: String(o.orientation) } : {}) } };
   if (t) exif.IFD2 = { DateTimeOriginal: `${t.getUTCFullYear()}:${two(t.getUTCMonth() + 1)}:${two(t.getUTCDate())} ${two(t.getUTCHours())}:${two(t.getUTCMinutes())}:${two(t.getUTCSeconds())}` };
+  if (o.lens) (exif.IFD2 ??= {}).LensModel = o.lens;
   if (o.lat !== undefined && o.lon !== undefined) exif.IFD3 = { GPSLatitudeRef: 'N', GPSLatitude: dms(o.lat), GPSLongitudeRef: 'E', GPSLongitude: dms(o.lon) };
   let im = sharp(Buffer.from(svg)).jpeg({ quality: 90 }).withExif(exif);
   if (o.orientation) im = im.withMetadata({ orientation: o.orientation, exif } as any);

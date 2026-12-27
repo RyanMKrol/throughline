@@ -58,7 +58,7 @@ async function viaSips(path: string): Promise<Buffer> {
 
 export const previewPath = (id: string) => join(paths.previews(), `${id}.jpg`);
 
-export interface Prepared { taken: number | null; lat?: number; lon?: number; width: number; height: number; facts: Facts }
+export interface Prepared { taken: number | null; lat?: number; lon?: number; lens: string; width: number; height: number; facts: Facts }
 
 /** Makes the upright sRGB working copy with all metadata removed. Only ever reads the original. */
 export async function preparePhoto(path: string, id: string, head: Buffer): Promise<Prepared> {
@@ -78,7 +78,7 @@ export async function preparePhoto(path: string, id: string, head: Buffer): Prom
     .toColourspace('srgb').jpeg({ quality: 88 }).toBuffer({ resolveWithObject: true });
   mkdirSync(paths.previews(), { recursive: true });
   await writeAtomic(previewPath(id), data);
-  return { taken: clockSeconds(exif), lat: exif.lat, lon: exif.lon, width: info.width, height: info.height, facts: await measure(data) };
+  return { taken: clockSeconds(exif), lat: exif.lat, lon: exif.lon, lens: exif.lens ?? '', width: info.width, height: info.height, facts: await measure(data) };
 }
 
 export async function writeAtomic(path: string, data: Buffer | string): Promise<void> {
