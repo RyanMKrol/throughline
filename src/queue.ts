@@ -1,10 +1,11 @@
+import { config } from './config.ts';
 import { getRun, runShots, type Db } from './db.ts';
 import type { Job, Jobs } from './jobs.ts';
 import { askedShots, filmShots, setFilmPhotos } from './previews.ts';
 import { Refused } from './refused.ts';
 
 export type Kind = 'three' | 'whole';
-export interface Queued { id: number; album: number; kind: Kind; looks: string[]; title: string; trip: number; problem: string; logs: string; togo: number } // album is the theme's number; togo is how many films, or pictures of a whole album, were left when another went ahead of it
+export interface Queued { id: number; album: number; kind: Kind; looks: string[]; title: string; trip: number; problem: string; logs: string; togo: number; photos: number } // album is the theme's number; photos is how many it goes on; togo is how many films, or pictures of a whole album, were left when another went ahead of it
 
 /**
  * The film previews you asked for, one album after another. Lightroom can only do one thing at a time, so these go before
@@ -20,7 +21,7 @@ export class FilmQueue {
 
   /** What is in the queue. An album you have since removed is left out. */
   list(): Queued[] {
-    return (this.db.prepare('SELECT q.id, q.kind, q.looks, q.proposal_id album, p.title, p.run_id trip, q.problem, q.logs, q.togo FROM film_queue q JOIN proposal p ON p.id = q.proposal_id JOIN album a ON a.proposal_id = p.id ORDER BY q.place, q.id').all() as (Queued & { looks: string })[]).map((q) => ({ ...q, looks: JSON.parse(q.looks) as string[] }));
+    return (this.db.prepare('SELECT q.id, q.kind, q.looks, q.proposal_id album, p.title, p.run_id trip, q.problem, q.logs, q.togo, (SELECT COUNT(*) FROM album_shot x WHERE x.album_id = a.id) photos FROM film_queue q JOIN proposal p ON p.id = q.proposal_id JOIN album a ON a.proposal_id = p.id ORDER BY q.place, q.id').all() as (Queued & { looks: string })[]).map((q) => ({ ...q, looks: JSON.parse(q.looks) as string[], photos: q.kind === 'three' ? config.lightroom.photos : q.photos }));
   }
   get state() { return { items: this.list(), held: this.held, yielding: this.yielding }; }
 
