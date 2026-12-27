@@ -224,12 +224,14 @@ dialog .fitted { container-type: size; min-height: 0; display: grid; place-items
 .pick { display: block; width: 100%; padding: 0; border: 0; border-radius: 4px; background: none; min-height: 0; position: relative; }
 .pick[aria-pressed=true] { box-shadow: none; }
 .pick .whole { display: block; position: relative; overflow: hidden; aspect-ratio: var(--r); border-radius: 4px; } .pick img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: var(--at); pointer-events: none; }
-/* The whole photo, with everything its crop leaves out dimmed. You drag the bright part. */
+/* A photo you chose: whole, with everything its crop leaves out dimmed. You drag the bright part. */
 .keeps { display: none; position: absolute; border: 2px solid #fff; box-shadow: 0 0 0 4000px rgb(13 12 11 / .66); pointer-events: none; } .cropped .keeps { display: block; }
 [data-moves=side] .pick { cursor: ew-resize; touch-action: pan-y; } [data-moves=up] .pick { cursor: ns-resize; }
 /* Portrait or landscape. */
 .ways { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; margin: 20px 0 8px; padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; } .ways.ask { border-color: var(--red); } .ways p { margin: 0; flex: 1 1 260px; }
 .way { gap: 12px; text-align: left; line-height: 1.3; } .way small { display: block; font-size: .8125rem; font-weight: 400; color: var(--soft); } .way i { flex: none; border: 2px solid currentColor; border-radius: 3px; width: 18px; height: 24px; } .way i.landscape { width: 27px; height: 18px; }
+.bothways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px; max-width: 1040px; margin-top: 24px; } .bothways button { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 14px; padding: 20px; font-size: 1.125rem; }
+.bothways .as { display: flex; min-width: 0; gap: 6px; justify-content: center; align-items: center; height: 170px; } .bothways img { flex: 0 1 126px; min-width: 0; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 4px; } .bothways [data-shape=landscape] img { flex-basis: 180px; aspect-ratio: 3 / 2; }
 .pick:disabled { opacity: 1; }
 .chosen .pick { outline: 5px solid var(--red); outline-offset: 3px; }
 .badge { position: absolute; top: 12px; left: 12px; min-width: 36px; height: 36px; padding: 0 8px; border-radius: 99px; display: grid; place-items: center; font-weight: 700; border: 2px solid #fff; background: rgb(13 12 11 / .35); color: #fff; }
