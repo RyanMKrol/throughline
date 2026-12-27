@@ -152,6 +152,8 @@ CREATE TABLE IF NOT EXISTS film_photo (
   PRIMARY KEY (proposal_id, shot_id)
 );
 CREATE TABLE IF NOT EXISTS film_kept (proposal_id INTEGER NOT NULL REFERENCES proposal(id), look_id TEXT NOT NULL, PRIMARY KEY (proposal_id, look_id));
+-- Films you took off that shortlist, or had as the album's film before another. They stay at hand, and nothing new is made for them. The latest has the highest "at".
+CREATE TABLE IF NOT EXISTS film_aside (proposal_id INTEGER NOT NULL REFERENCES proposal(id), look_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (proposal_id, look_id));
 -- Albums waiting for their film previews, first come first served. The one being made stays here until it ends, so a restart picks it up again.
 -- problem says why an album stopped. It then waits for you, and the ones behind it carry on.
 CREATE TABLE IF NOT EXISTS film_queue (

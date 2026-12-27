@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 import { config, paths } from './config.ts';
 import { finishStage, getRun, stagesDone, type Db, type Run } from './db.ts';
-import { copiedOut, exportHome, planExport } from './export.ts';
+import { copiedOut, exportHome, planExport, upToDate } from './export.ts';
 import { clearCopies, fingerprint, previewPath } from './images.ts';
 import type { Log } from './log.ts';
 import { gb, n, type Plan } from './plans.ts';
@@ -52,7 +52,7 @@ async function kept(db: Db, run: Run) {
 
 export async function planFinish(db: Db, run: Run): Promise<Plan & { files: File[]; others: string[]; albums: string[]; photos: string[] }> {
   const { files, others } = await originals(db, run), k = await kept(db, run), home = (stagesDone(run).export as { home?: string } | undefined)?.home ?? exportHome(run);
-  const plans = await planExport(db, run, home), out = plans.filter((p) => copiedOut(p, run)), waiting = plans.filter((p) => p.upload && !out.includes(p)), never = plans.filter((p) => !p.upload && !out.includes(p)), bytes = files.reduce((s, f) => s + f.bytes, 0), whole = wholeFolder(run.folder, others);
+  const plans = await planExport(db, run, home), out = plans.filter((p) => copiedOut(p, run)), waiting = plans.filter((p) => p.upload && !upToDate(p, run)), never = plans.filter((p) => !p.upload && !out.includes(p)), bytes = files.reduce((s, f) => s + f.bytes, 0), whole = wholeFolder(run.folder, others);
   const shared = db.prepare("SELECT r.name FROM run r WHERE r.id != ? AND json_extract(r.stages, '$.finish') IS NULL AND EXISTS (SELECT 1 FROM run_shot a JOIN run_shot b ON b.shot_id = a.shot_id WHERE a.run_id = r.id AND b.run_id = ?)").get(run.id, run.id) as { name: string } | undefined;
   const queued = db.prepare("SELECT p.title FROM film_queue q JOIN proposal p ON p.id = q.proposal_id JOIN album a ON a.proposal_id = p.id WHERE p.run_id = ? AND q.problem = ''").get(run.id) as { title: string } | undefined;
   const noPicture = k.photos.length - k.previews;
