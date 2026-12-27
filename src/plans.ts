@@ -77,7 +77,7 @@ export async function planFilmPreviews(db: Db, r: Run, proposal: number, only?: 
 export async function planCopies(db: Db, r: Run, to?: string, proposal?: number) {
   const only = proposal && (db.prepare('SELECT id FROM album WHERE proposal_id = ?').get(proposal) as { id: number } | undefined)?.id;
   const home = to ? folderPath(to) : exportHome(r), picked = (await planExport(db, r, home)).filter((a) => a.upload && (!proposal || a.id === only)), there = proposal ? null : await copies(db, r, home), albums = picked.filter((a) => there?.get(a.id)?.state !== 'done');
-  return { home, albums, lines: albums.map((a) => `${a.title}: ${n(a.items.length, 'photo')}, ${gb(a.bytes)}, film ${a.film || 'not chosen'}\n  to ${a.dir}${a.problems.map((p) => `\n  Problem: ${p}`).join('')}`), problem: albums.length ? undefined : proposal ? 'Choose this album under "Choose what to upload" first.' : picked.length ? 'Every album you chose to upload is already copied to its folder.' : 'No albums to copy. Pick a theme, choose its photos and film, then choose it under "Choose what to upload".' };
+  return { home, albums, lines: albums.map((a) => `${a.title}: ${n(a.items.length, 'photo')}, ${gb(a.bytes)}, film ${a.film || 'not chosen'}\n  to ${a.moveTo ?? a.dir}${a.problems.map((p) => `\n  Problem: ${p}`).join('')}`), problem: albums.length ? undefined : proposal ? 'Choose this album under "Choose what to upload" first.' : picked.length ? 'Every album you chose to upload is already copied to its folder.' : 'No albums to copy. Pick a theme, choose its photos and film, then choose it under "Choose what to upload".' };
 }
 
 /** What to do next: the command for Terminal, and the same in words for the trips page. */

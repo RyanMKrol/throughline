@@ -3,7 +3,7 @@ import { Claude, PlanLimit, int, list, obj, oneOf, str, strs, type Picture } fro
 import { config } from '../config.ts';
 import { finishStage, otherMarks, runShots, type Db, type Shot } from '../db.ts';
 import { filmPack } from '../films.ts';
-import { gate, unasked } from '../ideas.ts';
+import { gate, titleOf, unasked } from '../ideas.ts';
 import { codedCopy, codeFor } from '../images.ts';
 import { pool, type Log } from '../log.ts';
 import { shuffled } from '../marking.ts';
@@ -204,7 +204,8 @@ export function readVerdicts(db: Db, runId: number, limit = 40): Verdict[] {
   const apart = gate(db, runId).hidden;
   const rows = (db.prepare("SELECT p.id, p.run_id, p.axis, p.title, p.detail, v.verdict, v.note FROM proposal p LEFT JOIN verdict v ON v.proposal_id = p.id WHERE v.verdict <> '' OR trim(v.note) <> '' OR p.id IN (SELECT a.proposal_id FROM album a JOIN album_shot x ON x.album_id = a.id WHERE a.narrowed = 1) ORDER BY p.run_id = ? DESC, p.id DESC LIMIT ?").all(runId, limit) as { id: number; run_id: number; axis: string; title: string; detail: string; verdict: string | null; note: string | null }[]).filter((r) => !(apart && r.axis === 'own' && r.run_id === runId));
   const subject = (id: number) => { const x = db.prepare('SELECT note FROM shot WHERE id = ?').get(id) as { note: string | null } | undefined; return x?.note ? [(JSON.parse(x.note) as { subject: string }).subject] : []; };
-  return rows.map((r) => ({ ...choices(r.id), title: r.title, idea: (JSON.parse(r.detail) as Detail).same, verdict: r.verdict ?? '', note: (r.note ?? '').trim(), here: r.run_id === runId,
+  // Your own theme goes by your words, so giving it another title changes no question, and earlier answers are used again.
+  return rows.map((r) => ({ ...choices(r.id), title: r.axis === 'own' ? titleOf((JSON.parse(r.detail) as Detail).same) : r.title, idea: (JSON.parse(r.detail) as Detail).same, verdict: r.verdict ?? '', note: (r.note ?? '').trim(), here: r.run_id === runId,
     shots: (db.prepare("SELECT shot_id FROM proposal_shot WHERE proposal_id = ? AND role = 'member' ORDER BY position").all(r.id) as { shot_id: number }[]).map((x) => x.shot_id) }));
 
   /** What you built from the theme, and the strong fits you left out. Only once you have narrowed it down, with enough of an album to learn from: candidates say little. */
