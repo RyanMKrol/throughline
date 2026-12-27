@@ -192,7 +192,7 @@ function view(list, at, choose) {
     const s = list[at], x = info(s), mine = choose && album_().album.shots.includes(s);
     // Each button has its own place, whatever the name or the number of frames, so it doesn't move from photo to photo.
     box.replaceChildren(img(s, 1620), h('div', { className: 'viewer' },
-      h('button', { onclick: () => step(-1), disabled: at === 0 }, 'Previous'), h('div', { className: 'about' }, h('span', {}, `${x.name} · ${x.when}`),
+      h('button', { onclick: () => step(-1), disabled: at === 0 }, 'Previous'), h('div', { className: 'about' }, h('span', {}, `${x.name} · ${x.when}${choose && standout(album_(), s) && remember('labels') !== 'off' ? " · Claude's standout" : ''}`),
       choose && x.frames.length > 0 && h('span', { className: 'row' }, 'Similar frames: ', x.frames.map((f, i) => h('button', { ariaPressed: String(f.id === x.lead), 'aria-label': `Frame ${i + 1}, ${f.name}`, onclick: () => frame(s, f.id).then(paint) }, i + 1)))),
       choose && h('button', { className: `choose ${mine ? '' : 'main'}`, onclick: () => choose(s).then(paint) }, mine ? 'Take out' : 'Choose'),
       h('button', { onclick: () => step(1), disabled: at === list.length - 1 }, 'Next'), h('button', { onclick: () => box.close() }, 'Close')));
@@ -700,7 +700,7 @@ function choosing(p, a) {
   const said = () => `${count(strong.length, flat ? 'wide photo' : 'photo')} that ${strong.length === 1 ? 'fits' : 'fit'}, closest first. ${!a.shape || flat ? 'Press to choose.' : cuts.checked ? 'Press to choose. Drag the bright part to move the crop.' : 'Press to choose. Drag to move the crop.'}`, hint = h('p', { className: 'quiet small hint' }, said());
   const grid = (list) => h('div', { className: `wall ${flat ? 'flat' : ''}` }, list.map((s) => cell(p, s, list)), h('i'));
   const part = (label, list, open, set, note) => { const box = h('details', { className: 'section', open, ontoggle: () => { set(box.open); if (box.open && !box.querySelector('.wall')) box.append(grid(list)); } }, h('summary', {}, label), note && h('p', { className: 'quiet small' }, note), open && grid(list)); return list.length > 0 && box; };
-  return [shapeBox(p, a), h('div', { className: 'row tools' }, h('label', { htmlFor: 'size' }, 'Photo size'), size, a.shape && h('label', { className: 'row' }, cuts, "Show what's cut off"), !p.own && h('label', { className: 'row' }, labels, "Label Claude's examples")),
+  return [shapeBox(p, a), h('div', { className: 'row tools' }, h('label', { htmlFor: 'size' }, 'Photo size'), size, a.shape && h('label', { className: 'row' }, cuts, "Show what's cut off"), a.standouts.length > 0 && h('label', { className: 'row' }, labels, star(), `Claude's standouts (${a.standouts.length})`)),
     !a.gathered && (mine && running() ? h('div', { className: 'found' }, onIt('Claude is still finding more. Start choosing now.'))
       : waitsHere('gather') ? h('p', { className: 'found' }, `Claude will find more. ${waitingWords(waitsHere('gather'))} Start choosing now.`)
       : h('div', { className: 'found' }, mine && failed() && ending(), h('p', {}, p.own ? 'Claude can find the photos for this.' : 'So far these are just the examples. Claude can find the rest.'), h('button', { className: 'main', onclick: () => start('gather') }, 'Find every photo that fits'))),
@@ -710,15 +710,16 @@ function choosing(p, a) {
     part(`All other photos from the trip (${rest.length})`, rest, openRest, (v) => { openRest = v; })];
 }
 
+/** Marks a photo Claude would start with. It is only a hint, so it stays clear of the circle that says what you chose. */
+const standout = (p, s) => p.album.standouts.includes(s), star = (title) => h('span', { className: 'star', ...(title && { title }), 'aria-hidden': 'true' }, h('i'));
 /** One photo in the wall. Pressing it chooses it; the corner button shows it larger. */
 function cell(p, s, list) {
   const x = info(s), box = h('div', { className: 'cell', 'data-shot': s });
-  const pick = h('button', { className: 'pick' }, h('span', { className: 'whole' }, img(s, 1620), h('span', { className: 'keeps' })), h('span', { className: 'badge' }));
+  const pick = h('button', { className: 'pick' }, h('span', { className: 'whole' }, img(s, 1620), h('span', { className: 'keeps' })), h('span', { className: 'badge' }), standout(p, s) && star("One of Claude's standouts for this theme"));
   drag(pick, s);
   box.append(pick,
     h('button', { className: 'larger', 'aria-label': `See ${x.name} larger`, title: 'See it larger', onclick: () => view(list, list.indexOf(s), choose) }, '⤢'),
-    h('div', { className: 'under small' }, p.members.includes(s) && h('span', { className: 'example quiet' }, "Claude's example"),
-      x.frames.length > 0 && h('span', { className: 'frames' }, h('span', { className: 'quiet' }, `${x.frames.length} similar frames`), x.frames.map((f) => h('button', { className: 'ph', 'data-frame': f.id, 'aria-label': `Use frame ${f.name}`, onclick: () => frame(s, f.id) }, h('img', { src: frameSrc(f.id, 360), alt: '', loading: 'lazy' }))))));
+    h('div', { className: 'under small' }, x.frames.length > 0 && h('span', { className: 'frames' }, h('span', { className: 'quiet' }, `${x.frames.length} similar frames`), x.frames.map((f) => h('button', { className: 'ph', 'data-frame': f.id, 'aria-label': `Use frame ${f.name}`, onclick: () => frame(s, f.id) }, h('img', { src: frameSrc(f.id, 360), alt: '', loading: 'lazy' }))))));
   paintCell(box, p);
   return box;
 }
@@ -728,7 +729,7 @@ function paintCell(box, p) {
   if (at >= 0 && box.dataset.was === 'out') box.classList.add('pop'); else if (at < 0) box.classList.remove('pop');
   box.dataset.was = at >= 0 ? 'in' : 'out'; box.classList.toggle('chosen', at >= 0);
   pick.ariaPressed = String(at >= 0);
-  pick.setAttribute('aria-label', at >= 0 ? `Take out ${x.name}` : `Choose ${x.name}`);
+  pick.setAttribute('aria-label', `${at >= 0 ? 'Take out' : 'Choose'} ${x.name}${standout(p, s) ? ", one of Claude's standouts" : ''}`);
   box.querySelector('.badge').textContent = at >= 0 ? at + 1 : '';
   box.querySelectorAll('[data-frame]').forEach((f) => { f.ariaPressed = String(f.dataset.frame === x.lead); });
   const im = pick.querySelector('img'), want = src(s, 1620);
