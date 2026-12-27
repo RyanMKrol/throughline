@@ -49,7 +49,8 @@ export function shortlisted(db: Db, runId: number): boolean {
 }
 /** You picked the themes you like, so the albums come next. You can come back and pick more at any time. */
 export function settle(db: Db, runId: number): void {
-  if (gate(db, runId).hidden) throw new Refused("See Claude's themes first.");
+  const g = gate(db, runId);
+  if (g.hidden && g.have < g.need) throw new Refused('Write your own themes first.'); // Claude's may still be coming: once they are in, they open the shortlist again
   if (!db.prepare('SELECT 1 FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ?').get(runId)) throw new Refused('Shortlist a theme first.');
   finishStage(db, runId, 'themes');
 }

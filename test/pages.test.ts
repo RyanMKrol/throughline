@@ -206,7 +206,7 @@ test('films pages: nothing covers anything else, at any width, size or place on 
   const three = (have: number, more = {}) => ({ ...still, gate: { hidden: true, revealed: false, ready: false, have, need: 3 }, search: { held: null }, costs: { look: 2, problem: '' }, places: [], marking: { ask: 1, enough: 0, order: [], marks: {} }, done: { prepare: { photos: 3, shots: 3 }, look: {} }, ...more }), themes = flow.getByRole('link', { name: /Themes/ }), body = page.locator('main'), own = { ...now, step: 'suggest', stage: 'check every album', early: true };
   await page.setViewportSize({ width: 1530, height: 900 }); mock = three(2, { job: own }); await page.goto(`${at}#ideas/${run}`); await page.reload(); await body.getByText('Claude is hunting for its own themes').waitFor(); await flow.getByText('After set-up').waitFor(); assert.equal(await themes.count(), 0);
   assert.equal(await body.locator('progress').count(), 0); await box.locator('[data-of=job].back progress').waitFor(); await open(); await sheet.locator('aside [data-of=job]').getByRole('button', { name: 'Stop' }).waitFor(); await page.keyboard.press('Escape');
-  mock = three(3, { job: own }); await page.reload(); await body.getByText('They land here').waitFor(); await themes.getByText('Claude is hunting for its own').waitFor(); await press(/Themes/, '#ideas');
+  mock = three(3, { job: own }); await page.reload(); await body.getByText('They join yours on Themes').waitFor(); await themes.getByText('Claude is hunting for its own').waitFor(); await press(/Themes/, '#themes'); await body.getByText('They land here').waitFor(); assert.equal(await body.getByText('Want a fresh batch?').count(), 0); await page.goto(`${at}#ideas/${run}`);
   mock = three(3, { job: { ...now, step: 'gather', stage: 'find photos for Red doors' }, alone: [{ trip: run, name: 'A trip' }] }); await page.reload(); await body.getByText('Claude hunts for its own themes next').waitFor(); await box.locator('[data-of=job].on').waitFor(); await open(); await sheet.getByText("Claude's own themes: waiting").waitFor(); await page.keyboard.press('Escape');
   mock = three(3, { marking: { ask: 9, enough: 8, order: [], marks: {} } }); await page.reload(); await body.getByRole('link', { name: 'mark what you like' }).waitFor();
   mock = three(3, { search: { held: { state: 'stopped', error: 'It broke.', logs: '' } } }); let sent: any; await page.reload(); await body.getByText('It broke.').waitFor(); await box.locator('[data-of=held].you').waitFor(); await themes.getByText("Claude's search has stopped").waitFor();
@@ -396,6 +396,41 @@ test('themes page: Remove takes a theme off the list, and it can come back', { s
   await stages.nth(1).getByRole('link', { name: /Themes/ }).click(); await page.getByRole('button', { name: `Take Made-up circles off the shortlist` }).click(); await put(two).waitFor(); assert.equal(hash(), `#themes/${run}`); assert.equal(await mine.count(), 1); assert.equal(await done.innerText(), 'Go to the albums');
   await page.locator('#idea').fill('another of my own'); await page.getByRole('button', { name: 'Find photos for this' }).click(); await page.locator('#toalbums', { hasText: 'Done' }).waitFor(); assert.equal(stage().themes, undefined);
   assert.equal(wrong.join('\n'), '');
+});
+
+test('the way on: Themes opens once your own ideas are written, and only the next step pulses', { skip: chromium ? false : 'Playwright is not installed' }, async (t) => {
+  const db = openDb(), log = new Log('test', true), folder = join(home, 'onward'); mkdirSync(folder);
+  for (let i = 0; i < 6; i++) await photo(join(folder, `W${i}.jpg`), { seed: 700 + i * 9, minute: i * 70 });
+  const run = await prepare(db, log, folder, 'A trip on its way'), shots = runShots(db, run), stages = () => JSON.parse((db.prepare('SELECT stages FROM run WHERE id = ?').get(run) as { stages: string }).stages);
+  finishStage(db, run, 'look'); db.prepare('UPDATE outing SET confirmed = 1 WHERE run_id = ?').run(run); for (const s of shots) db.prepare("INSERT INTO taste (shot_id, mark) VALUES (?, 'yes') ON CONFLICT DO UPDATE SET mark = 'yes'").run(s.id);
+  const found = (id: number) => { db.prepare('INSERT INTO gathered (proposal_id) VALUES (?)').run(id); for (const s of shots) db.prepare('INSERT INTO fit (proposal_id, shot_id, score) VALUES (?, ?, 9)').run(id, s.id); };
+  const one = addTheme(db, run, 'made-up red doors'), two = addTheme(db, run, 'made-up quiet corners'); found(one);
+  class Never extends Jobs { start(what: any) { return this.current = { ...what, folder: null, state: 'done', stage: '', done: 0, total: 0, started: new Date().toISOString(), error: '', logs: '' }; } }
+  const server = await serve(db, log, 0, new Never(log)), browser = await chromium.launch(), page = await browser.newPage({ viewport: { width: 1530, height: 1210 }, colorScheme: 'dark' }), at = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  t.after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
+  const wrong: string[] = []; page.setDefaultTimeout(6000); page.on('pageerror', (e: Error) => wrong.push(e.message));
+  // Claude is finding photos for one theme, and its own search comes after that.
+  await page.route(/api\/(state|job)/, async (r: any) => { const s = await (await r.fetch()).json(); await r.fulfill({ json: { ...s, ...(s.marking && { marking: { ...s.marking, enough: 1 }, costs: { ...s.costs, problem: '' } }), job: { step: 'gather', stage: 'find photos for Made-up quiet corners', state: 'running', trip: run, name: 'A trip on its way', started: new Date().toISOString(), logs: '', error: '', done: 1, total: 4 } } }); });
+  const next = page.locator('#side .stage.next'), is = async (name: string) => { await page.locator('#side .stage.next strong', { hasText: name }).first().waitFor(); assert.equal(await next.count(), 1); assert.equal(await next.locator('.num').evaluate((e: any) => e.ownerDocument.defaultView.getComputedStyle(e, '::after').animationName), 'ripple'); }, look = async (name: string) => {
+    for (const width of [390, 1000, 1530, 2200]) { await page.setViewportSize({ width, height: 1210 }); await page.reload(); await page.waitForSelector('main > :not(.quiet)'); if (width < 900) { if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${width}-page.png` }); await page.locator('#unfold').click(); }
+      for (const place of [0, .5, 1]) { wrong.push(...(await page.evaluate(`(${CHECK})([0, ${place}, ${width < 900}])`) as string[]).map((f) => `${name}, ${width} wide, scrolled ${place}: ${f}`)); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${width}-${place}.png` }); } }
+    await page.setViewportSize({ width: 1530, height: 1210 }); await page.reload();
+  };
+  // Two of three written: nothing to go on to yet, and what isn't open looks it.
+  await page.goto(`${at}#ideas/${run}`); await page.getByText('1 idea to go').waitFor(); assert.equal(await next.count(), 0); assert.equal(await page.locator('#side .stage.ahead').count(), 2);
+  addTheme(db, run, 'made-up long shadows'); await page.reload(); await is('Themes'); await next.getByText("1 to go through, Claude's to come").waitFor(); await page.getByRole('heading', { name: "That's your 3" }).waitFor(); await look('ideas');
+  // Themes has yours, and says that Claude's come later. The step you are on never pulses.
+  await page.getByRole('link', { name: 'Go through your themes' }).click(); await page.waitForURL((u: URL) => u.hash === `#themes/${run}`); await page.getByRole('heading', { name: 'Which themes make the cut?' }).waitFor(); await page.getByText('Claude hunts for its own themes next').waitFor(); assert.equal(await next.count(), 0); assert.equal(await page.getByText('Want a fresh batch?').count(), 0); await look('themes');
+  // With one on the shortlist the albums are next, also while Claude is still busy.
+  await page.locator(`[data-list="${one}"]`).click(); await is('Albums'); await look('shortlisted'); await next.locator('a').click(); await page.waitForURL((u: URL) => u.hash === `#album/${run}/${one}`); assert.ok(stages().themes); await page.locator('#side .item').waitFor(); assert.equal(await next.count(), 0); await look('album');
+  await page.goto(`${at}#mark/${run}`); await is('Albums');
+  // Claude's own arrive: Themes opens again, and pulses while you are on an album.
+  act(db, { do: 'add', album: pickerState(db, run).proposals.find((p) => p.id === one)!.album!.id, shot: shots[0].id }, rev(db));
+  db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?, 'Made-up circles', 'colour', 1, 1, ?)").run(run, JSON.stringify({ strangerSaid: [], same: 'Circles', different: 'Sizes', scores: {}, weakest: '' })); await new Promise((r) => setTimeout(r, 20)); finishStage(db, run, 'suggest', { earn: true });
+  await page.goto(`${at}#album/${run}/${one}`); await page.reload(); await is('Themes'); await look('arrived');
+  // Less motion keeps the ring, and it stays still.
+  await page.emulateMedia({ reducedMotion: 'reduce' }); assert.equal(await next.locator('.num').evaluate((e: any) => e.ownerDocument.defaultView.getComputedStyle(e, '::after').animationName), 'none');
+  assert.equal(wrong.join('\n'), ''); assert.ok(two);
 });
 
 /** Runs in the page. A control is fine when the thing on top at its middle and near its corners is the control itself. */
