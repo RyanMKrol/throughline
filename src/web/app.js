@@ -605,34 +605,37 @@ function shapeBox(p, a) {
 }
 function waysSay(a) {
   const odd = a.shape === 'landscape' ? a.shots.filter((s) => !info(s).wide).length : 0;
-  return odd ? `${count(odd, 'photo')} you chose ${odd === 1 ? 'is' : 'are'} upright, so ${odd === 1 ? 'it gets' : 'they get'} cropped.` : a.shape ? 'Change your mind any time.' : 'Instagram uses one shape for the whole post. Now or later is fine.';
+  return odd ? `${count(odd, 'photo')} you chose ${odd === 1 ? 'is' : 'are'} upright, so ${odd === 1 ? 'it gets' : 'they get'} cropped.` : a.shape ? 'Change your mind any time.' : 'Instagram uses one shape for the whole post. You need it before the films.';
 }
-const showCuts = () => remember('cuts') !== 'off';
-/** The first photo in sight, and where it is, to come back to it when the wall changes shape. */
-const topCell = () => { const c = [...document.querySelectorAll('.cell')].find((x) => x.getBoundingClientRect().bottom > $('top').offsetHeight); return c && { c, y: c.getBoundingClientRect().top }; };
-const stay = (was) => { if (was) scrollBy({ top: was.c.getBoundingClientRect().top - was.y, behavior: 'instant' }); };
+/** Nothing after choosing photos opens for an album with photos until you have said which way round it is. */
+const needsShape = (p) => p.album.shots.length > 0 && !p.album.shape && !S.done.finish;
+const sayShape = (p, shape) => change({ do: 'shape', album: p.album.id, shape });
+/** In place of a film page: the question, with your own photos in both shapes. One press answers it and opens the page you asked for. */
+function askShape(p) {
+  const shots = p.album.shots.slice(0, 3), way = (shape, label) => h('button', { 'data-shape': shape, onclick: () => sayShape(p, shape).then(openFilms).then(draw) }, h('span', { className: 'as' }, shots.map((s) => h('img', { src: src(s, 900), alt: '' }))), h('strong', {}, label));
+  show(h('h1', {}, 'Portrait or landscape?'), h('p', { className: 'quiet' }, 'Instagram uses one shape for the whole post. You can still change it on Choose photos.'),
+    h('div', { className: 'bothways', role: 'group', 'aria-label': 'Which way round is this album?' }, way('portrait', 'Portrait'), way('landscape', 'Landscape')));
+}
 /** Moves a photo's crop on the page. It is saved once you let go. */
 function moveCrop(s, at) { const p = album_(); p.album.crops[s] = Math.max(0, Math.min(1, at)); document.querySelectorAll(`.cell[data-shot="${s}"]`).forEach((b) => paintCell(b, p)); }
 let cropping = null; // a crop moved with the arrow keys, not saved yet
 function saveCrop(s, wait = 0) { clearTimeout(cropping?.timer); const go = () => { cropping = null; const a = album_()?.album; return a && change({ do: 'crop', album: a.id, shot: s, at: a.crops[s] }); }; if (!wait) return go(); cropping = { go, shot: s, timer: setTimeout(go, wait) }; }
-/** Dragging a photo moves its crop. Without a drag it is a press, which chooses the photo. */
+/** Dragging a photo you chose moves its crop. Without a drag it is a press, which chooses the photo or takes it out. */
 function drag(pick, s) {
   let d = null, dragged = false;
-  pick.addEventListener('pointerdown', (e) => { dragged = false; const x = sits(album_(), s); if (e.button || !x.cut || (e.pointerType === 'touch' && !x.side)) return; d = { ...x, x: e.clientX, y: e.clientY, from: x.at, box: pick.getBoundingClientRect() }; });
+  pick.addEventListener('pointerdown', (e) => { dragged = false; const x = sits(album_(), s); if (e.button || !x.cut || (e.pointerType === 'touch' && !x.side)) return; d = { ...x, x: e.clientX, y: e.clientY, from: x.at, on: album_().album.shots.includes(s), box: pick.getBoundingClientRect() }; });
   pick.addEventListener('pointermove', (e) => {
     if (!d) return;
     const by = d.side ? e.clientX - d.x : e.clientY - d.y;
     if (!dragged) { if (Math.hypot(e.clientX - d.x, e.clientY - d.y) <= 6) return; dragged = true; pick.setPointerCapture(e.pointerId); }
-    // Over the whole photo you move the frame. In the cropped one you move the photo behind it, so it goes the other way.
-    const long = d.side ? d.box.width : d.box.height, whole = showCuts(), room = (1 - d.keep) * (whole ? long : long / d.keep);
-    moveCrop(s, d.from + (whole ? by : -by) / room);
+    if (d.on) moveCrop(s, d.from + by / ((1 - d.keep) * (d.side ? d.box.width : d.box.height)));
   });
-  const end = () => { if (d && dragged) { saveCrop(s); setTimeout(() => { dragged = false; }); } d = null; };
+  const end = () => { if (d && dragged) { if (d.on) saveCrop(s); setTimeout(() => { dragged = false; }); } d = null; };
   pick.addEventListener('pointerup', end); pick.addEventListener('pointercancel', end);
   pick.addEventListener('click', (e) => { if (dragged) { dragged = false; e.stopImmediatePropagation(); return; } choose(s); });
   pick.addEventListener('keydown', (e) => {
     const x = sits(album_(), s), way = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[e.key];
-    if (!way || !x.cut || /Up|Down/.test(e.key) === x.side || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!way || !x.cut || !album_().album.shots.includes(s) || /Up|Down/.test(e.key) === x.side || e.ctrlKey || e.metaKey || e.altKey) return;
     e.preventDefault(); if (cropping && cropping.shot !== s) cropping.go(); moveCrop(s, x.at + way * .05); saveCrop(s, 600);
   });
 }
@@ -664,17 +667,17 @@ function standing(p) {
   if (live) return is(film(live), 'work', doing(filming));
   if (wait && !queue.held) return is(film(wait), 'queued', `Waiting its turn${wait.kind === 'whole' ? `, ${count(wait.looks.length, 'film')}` : ''}`);
   if (mine.length) return is(film(mine[0]), 'you', mine[0].kind === 'whole' ? 'The whole album stopped' : 'Film previews stopped');
+  const ask = needsShape(p), which = 'Portrait or landscape?';
   if (S.done.finish) return is(candidate(p) ? end : 'photos', 'done', a.upload ? 'Copied' : 'Not copied');
   if (!a.shots.length) return !a.gathered && running() && job.step === 'gather' ? is('photos', 'work', 'Claude is finding photos') : is('photos', 'you', 'Choose its photos');
-  if (a.film) return is(end, 'done', a.upload ? 'Chosen to upload' : 'Film chosen');
-  if (w.looks.length && !missing(w, w.looks).pictures) return is('whole', 'you', `Ready in ${count(w.looks.length, 'film')}. Pick one`);
+  if (a.film) return ask ? is(end, 'you', which) : is(end, 'done', a.upload ? 'Chosen to upload' : 'Film chosen');
+  if (w.looks.length && !missing(w, w.looks).pictures) return is('whole', 'you', ask ? which : `Ready in ${count(w.looks.length, 'film')}. Pick one`);
   // Made ahead of time, while you are still choosing: that is what waits for you.
   if (v.photos.some((x) => x.stand) || v.status !== 'ready' && !v.kept.length && (filmJob(p) && early_() || early_ahead(p))) return is('photos', 'you', `${a.shots.length} chosen so far`);
-  if (v.made && v.kept.length) return is('films', 'you', `${v.kept.length} of ${S.looks.length} films shortlisted`);
-  if (v.made) return v.status === 'ready' ? is('films', 'you', 'Film previews ready') : is('made', 'you', 'Some film previews made');
+  if (v.made && v.kept.length) return is('films', 'you', ask ? which : `${v.kept.length} of ${S.looks.length} films shortlisted`);
+  if (v.made) return v.status === 'ready' ? is('films', 'you', ask ? which : 'Film previews ready') : is('made', 'you', ask ? which : 'Some film previews made');
   return is('photos', 'you', `${a.shots.length} chosen so far`);
 }
-/** Which steps have something to show for them. Every step can be opened at any time. */
 /** Your albums in the order of the panel: the one with the most left to do first. On the same step, one that waits for you goes before one being made, and that before one in the queue. Finished albums come last. */
 const TURN = { you: 0, work: 1, queued: 2, done: 3 };
 function inTurn() {
@@ -709,11 +712,10 @@ function choosing(p, a) {
   const mine = job?.trip === S.trip.id && job.step === 'gather', seen = new Set([...a.strong, ...a.loose]), flat = a.shape === 'landscape', wide = (s) => info(s).wide, others = S.picker.order.filter((s) => !seen.has(s));
   // A landscape album is made of wide photos. Upright ones can still be used, but lose more than half, so they are folded away.
   const strong = flat ? a.strong.filter(wide) : a.strong, loose = flat ? a.loose.filter(wide) : a.loose, tall = flat ? [...a.strong, ...a.loose].filter((s) => !wide(s)) : [], rest = flat ? [...others.filter(wide), ...others.filter((s) => !wide(s))] : others;
-  const cuts = h('input', { type: 'checkbox', id: 'cuts', checked: showCuts(), onchange: () => { remember('cuts', cuts.checked ? 'on' : 'off'); const top = topCell(); repaint(); hint.textContent = said(); stay(top); } });
-  const said = () => `${count(strong.length, flat ? 'wide photo' : 'photo')} that ${strong.length === 1 ? 'fits' : 'fit'}, closest first. ${!a.shape || flat ? 'Press to choose.' : cuts.checked ? 'Press to choose. Drag the bright part to move the crop.' : 'Press to choose. Drag to move the crop.'}`, hint = h('p', { className: 'quiet small hint' }, said());
+  const hint = h('p', { className: 'quiet small hint' }, `${count(strong.length, flat ? 'wide photo' : 'photo')} that ${strong.length === 1 ? 'fits' : 'fit'}, closest first. Press to choose.${a.shape && !flat ? ' Then drag the bright part to set the crop.' : ''}`);
   const grid = (list) => h('div', { className: `wall ${flat ? 'flat' : ''}` }, list.map((s) => cell(p, s, list)), h('i'));
   const part = (label, list, open, set, note) => { const box = h('details', { className: 'section', open, ontoggle: () => { set(box.open); if (box.open && !box.querySelector('.wall')) box.append(grid(list)); } }, h('summary', {}, label), note && h('p', { className: 'quiet small' }, note), open && grid(list)); return list.length > 0 && box; };
-  return [shapeBox(p, a), h('div', { className: 'row tools' }, h('label', { htmlFor: 'size' }, 'Photo size'), size, a.shape && h('label', { className: 'row' }, cuts, "Show what's cut off"), a.standouts.length > 0 && h('label', { className: 'row' }, labels, star(), `Claude's standouts (${a.standouts.length})`)),
+  return [shapeBox(p, a), h('div', { className: 'row tools' }, h('label', { htmlFor: 'size' }, 'Photo size'), size, a.standouts.length > 0 && h('label', { className: 'row' }, labels, star(), `Claude's standouts (${a.standouts.length})`)),
     !a.gathered && (mine && running() ? h('div', { className: 'found' }, onIt('Claude is still finding more. Start choosing now.'))
       : waitsHere('gather') ? h('p', { className: 'found' }, `Claude will find more. ${waitingWords(waitsHere('gather'))} Start choosing now.`)
       : h('div', { className: 'found' }, mine && failed() && ending(), h('p', {}, p.own ? 'Claude can find the photos for this.' : 'So far these are just the examples. Claude can find the rest.'), h('button', { className: 'main', onclick: () => start('gather') }, 'Find every photo that fits'))),
@@ -747,10 +749,11 @@ function paintCell(box, p) {
   box.querySelectorAll('[data-frame]').forEach((f) => { f.ariaPressed = String(f.dataset.frame === x.lead); });
   const im = pick.querySelector('img'), want = src(s, 1620);
   if (im.getAttribute('src') !== want) im.src = want;
-  const c = shaped(box, p, s) && sits(p, s), whole = c.cut && showCuts(), pc = (n) => `${n * 100}%`, off = (1 - c.keep) * c.at;
-  box.classList.toggle('cropped', whole); box.dataset.moves = c.cut ? c.side ? 'side' : 'up' : '';
-  if (whole) { box.style.setProperty('--r', c.own); Object.assign(box.querySelector('.keeps').style, c.side ? { left: pc(off), width: pc(c.keep), top: 0, height: '100%' } : { top: pc(off), height: pc(c.keep), left: 0, width: '100%' }); }
-  pick.title = c.cut ? `Keeps ${Math.round(c.keep * 100)}% of the photo. Drag to move the crop${c.side ? ', or use the left and right arrow keys' : ', or use the up and down arrow keys'}.` : '';
+  // Every photo shows whole. Only one you chose shows its crop, so there is something to drag once there is something to decide.
+  const c = sits(p, s), cut = at >= 0 && c.cut, pc = (n) => `${n * 100}%`, off = (1 - c.keep) * c.at;
+  box.style.setProperty('--r', c.own); box.classList.toggle('cropped', cut); box.dataset.moves = cut ? c.side ? 'side' : 'up' : '';
+  if (cut) Object.assign(box.querySelector('.keeps').style, c.side ? { left: pc(off), width: pc(c.keep), top: 0, height: '100%' } : { top: pc(off), height: pc(c.keep), left: 0, width: '100%' });
+  pick.title = cut ? `Keeps ${Math.round(c.keep * 100)}% of the photo. Drag to move the crop${c.side ? ', or use the left and right arrow keys' : ', or use the up and down arrow keys'}.` : '';
 }
 function repaint() { const p = album_(), ways = $('wayssay'); if (ways) ways.textContent = waysSay(p.album); document.querySelectorAll('.cell').forEach((b) => paintCell(b, p)); document.querySelector('[data-tab=order]').textContent = `Your picks, in order (${p.album.shots.length})`; bar(p); frameUp(); }
 /** One change at a time, in the order you made them, so a quick press right after a drag isn't refused as out of date. */
@@ -784,18 +787,19 @@ function uploadPage() {
     list.length ? h('div', { className: 'picks' }, list.map((p) => pickRow(p, over))) : h('div', { className: 'found' }, h('p', {}, 'Nothing here yet. Give an album a film and it shows up.')),
     rest.length > 0 && !over && [h('h2', { className: 'later' }, 'Not ready yet'), h('ul', { className: 'plainlist' }, rest.map((p) => h('li', {}, h('a', { href: stepLink(p, standing(p).at) }, p.title), h('span', { className: 'quiet' }, p.album.shots.length ? ', no film yet' : ', no photos yet'))))]);
   if (!list.length || over) return;
-  const mine = uploads(), togo = mine.filter((p) => sending(p).kind === 'you').length;
-  foot(!mine.length ? 'Nothing chosen yet' : copying() ? 'Copying to folders' : togo ? `${count(mine.length, 'album')} chosen${togo < mine.length ? `, ${togo} to copy` : ''}` : `${count(mine.length, 'album')} copied, ready to import into Lightroom`,
-    mine.length && !togo && !copying() ? h('a', { className: 'btn main', href: link('finish') }, 'Finish the trip') : h('button', { className: 'main', disabled: !togo || copying(), onclick: () => start('export', {}) }, togo > 1 ? `Copy ${togo} albums to folders` : 'Copy to a folder'));
+  const mine = uploads(), togo = mine.filter((p) => sending(p).kind === 'you').length, ask = mine.filter((p) => needsShape(p) && sending(p).kind === 'you').length;
+  foot(!mine.length ? 'Nothing chosen yet' : copying() ? 'Copying to folders' : ask ? `${count(ask, 'album')} to make portrait or landscape first` : togo ? `${count(mine.length, 'album')} chosen${togo < mine.length ? `, ${togo} to copy` : ''}` : `${count(mine.length, 'album')} copied, ready to import into Lightroom`,
+    mine.length && !togo && !copying() ? h('a', { className: 'btn main', href: link('finish') }, 'Finish the trip') : h('button', { className: 'main', disabled: !togo || ask > 0 || copying(), onclick: () => start('export', {}) }, togo > 1 ? `Copy ${togo} albums to folders` : 'Copy to a folder'));
 }
 /** One album on that page: all of it in its film, whether you chose it, and where its copies are. */
 function pickRow(p, over) {
-  const a = p.album, x = a.upload && sending(p), look = S.looks.find((l) => lookName(l) === a.film), made = new Map(a.whole.photos.map((y) => [y.shot, look && y.done.includes(look.id) && y.photo])), short = a.shots.filter((s) => !made.get(s)).length, id = `pick-${p.id}`;
+  const a = p.album, ask = needsShape(p), x = a.upload && sending(p), look = S.looks.find((l) => lookName(l) === a.film), made = new Map(a.whole.photos.map((y) => [y.shot, look && y.done.includes(look.id) && y.photo])), short = a.shots.filter((s) => !made.get(s)).length, id = `pick-${p.id}`;
   const strip = h('div', { className: 'whole-strip', 'data-keep': id }, h('div', {}, a.shots.map((s) => { const b = shaped(photo(s, a.shots, { size: 900 }), p, s); if (made.get(s)) b.querySelector('img').src = filmSrc(made.get(s), look.id); return b; })));
   strip.style.setProperty('--sum', sumOf(p, a.shots));
   return h('section', { className: a.upload ? 'picked' : '', 'aria-labelledby': id },
     h('div', { className: 'head' }, h('div', {}, h('h2', { id }, h('a', { href: stepLink(p, standing(p).at) }, p.title)), h('p', { className: 'quiet small' }, `${count(a.shots.length, 'photo')}${a.shape && `, ${a.shape}`}${a.film && `, ${a.film}`}${short && a.film ? `. ${short === a.shots.length ? 'Shown' : `${count(short, 'photo')} shown`} without the film, which isn't made yet.` : ''}`)),
-      !over && h('button', { className: 'choose', ariaPressed: String(a.upload), onclick: () => album({ do: 'upload', album: a.id, on: !a.upload }) }, a.upload ? 'Chosen to upload' : 'Choose')),
+      ask && h('div', { className: 'row' }, h('span', { className: 'you small' }, 'Portrait or landscape?'), ['portrait', 'landscape'].map((s) => h('button', { 'data-shape': s, onclick: () => sayShape(p, s) }, s === 'portrait' ? 'Portrait' : 'Landscape'))),
+      !over && (!ask || a.upload) && h('button', { className: 'choose', ariaPressed: String(a.upload), onclick: () => album({ do: 'upload', album: a.id, on: !a.upload }) }, a.upload ? 'Chosen to upload' : 'Choose')),
     strip, x && h('p', { className: 'small next' }, h('span', { className: x.kind }, x.say), !over && a.copy?.state === 'done' && x.kind !== 'work' && [' to ', h('code', {}, a.copy.dir)]));
 }
 /** The strip along the bottom: what you have settled, and the way on from here. */
@@ -833,7 +837,7 @@ async function enqueue(p, looks) { const r = await start('films', { album: p.id,
 /** Opening an album's films or the whole album, or choosing the photos for the films, asks for what its own photos still lack. It then goes before the background work. */
 async function openFilms() {
   const { page } = where(), whole = page === 'whole', p = (page === 'films' || whole) && album_();
-  if (!p || (whole ? !untried(p.album.whole) : p.album.film || !p.album.previews.photos.some((x) => !x.stand && x.done.length + x.failed.length < S.looks.length))) return;
+  if (!p || needsShape(p) || (whole ? !untried(p.album.whole) : p.album.film || !p.album.previews.photos.some((x) => !x.stand && x.done.length + x.failed.length < S.looks.length))) return;
   const at = location.hash, s = await post('film-open', { proposal: p.id, whole });
   if (s && at === location.hash) { S = s; job = s.job; filming = s.filming; queue = s.queue; follow(); }
 }
@@ -1372,8 +1376,8 @@ function draw() {
   main.className = ALBUM[at] || at === 'upload' ? 'full' : '';
   document.title = at === 'trips' ? 'Your trips' : `${ALBUM[at] && album_() ? album_().title : PAGES[at][0]} · ${S.trip.name}`;
   $('bar').hidden = true;
-  drawing = true; try { PAGES[at][1](); } finally { drawing = false; }
-  if (onFilms(at) && album_()) wayOn(album_());
+  drawing = true; const film = onFilms(at) && album_(), asks = film && needsShape(film); try { asks ? askShape(film) : PAGES[at][1](); } finally { drawing = false; }
+  if (film && !asks) wayOn(film);
   if (draw.at === location.hash) {
     document.querySelectorAll('[data-keep]').forEach((x) => { x.scrollTo({ left: kept.get(x.dataset.keep) ?? 0, behavior: 'instant' }); });
     scrollTo(0, y); (caret ? box() : part?.querySelectorAll(buttons)[focus])?.focus({ preventScroll: true });
