@@ -35,7 +35,7 @@ export function fakeClaude(over: (name: string, n: number) => { stdout?: string;
     mkdirSync(copies, { recursive: true });
     const codeOf = new Map(readdirSync(copies).map((f) => [readFileSync(join(copies, f)).toString('base64'), f.match(/-([A-Z]{3})(-|\.)/)?.[1] ?? '?']));
     const codes = images.map((i) => codeOf.get(i)!), schema = JSON.parse(args[args.indexOf('--json-schema') + 1]).properties;
-    const kind = schema.picks ? 'keeper' : schema.photos?.items.properties.subject ? 'notes' : schema.scenes ? 'scenes' : schema.outings ? 'places' : schema.what_they_like ? 'taste' : schema.albums ? 'ideas' : schema.films ? 'check' : schema.obvious ? 'no-title' : schema.fits ? 'fits' : 'other';
+    const kind = schema.picks ? 'keeper' : schema.photos?.items.properties.subject ? 'notes' : schema.scenes ? 'scenes' : schema.outings ? 'places' : schema.what_they_like ? 'taste' : schema.albums ? 'ideas' : schema.films ? 'check' : schema.obvious ? 'no-title' : schema.fits ? 'fits' : schema.title ? 'title' : 'other';
     asked.push(kind);
     const special = over(kind, asked.filter((k) => k === kind).length);
     if (special) return { stdout: special.stdout ?? '', stderr: special.stderr ?? '', code: special.stdout ? 0 : 1 };
@@ -48,7 +48,8 @@ export function fakeClaude(over: (name: string, n: number) => { stdout?: string;
       ideas: () => ({ albums: text.includes('asked for this') ? (text.includes('nothing') ? [] : [{ title: 'Asked', constant: 'one', what_varies: 'two', codes: codes.slice(-14, -8), spares: [] }]) : text.includes('colour and tone') ? [{ title: 'Bright', constant: 'one', what_varies: 'two', codes: [...codes.slice(0, 6), 'QQQ'], spares: codes.slice(6, 9) }, { title: 'Dull', constant: 'one', what_varies: 'two', codes: codes.slice(-5), spares: [] }] : [] }),
       check: () => ({ removed: codes.length > 6 ? [{ code: codes[6], reason: 'spare, not added' }] : [], final_order: [...text.split('Spares you may')[0].matchAll(/^([A-Z]{3}): scene/gm)].map((m) => m[1]), cover: codes[2], cohesion: 8, variety: text.includes('"Dull"') ? 4 : 8, photo_strength: 8, interest: 8, weakest_point: `${codes[0]} is soft`, films: [{ film: 'Kodak Portra 400', variant: '', reason: `warm like ${codes[1]}` }, { film: 'Kodak Ektar 100', variant: '', reason: 'bold' }], look_in_words: 'Warm.', per_photo: codes.map((code) => ({ code, exposure: 0.3, warmth: -200, tint: 0, note: '' })) }),
       'no-title': () => ({ link: 'all bright', kind: 'colour', obvious: 9, misfits: [] }), other: () => ({ ok: true }),
-      fits: () => ({ fits: codes.slice(Number(text.match(/The first (\d+) photos/)?.[1] ?? 0)).filter((_, i) => i % 3 < 2).map((code, i) => ({ code, score: i % 2 ? 6 : 9 })) }),
+      title: () => ({ title: 'A working title' }),
+      fits: () => ({ ...(schema.title && { title: ' "Lonely  corners." ' }), fits: codes.slice(Number(text.match(/The first (\d+) photos/)?.[1] ?? 0)).filter((_, i) => i % 3 < 2).map((code, i) => ({ code, score: i % 2 ? 6 : 9 })) }),
     }[kind]!();
     return { stdout: reply({ ...(codes.length ? { codes_seen: codes } : {}), ...a }), stderr: '', code: 0 };
   };

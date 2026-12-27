@@ -19,7 +19,7 @@ interface Judged {
   films: { film: string; variant: string; reason: string }[]; look_in_words: string; per_photo: PhotoFix[];
 }
 interface Blind { link: string; kind: string; obvious: number; misfits: string[] }
-export interface Detail {
+export interface Detail { named?: number;
   same: string; different: string; weakest: string; lookInWords: string; place: boolean;
   scores: { obvious: number; variety: number; cohesion: number; strength: number; interest: number };
   strangerSaid: string[]; pack: string; films: { film: string; variant: string; reason: string }[];

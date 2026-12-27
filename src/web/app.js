@@ -127,7 +127,7 @@ function ended(over) {
     // A new trip only has a page once its photos are read.
     const made = over.step === 'prepare' && over.trip === null && T.trips.find((t) => t.name === over.name);
     if (made && where().page === 'trips') location.hash = link('home', made.id);
-    toast(`${over.title ?? over.name}: ${{ prepare: 'every photo is in.', look: 'Claude has seen every photo.', suggest: S?.gate?.hidden ? `Claude's themes are in. Write ${S.gate.need - S.gate.have} more of your own to see them.` : "Claude's themes are in.", gather: 'the photos are found.', steer: 'Claude has finished looking.', films: over.kind === 'whole' ? 'the whole album is in your films.' : 'film previews are in.', finish: "that's a wrap. The originals are in the Bin.", reset: 'all cleared. Your photos were not touched.' }[over.step]}`);
+    toast(`${over.title ?? over.name}: ${{ prepare: 'every photo is in.', look: 'Claude has seen every photo.', suggest: S?.gate?.hidden ? `Claude's themes are in. Write ${S.gate.need - S.gate.have} more of your own to see them.` : "Claude's themes are in.", gather: over.stage === 'name your themes' ? 'your themes have titles.' : 'the photos are found.', steer: 'Claude has finished looking.', films: over.kind === 'whole' ? 'the whole album is in your films.' : 'film previews are in.', finish: "that's a wrap. The originals are in the Bin.", reset: 'all cleared. Your photos were not touched.' }[over.step]}`);
     if (over.step === 'reset') startAgain(over.trip);
   }
 }
@@ -529,35 +529,29 @@ function compared() {
 /** Where you say what you are after. What is typed is kept while the page redraws. */
 function ideaBox(under) {
   const box = h('textarea', { id: 'idea', value: idea, rows: 2, maxLength: 500, placeholder: S.gate.hidden ? 'Something you keep noticing in these photos' : 'For example: quiet corners with nobody in them', 'aria-labelledby': 'idea-label', oninput: () => { idea = box.value; },
-    onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); add(); } } });
-  const added = (what, was, s) => { if (!s) return; idea = ''; S = s; job = s.job; queue = s.queue; follow(); draw(); if (was && !S.gate.hidden) return toast(`That's ${S.gate.need}. Here are Claude's themes too.`); const q = waitsHere(what === 'theme' ? 'gather' : 'steer'); toast(q ? `Added. ${waitingWords(q)}` : 'Added. Claude is looking now.'); };
-  const ask = async () => { const was = S.gate.hidden; added('direction', was, await post('direction', { text: box.value })); };
-  /** A theme gets a title of its own, because what you say about it is often long. Something short can be the title as it is. */
-  const add = () => {
-    const text = box.value.trim(), short = text.length <= 30 && !/[\n.!?]./.test(text) ? text.replace(/[.:;,!?\s]+$/, '') : '', was = S.gate.hidden;
-    if (!text) { toast('Write a few words first.'); return box.focus(); }
-    askTitle({ head: 'What do you call it?', words: text, value: short && short[0].toUpperCase() + short.slice(1), say: 'Two or three words will do. Claude still goes by everything you wrote.', label: 'Find photos', back: '#idea', save: (title) => post('theme', { text, title }), then: (s) => added('theme', was, s) });
-  };
+    onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send('theme'); } } });
+  const send = async (what) => { const was = S.gate.hidden, s = await post(what, { text: box.value }); if (!s) return; idea = ''; S = s; job = s.job; queue = s.queue; follow(); draw(); if (was && !S.gate.hidden) return toast(`That's ${S.gate.need}. Here are Claude's themes too.`); const q = waitsHere(what === 'theme' ? 'gather' : 'steer'); toast(q ? `Added. ${waitingWords(q)}` : 'Added. Claude is looking now.'); };
   return h('section', { className: `idea ${under ? 'later' : ''}` }, h('h1', { id: 'idea-label' }, 'Got an idea?'),
     h('p', { className: 'quiet' }, 'A subject, a colour, a mood, a place.'), box,
-    h('div', { className: 'row' }, h('button', { className: 'main', onclick: add }, 'Find photos for this'), !S.gate.hidden && h('button', { onclick: ask }, 'Ask Claude for themes like this')),
-    h('p', { className: 'small quiet' }, !S.gate.hidden ? '"Find photos" keeps your words. "Ask Claude" suggests up to three new themes.' : 'Claude keeps your words and finds photos to match. You choose from them.'));
+    h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => send('theme') }, 'Find photos for this'), !S.gate.hidden && h('button', { onclick: () => send('direction') }, 'Ask Claude for themes like this')),
+    h('p', { className: 'small quiet' }, !S.gate.hidden ? '"Find photos" keeps your words and gives them a short title. "Ask Claude" suggests up to three new themes.' : 'Claude keeps your words, gives them a short title and finds photos to match. You choose from them.'));
 }
-/** Asks for a title, over the page, so nothing being drawn again below can take it away while you type. */
-function askTitle({ head, words, value, say, label, back, save, then }) {
-  const box = $('naming'), title = h('input', { type: 'text', id: 'title', value, maxLength: 60, required: true, autocomplete: 'off', placeholder: 'For example: Quiet corners', 'aria-labelledby': 'naminghead', 'aria-describedby': 'namingsay' }), go = h('button', { className: 'main' }, label);
+/** Another title for a theme you wrote. Nothing else about it changes. It is asked over the page, so nothing being drawn again below can take it away while you type. */
+function rename(p) {
+  const box = $('naming'), title = h('input', { type: 'text', id: 'title', value: p.title, maxLength: 60, required: true, autocomplete: 'off', 'aria-labelledby': 'naminghead', 'aria-describedby': 'namingsay' }), go = h('button', { className: 'main' }, 'Save');
   const done = async (e) => {
     e.preventDefault(); title.value = title.value.trim(); if (!title.reportValidity() || go.disabled) return;
-    go.disabled = true; const s = await save(title.value); go.disabled = false;
-    if (s) { box.close(); then(s); }
+    go.disabled = true; const s = await retitle(p, title.value); go.disabled = false;
+    if (!s) return;
+    const was = p.title, now = titled(s, p); box.close(); redraw(s);
+    if (now !== was) toast(`Now called ${now}.`, () => retitle(p, was).then((x) => x && redraw(x)));
   };
-  box.replaceChildren(h('form', { onsubmit: done }, h('h1', { id: 'naminghead' }, head), h('blockquote', { className: 'quiet' }, words), title, h('p', { className: 'small quiet', id: 'namingsay' }, say), h('div', { className: 'acts' }, h('button', { type: 'button', onclick: () => box.close() }, 'Cancel'), go)));
-  box.onclose = () => { document.body.append($('toast')); document.querySelector(back)?.focus({ preventScroll: true }); };
+  box.replaceChildren(h('form', { onsubmit: done }, h('h1', { id: 'naminghead' }, 'Rename your theme'), h('blockquote', { className: 'quiet' }, p.detail.same), title, h('p', { className: 'small quiet', id: 'namingsay' }, 'Only the title changes. Your photos and films stay as they are.'), h('div', { className: 'acts' }, h('button', { type: 'button', onclick: () => box.close() }, 'Cancel'), go)));
+  box.onclose = () => { document.body.append($('toast')); document.querySelector(`[data-rename="${p.id}"]`)?.focus({ preventScroll: true }); };
   box.showModal(); title.focus(); title.select();
 }
 $('naming').addEventListener('keydown', (e) => e.stopPropagation()); // a digit or a space in a title is not a shortcut of the page below
-/** Another title for a theme you wrote. Nothing else about it changes. */
-const renameButton = (p) => p.own && !S.done.finish && h('button', { className: 'plain small rename', 'data-rename': p.id, 'aria-label': `Rename ${p.title}`, onclick: () => askTitle({ head: 'Rename your theme', words: p.detail.same, value: p.title, say: 'Only the title changes. Your photos and films stay as they are.', label: 'Save', back: `[data-rename="${p.id}"]`, save: (title) => retitle(p, title), then: (s) => { const was = p.title, now = titled(s, p); redraw(s); if (now !== was) toast(`Now called ${now}.`, () => retitle(p, was).then((x) => x && redraw(x))); } }) }, 'Rename');
+const renameButton = (p) => p.own && !S.done.finish && h('button', { className: 'plain small rename', 'data-rename': p.id, 'aria-label': `Rename ${p.title}`, onclick: () => rename(p) }, 'Rename');
 const retitle = (p, title) => post('theme-title', { proposal: p.id, title }), titled = (s, p) => s.picker.proposals.find((x) => x.id === p.id).title;
 const redraw = (s) => { S = s; job = s.job; filming = s.filming; queue = s.queue; copy = s.copy; follow(); draw(); };
 /** A short theme is its own title, so it isn't shown twice. */
