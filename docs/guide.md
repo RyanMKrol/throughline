@@ -78,23 +78,23 @@ When you press "Done, go to the albums", you go through the albums one by one. Y
 
 ### 6. Shows everything that could fit
 
-Each album starts as a wall of large photos, closest fits first, with nothing chosen.
+Each album starts with one question: portrait or landscape? Instagram gives every photo in a post one shape. You can change it later, or press "Show me the photos first", and then the tool asks again before it shows you films.
+
+After that comes a wall of large photos, closest fits first, with nothing chosen.
 
 Looking for something you know you took? Press "Time taken" and the photos go in the order you took them. The looser fits and the rest of the trip, folded away below, follow the same order. "Best fit" puts the closest fits first again. The page remembers which one you used last.
 
 A small star marks up to 12 standouts: the examples Claude built the theme from, and very close fits it expects you to like, each of a different scene. It's only a hint, and you can turn it off.
 
-Choose every photo you might want: you narrow them down next. A photo can be in as many albums as you like.
+Press a photo to circle it. Choose every one you might want, and they gather in the tray along the bottom: you narrow them down next. A photo can be in as many albums as you like.
 
-You also say whether the album is portrait or landscape, because Instagram gives every photo in a post one shape. You can do that whenever you like while you choose, and the tool asks before it shows you films if you haven't. A portrait album (3:4) can use wide photos too.
-
-Photos show whole until you choose them. Then what the crop cuts off is dimmed, and you drag the bright part to where you want it. A landscape album (3:2) shows only wide photos, with upright ones folded away. Everything after this shows the photos with your crops.
+Photos show whole until you choose them. Then what the crop cuts off is dimmed, and you drag the bright part to where you want it. A portrait album (3:4) can use wide photos too. A landscape album (3:2) shows only wide photos, with upright ones folded away. Everything after this shows the photos with your crops.
 
 ### 7. Helps you narrow each album down
 
 You see only the photos you chose, with how many there are and how many you aim for. The aim starts at 10, and your last one is used for the next album.
 
-Press a photo to cut it. Cut photos stay in a list below, so you can bring any of them back.
+Press a photo to cut it. Cut photos stay on the cutting room floor at the bottom of the page, so you can bring any of them back.
 
 The aim is a guide: you can stop below it, or keep more after a quick "Are you sure?". That also tells you when there are more than the 20 photos an Instagram post holds.
 
@@ -120,7 +120,7 @@ It suggests three that differ in light and colour, and you can choose others.
 
 Albums can queue, so you can leave several to be made one after another. Open "All jobs" to move them up or down, or press "Make now" there to put one ahead of whatever is being made: that pauses, keeps its pictures, and carries on afterwards.
 
-Films of one kind are in a new order each time you open the page, so none of them gains from always being first. Shortlist the ones you like, and press the space bar to see the photos without their films. This step is optional.
+Films of one kind are in a new order each time you open the page, so none of them gains from always being first. Shortlist the ones you like: they get a red circle, and a place in the tray along the bottom. Press the space bar to see the photos without their films. This step is optional.
 
 ### 10. Shows the whole album in film
 
@@ -137,6 +137,8 @@ The whole album has a row for each film, from left to right, and pictures appear
 Take off the ones you rule out. They are set aside at the bottom of the page with the pictures they have, so you can bring one back at any time, also after the album is finalized. Compare the rest and pick the winner. You can also swipe through the album as a post and change the film with a key.
 
 These are previews to choose by, not finished photos.
+
+Press "Finalize album" once it has its film. The finished album gets a page to itself, with the way on to the next one, or to the last look when every album is done.
 
 ### 11. Takes one last look
 
