@@ -76,6 +76,8 @@ When you press "Done, go to the albums", you go through the albums one by one. Y
 
 Each album starts as a wall of large photos, closest fits first, with nothing chosen.
 
+Looking for something you know you took? Press "Time taken" and the photos go in the order you took them. The looser fits and the rest of the trip, folded away below, follow the same order. "Best fit" puts the closest fits first again. The page remembers which one you used last.
+
 A small star marks up to 12 standouts: the examples Claude built the theme from, and very close fits it expects you to like, each of a different scene. It's only a hint, and you can turn it off.
 
 Choose every photo you might want: you narrow them down next. A photo can be in as many albums as you like.
