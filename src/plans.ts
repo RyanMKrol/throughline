@@ -12,12 +12,13 @@ import { planFilms, toMake } from './stages/films.ts';
 import { scan } from './stages/prepare.ts';
 import { isSetUp } from './previews.ts';
 import { readyOrder, readySecs } from './ready.ts';
+import { reviewProblem } from './review.ts';
 import { adviseDue } from './tips.ts';
 import { placeGroups } from './stages/suggest.ts';
 
 /** What each step would do, in words. Terminal and the pages show the same plan before anything runs. */
 export interface Plan { lines: string[]; problem?: string }
-export const STEPS = ['prepare', 'look', 'suggest', 'gather', 'steer', 'advise', 'films', 'ready', 'export', 'finish', 'reset'] as const;
+export const STEPS = ['prepare', 'look', 'suggest', 'gather', 'steer', 'advise', 'review', 'films', 'ready', 'export', 'finish', 'reset'] as const;
 export type Step = (typeof STEPS)[number];
 
 export const n = (x: number, one: string, many = `${one}s`) => `${x.toLocaleString('en-GB')} ${x === 1 ? one : many}`;
@@ -71,6 +72,11 @@ export function planSteer(db: Db, r: Run): Plan {
 export function planAdvise(db: Db, r: Run): Plan {
   const left = adviseDue(db, r);
   return { lines: left.length ? [`Would show Claude the film previews of ${left.map((a) => a.title).join(', ')}, with small copies of the photos in ${left.length === 1 ? 'it' : 'them'}, and ask which films you shouldn't miss. ${n(left.length, 'call')}, on your plan.`] : [], problem: left.length ? undefined : 'No album is waiting for this. It needs to be narrowed down, with its film previews made and no film chosen yet.' };
+}
+
+export function planReview(db: Db, r: Run): Plan & { calls: number } {
+  const albums = (db.prepare('SELECT p.title FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? AND a.final = 1 ORDER BY a.id').all(r.id) as { title: string }[]).map((a) => a.title), calls = albums.length * 2 + 1;
+  return { calls, lines: [`Would show Claude ${n(albums.length, 'finalized album')} (${albums.join(', ')}) as you would post them, with the photos you left out, and ask what it would still change. ${n(calls, 'call')}, on your plan.`, 'It only suggests. Your albums stay as they are.'], problem: reviewProblem(db, r) };
 }
 
 export async function planFilmPreviews(db: Db, r: Run, proposal: number, only?: string[]): Promise<Plan> {

@@ -1,0 +1,113 @@
+import { createHash } from 'node:crypto';
+import { config } from './config.ts';
+import { stagesDone, type Db, type Run, type Shot } from './db.ts';
+import { shortlisted } from './ideas.ts';
+import type { pickerState } from './picker.ts';
+import { readOutings } from './places.ts';
+import { lookNamed, untried } from './previews.ts';
+import { Refused } from './refused.ts';
+
+// The last look: Claude goes over every finalized album, with the photos left out beside it, and then over all of them as a grid. It only ever suggests.
+
+/** One change to one album. shot is the photo it is about: the one to bring in, to cut, or to put first. out is the one it takes the place of. */
+export interface Idea { what: 'add' | 'swap' | 'cut' | 'cover'; shot: number; out?: number; why: string }
+export interface Review {
+  say: string;
+  /** Albums by their theme's number, in the order to post them. */
+  order: number[];
+  albums: { album: number; say: string; ideas: Idea[] }[];
+  /** How albums sit together. */
+  notes: { what: 'film' | 'photos' | 'mix'; albums: number[]; why: string }[];
+  /** Albums that could still be made from the photos in none. theme says it in words, to ask Claude for more like it. */
+}
+interface Row { seen: string; result: string; off: string; done: number }
+type Theme = ReturnType<typeof pickerState>['proposals'][number];
+
+const rowOf = (db: Db, run: number) => db.prepare('SELECT seen, result, off, done FROM review WHERE run_id = ?').get(run) as Row | undefined;
+const finals = (db: Db, run: number) => db.prepare('SELECT a.id, a.proposal_id p, a.film, a.shape, a.final FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? ORDER BY a.id').all(run) as { id: number; p: number; film: string; shape: string; final: number }[];
+const shotsIn = (db: Db, album: number) => (db.prepare('SELECT shot_id id FROM album_shot WHERE album_id = ? ORDER BY position').all(album) as { id: number }[]).map((r) => r.id);
+
+/** How every finalized album stands, and your marks (under 0), so that a change since the last look shows. */
+export function standingNow(db: Db, run: number): Record<string, string> {
+  const short = (x: unknown) => createHash('sha256').update(JSON.stringify(x)).digest('hex').slice(0, 12);
+  const marks = db.prepare('SELECT t.shot_id, t.mark FROM taste t JOIN run_shot r ON r.shot_id = t.shot_id WHERE r.run_id = ? AND t.mark IS NOT NULL ORDER BY t.shot_id').all(run);
+  return Object.fromEntries([[0, short(marks)], ...finals(db, run).filter((a) => a.final).map((a) => {
+    const crops = db.prepare('SELECT c.shot_id, c.at FROM album_crop c JOIN album_shot x ON x.album_id = c.album_id AND x.shot_id = c.shot_id WHERE c.album_id = ? ORDER BY c.shot_id').all(a.id);
+    return [a.p, short([shotsIn(db, a.id), a.film, a.shape, crops])];
+  })]);
+}
+const changed = (db: Db, run: number, row: Row) => JSON.stringify(standingNow(db, run)) !== row.seen;
+
+/** Why Claude can't have its last look now, or nothing when it can. */
+export function reviewProblem(db: Db, run: Run): string | undefined {
+  if (stagesDone(run).finish) return 'This trip is finished, so its albums stay as they are.';
+  if (!finals(db, run.id).some((a) => a.final)) return 'Finalize an album first.';
+  const row = rowOf(db, run.id);
+  return row && !changed(db, run.id, row) ? 'Claude has had its last look, and nothing has changed since.' : undefined;
+}
+
+/**
+ * Whether Claude can have its last look by itself: once a trip, when every album is finalized and all its photos are there in its film.
+ * After that it is up to you, because each change would start it again.
+ */
+export function reviewDue(db: Db, run: Run): boolean {
+  if (stagesDone(run).finish || rowOf(db, run.id) || !shortlisted(db, run.id)) return false;
+  const all = finals(db, run.id);
+  return all.length > 0 && all.every((a) => { const look = lookNamed(db, a.film); return !!a.final && !(look && untried(db, shotsIn(db, a.id), [look.id])); });
+}
+
+export function saveReview(db: Db, run: number, seen: Record<string, string>, result: Review): void {
+  db.prepare('INSERT INTO review (run_id, seen, result) VALUES (?,?,?) ON CONFLICT(run_id) DO UPDATE SET seen = excluded.seen, result = excluded.result, done = 0').run(run, JSON.stringify(seen), JSON.stringify(result));
+}
+
+const ideaKey = (album: number, i: Idea) => [i.what, album, i.shot, ...(i.out ? [i.out] : [])].join(':');
+/** What you said no to. It stays away, also after another look. */
+export const turnedDown = (db: Db, run: number): string[] => JSON.parse(rowOf(db, run)?.off ?? '[]') as string[];
+export function turnDown(db: Db, run: number, key: string, back: boolean): void {
+  if (!rowOf(db, run)) throw new Refused('Claude has not looked at these albums yet.');
+  const off = turnedDown(db, run).filter((k) => k !== key); if (!back) off.push(key.slice(0, 400));
+  db.prepare('UPDATE review SET off = ? WHERE run_id = ?').run(JSON.stringify(off), run);
+}
+/** You are done with it, so uploading comes next. */
+export const closeReview = (db: Db, run: number): void => { db.prepare('UPDATE review SET done = 1 WHERE run_id = ?').run(run); };
+
+/** Where an idea stands, worked out from the album as it is now: taken up already, still open, or null when it makes no sense any more. */
+function ideaState(i: Idea, shots: number[]): 'open' | 'taken' | null {
+  const has = shots.includes(i.shot);
+  switch (i.what) {
+    case 'add': return has ? 'taken' : 'open';
+    case 'cut': return has ? 'open' : 'taken';
+    case 'cover': return !has ? null : shots[0] === i.shot ? 'taken' : 'open';
+    case 'swap': return has ? 'taken' : shots.includes(i.out!) ? 'open' : null;
+  }
+}
+
+/** What the pages show of the last look. */
+export function reviewState(db: Db, run: Run, themes: Theme[]) {
+  const row = rowOf(db, run.id), final = themes.filter((p) => p.album?.final).length, by = new Map(themes.filter((p) => p.album?.shots.length).map((p) => [p.id, p.album!]));
+  if (!row) return { result: null, final, open: 0, changed: false, done: false };
+  const r = JSON.parse(row.result) as Review, off = new Set(JSON.parse(row.off) as string[]);
+  const albums = r.albums.filter((a) => by.has(a.album)).map((a) => ({ ...a, ideas: a.ideas.flatMap((i) => {
+    const key = ideaKey(a.album, i), state = ideaState(i, by.get(a.album)!.shots); return state && !off.has(key) ? [{ ...i, key, state }] : [];
+  }) }));
+  return { result: { say: r.say, order: r.order.filter((id) => by.has(id)), albums, notes: r.notes.filter((x) => x.albums.every((id) => by.has(id))) }, final, open: albums.reduce((n, a) => n + a.ideas.filter((i) => i.state === 'open').length, 0), changed: changed(db, run.id, row), done: !!row.done };
+}
+export type ReviewState = ReturnType<typeof reviewState>;
+
+/** Which place every photo was taken at. Going back to one is the same place. */
+export const placesOf = (db: Db, run: number): Map<number, string> => new Map(readOutings(db, run).flatMap((o) => o.shots.map((s) => [s, o.name] as const)));
+
+/** Photos that could still go in an album: not in it, not marked no, nothing that failed, and the right way round. */
+export const leftOut = (shots: Shot[], chosen: number[], shape: string): Shot[] => shots.filter((s) => !chosen.includes(s.id) && s.mark !== 'no' && !s.note?.clear_failure && (shape !== 'landscape' || s.width > s.height));
+
+/**
+ * The photos left out of an album that Claude always gets to see beside it: first the best fits from every place that isn't in the album,
+ * so a stop you forgot turns up, then the ones you marked yes, and then the closest fits from anywhere. More of a scene it has is there only when you marked it yes,
+ * as it could be the better one of the two.
+ * fits is every photo that fits the theme, best first.
+ */
+export function beside(chosen: Shot[], fits: Shot[], place: Map<number, string>, most: number = config.review.beside): Shot[] {
+  const here = new Set(chosen.map((s) => place.get(s.id))), scenes = new Set(chosen.map((s) => s.scene).filter(Boolean)), per = new Map<string, number>();
+  const away = fits.filter((s) => { const p = place.get(s.id); if (!p || here.has(p)) return false; const n = per.get(p) ?? 0; per.set(p, n + 1); return n < config.review.perPlace; });
+  return [...new Set([...away, ...fits.filter((s) => s.mark === 'yes'), ...fits.filter((s) => !s.scene || !scenes.has(s.scene))])].slice(0, most);
+}

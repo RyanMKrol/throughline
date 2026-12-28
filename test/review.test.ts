@@ -1,0 +1,117 @@
+import { home, photo, reply } from './helpers.ts';
+import assert from 'node:assert/strict';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { dirname, join } from 'node:path';
+import { after, test } from 'node:test';
+import sharp from 'sharp';
+process.env.ALBUMS_PACK_FOLDERS = join(home, 'no pack'); process.env.ALBUMS_LIGHTROOM = join(home, 'lightroom');
+const { Claude } = await import('../src/claude.ts');
+const { paths } = await import('../src/config.ts');
+const { finishStage, getRun, openDb, runShots } = await import('../src/db.ts');
+const { codeFor } = await import('../src/images.ts');
+const { Jobs } = await import('../src/jobs.ts');
+const { Log } = await import('../src/log.ts');
+const { act, pickerState, rev } = await import('../src/picker.ts');
+const { planReview } = await import('../src/plans.ts');
+const { filmPath } = await import('../src/previews.ts');
+const { beside, leftOut, reviewDue, reviewState, turnDown } = await import('../src/review.ts');
+const { serve } = await import('../src/server.ts');
+const { prepare } = await import('../src/stages/prepare.ts');
+const { review } = await import('../src/stages/review.ts');
+
+// Eight photos at four places, two an outing, and two albums. The third place is in neither.
+const db = openDb(), log = new Log('test', true), folder = join(home, 'photos'); mkdirSync(folder);
+for (let i = 0; i < 8; i++) await photo(join(folder, `F${i}.jpg`), { seed: 40 + i * 9, minute: Math.floor(i / 2) * 300 + (i % 2) * 5 });
+const run = await prepare(db, log, folder, 'A trip'), ids = runShots(db, run).map((s) => s.id), trip = () => getRun(db, String(run));
+db.prepare("INSERT INTO look (id, name, grp, position) VALUES ('L', 'Made-up film', 'RNI Test', 0)").run();
+(db.prepare('SELECT start_shot s FROM outing WHERE run_id = ? ORDER BY start_shot').all(run) as { s: number }[]).forEach((o, i) => db.prepare('UPDATE outing SET name = ?, confirmed = 1 WHERE start_shot = ?').run(`Stop ${i + 1}, Farhaven`, o.s));
+ids.forEach((id, i) => db.prepare('UPDATE shot SET note = ?, scene = ? WHERE id = ?').run(JSON.stringify({ subject: `Roof ${i}`, description: 'Tiles.', light: 'soft', clear_failure: false }), `scene ${i}`, id));
+const make = (title: string, mine: number[]) => {
+  const p = Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?, ?, 'subject', 1, 0, ?)").run(run, title, JSON.stringify({ same: 'Stacked roofs', films: [] })).lastInsertRowid); db.prepare('INSERT INTO gathered (proposal_id) VALUES (?)').run(p);
+  ids.forEach((s, i) => db.prepare('INSERT INTO fit VALUES (?,?,?)').run(p, s, 9 - (i % 3)));
+  act(db, { do: 'pick', proposal: p }, rev(db)); const album = pickerState(db, run).proposals.find((x) => x.id === p)!.album!.id;
+  for (const s of mine) act(db, { do: 'add', album, shot: ids[s] }, rev(db));
+  act(db, { do: 'shape', album, shape: 'landscape' }, rev(db)); act(db, { do: 'narrowed', album }, rev(db)); act(db, { do: 'film', album, film: 'Made-up film' }, rev(db)); return { p, album };
+};
+const a = make('Roofs', [0, 1, 2]), b = make('Doors', [6, 7]), of = (x: { p: number }) => pickerState(db, run).proposals.find((p) => p.id === x.p)!.album!, now = () => reviewState(db, trip(), pickerState(db, run).proposals);
+const final = (x: { album: number }, on = true) => act(db, { do: 'final', album: x.album, on }, rev(db)), code = (i: number) => codeFor(ids[i]);
+const film = async (i: number) => { const { lead } = runShots(db, run)[i]; mkdirSync(dirname(filmPath(lead, 'L')), { recursive: true }); writeFileSync(filmPath(lead, 'L'), await sharp({ create: { width: 90, height: 60, channels: 3, background: '#a63' } }).jpeg().toBuffer()); db.prepare("INSERT OR IGNORE INTO film_render (photo_id, look_id, problem) VALUES (?, 'L', '')").run(lead); };
+
+/** Stands in for Claude. It reads the codes off the files, as the real one does off the pictures. */
+let asked: { name: string; text: string; codes: string[] }[] = [];
+const pretend = (over: Record<string, unknown> = {}) => new Claude(log, async (args, message) => {
+  const c = JSON.parse(message).message.content, text: string = c[0].text, schema = JSON.parse(args[args.indexOf('--json-schema') + 1]).properties, files = new Map(readdirSync(paths.copies()).map((f) => [readFileSync(join(paths.copies(), f)).toString('base64'), f.match(/-([A-Z]{3})(-|\.)/)?.[1] ?? '?']));
+  const codes = c.slice(1).map((x: any) => files.get(x.source.data)), name = schema.see ? 'scout' : schema.ideas ? 'album' : 'together', roofs = text.includes('"Roofs"'); asked.push({ name, text, codes });
+  const all: Record<string, unknown> = { scout: { see: roofs ? [code(6)] : [] },
+    album: roofs ? { say: `Calm, and ${code(0)} opens it well.`, ideas: [{ what: 'add', photo: code(4), instead_of: '', worth: 9, why: 'Stop 3 has a roof too' }, { what: 'swap', photo: code(6), instead_of: code(1), worth: 8, why: 'Stronger  shape' }, { what: 'cut', photo: code(2), instead_of: '', worth: 5, why: 'A bit soft' }] } : { say: 'Good to go.', ideas: [] },
+    together: { say: 'Warm.', order: [b.p], covers: [{ album: a.p, number: 3, worth: 8, why: 'Reads small' }, { album: b.p, number: 1, worth: 9, why: 'It is the cover' }], notes: [{ what: 'film', albums: [a.p, b.p], worth: 8, why: 'One warm, one cold' }, { what: 'mix', albums: [a.p], worth: 3, why: 'x' }], adds: [{ album: b.p, photo: code(5), worth: 8, why: 'No other door like it' }, { album: a.p, photo: code(4), worth: 8, why: 'Said already' }, { album: a.p, photo: code(0), worth: 9, why: 'It is in there' }, { album: b.p, photo: code(3), worth: 5, why: 'A bit more' }] } };
+  return { stdout: reply({ codes_seen: codes, ...(over[name] ?? all[name]) as object }), stderr: '', code: 0 };
+});
+
+test('what is held next to an album: places it does not have come first, then other scenes', () => {
+  const s = (id: number, scene: string, more = {}) => ({ id, scene, mark: null, note: null, width: 3, height: 2, ...more }) as any;
+  const all = [s(1, 'a'), s(2, 'a'), s(3, 'b'), s(4, 'c'), s(5, 'd'), s(6, 'e'), s(7, 'f'), s(8, 'g', { mark: 'no' }), s(9, 'h', { width: 2, height: 3 }), s(10, 'i', { note: { clear_failure: true } })];
+  assert.deepEqual(leftOut(all, [1], 'landscape').map((x) => x.id), [2, 3, 4, 5, 6, 7]); assert.ok(leftOut(all, [1], 'portrait').some((x) => x.id === 9));
+  const place = new Map([[1, 'Here'], [2, 'Here'], [3, 'Here'], [4, 'There'], [5, 'There'], [6, 'There'], [7, 'There']]);
+  assert.deepEqual(beside([all[0]], all.slice(1, 7), place).map((x) => x.id), [4, 5, 6, 3, 7]); // three from the place it lacks, then the best of the rest, and no more of a scene it has
+  assert.deepEqual(beside([all[0]], [s(2, 'a', { mark: 'yes' }), ...all.slice(2, 7)], place).map((x) => x.id), [4, 5, 6, 2, 3, 7]); // one you marked yes could be better than the one you have
+  assert.deepEqual(beside([all[0]], all.slice(1, 7), place, 2).map((x) => x.id), [4, 5]);
+});
+
+test('it starts by itself once every album is finalized and in its film, once a trip', async () => {
+  assert.match(planReview(db, trip()).problem!, /Finalize an album first/); final(a); assert.equal(planReview(db, trip()).problem, undefined); assert.equal(reviewDue(db, trip()), false);
+  final(b); assert.equal(reviewDue(db, trip()), false); finishStage(db, run, 'suggest'); await new Promise((r) => setTimeout(r, 5)); finishStage(db, run, 'themes'); assert.equal(reviewDue(db, trip()), false); // its film pictures aren't there yet
+  for (const i of [0, 1, 2, 6, 7]) await film(i); assert.equal(reviewDue(db, trip()), true); assert.equal(planReview(db, trip()).calls, 5);
+});
+
+test('Claude reads about every photo, sees the ones that count, and only suggests', async () => {
+  const was = JSON.stringify([of(a).shots, of(b).shots, rev(db)]); await review(db, log, pretend(), run);
+  const [scout, album] = ['scout', 'album'].map((n) => asked.find((x) => x.name === n && x.text.includes('The album: "Roofs"'))!), together = asked.find((x) => x.name === 'together')!; assert.equal(asked.length, 5);
+  assert.deepEqual(scout.codes, [0, 1, 2].map(code)); for (let i = 0; i < 8; i++) assert.match(scout.text, new RegExp(`${code(i)}: Roof ${i}`)); assert.match(scout.text, /Stop 3, Farhaven \(0\)/);
+  assert.deepEqual(album.codes.slice(0, 3), [0, 1, 2].map(code)); assert.ok([4, 5, 6].map(code).every((c) => album.codes.includes(c))); // the place it lacks, and what Claude asked for
+  assert.equal(together.codes.length, 2); for (const { text } of asked) assert.doesNotMatch(text, /F\d\.jpg|2020|\d\d:\d\d/); // no file names, dates or times
+  assert.doesNotMatch(album.text, /other album|already in/i); // nothing about photos in more than one
+  assert.equal(JSON.stringify([of(a).shots, of(b).shots, rev(db)]), was); assert.deepEqual(readdirSync(paths.copies()).filter((f) => f.startsWith('strip-last-')), []);
+  const s = now(), roofs = s.result!.albums.find((x) => x.album === a.p)!; assert.deepEqual(s.result!.order, [b.p, a.p]); assert.equal(roofs.say, 'Calm, and Roof 0 opens it well.'); // a code never reaches the page
+  assert.deepEqual(roofs.ideas.map((i) => [i.what, i.shot, i.out, i.why]), [['add', ids[4], undefined, 'Stop 3 has a roof too'], ['swap', ids[6], ids[1], 'Stronger shape'], ['cover', ids[2], undefined, 'Reads small']]); // the small gain is left out
+  assert.deepEqual(s.result!.albums.find((x) => x.album === b.p)!.ideas.map((i) => [i.what, i.shot]), [['add', ids[5]]]); // a gap that shows only with all of them in view
+  assert.equal(s.result!.notes.length, 1); assert.equal(s.open, 4); assert.equal(s.changed, false);
+  assert.equal(reviewDue(db, trip()), false); assert.match(planReview(db, trip()).problem!, /nothing has changed/);
+});
+
+test('taking an idea or leaving it: one press, one undo, and a no is remembered', async () => {
+  const idea = (what: string) => now().result!.albums.filter((x) => x.album === a.p).flatMap((x) => x.ideas).find((i) => i.what === what);
+  const swap = idea('swap')!, was = of(a).shots; act(db, { do: 'swap', album: a.album, shot: swap.shot, out: swap.out! }, rev(db));
+  assert.deepEqual(of(a).shots, [ids[0], ids[6], ids[2]]); assert.ok(of(a).cut.includes(ids[1])); assert.equal(of(a).final, true); assert.equal(idea('swap')!.state, 'taken'); assert.equal(now().changed, true); assert.equal(planReview(db, trip()).problem, undefined); assert.equal(reviewDue(db, trip()), false);
+  assert.throws(() => act(db, { do: 'swap', album: a.album, shot: ids[6], out: ids[0] }, rev(db)), /already in/); assert.throws(() => act(db, { do: 'swap', album: a.album, shot: ids[4], out: ids[1] }, rev(db)), /not in this album/);
+  act(db, { do: 'undo' }, rev(db)); assert.deepEqual(of(a).shots, was); assert.deepEqual(of(a).cut, []); assert.equal(idea('swap')!.state, 'open'); assert.equal(now().changed, false);
+  act(db, { do: 'cut', album: a.album, shot: ids[1] }, rev(db)); assert.equal(idea('swap'), undefined); act(db, { do: 'undo' }, rev(db)); // the photo it was about left, so it makes no sense any more
+  db.prepare("INSERT INTO taste (shot_id, mark) VALUES (?, 'yes')").run(ids[4]); assert.equal(now().changed, true); db.exec('DELETE FROM taste'); assert.equal(now().changed, false); // marks count too
+  const { key } = idea('add')!; turnDown(db, run, key, false); assert.equal(idea('add'), undefined); turnDown(db, run, key, true); assert.ok(idea('add')); turnDown(db, run, key, false);
+  act(db, { do: 'crop', album: a.album, shot: ids[0], at: 0.2 }, rev(db)); act(db, { do: 'order', album: a.album, shots: [ids[2], ids[0], ids[1]] }, rev(db)); assert.equal(idea('cover')!.state, 'taken');
+  asked = []; await review(db, log, pretend(), run); assert.match(asked.find((x) => x.name === 'album' && x.text.includes('"Roofs"'))!.text, new RegExp(`said no to: add ${code(4)}\\.`)); assert.equal(idea('add'), undefined); assert.ok(!asked.some((x) => x.text.includes('The album: "Doors"'))); // an album that didn't change costs nothing
+});
+
+test('an answer about a photo that is not there is asked again, and nothing is saved from it', async () => {
+  const before = JSON.stringify(now().result); act(db, { do: 'order', album: a.album, shots: [ids[1], ids[0], ids[2]] }, rev(db));
+  await assert.rejects(review(db, log, pretend({ album: { say: 'x', ideas: [{ what: 'add', photo: code(0), instead_of: '', worth: 9, why: 'x' }] } }), run), /isn't there to add/); assert.equal(now().result!.say, JSON.parse(before).say); assert.deepEqual(readdirSync(paths.copies()).filter((f) => f.startsWith('strip-last-')), []);
+});
+
+class Pretend extends Jobs {
+  on = false; started: any[] = [];
+  get busy() { return this.on; }
+  start(what: any) { assert.ok(!this.on); this.on = true; this.started.push(what); this.last = this.current; return this.current = { ...what, folder: null, state: 'running', stage: 'x', done: 0, total: 0, started: `${this.started.length}`, error: '', logs: '' }; }
+  stop() { this.end('interrupted'); }
+  end(state: any) { Object.assign(this.current!, { state }); this.on = false; this.onEnd(this.current!); }
+}
+test('the pages: it runs in the background, a stop leaves it alone, and pressing the button starts it again', async () => {
+  db.exec('DELETE FROM review'); db.prepare("UPDATE run SET stages = json_set(stages, '$.suggest', json('{\"at\":\"2000\"}'))").run(); // no first search for themes to start as well
+  const jobs = new Pretend(log), server = await serve(db, log, 0, jobs, undefined, new Pretend(log), new Pretend(log)), at = `http://127.0.0.1:${(server.address() as AddressInfo).port}`; after(() => { server.closeAllConnections(); server.close(); });
+  const post = async (what: string, body: object = {}) => { const r = await fetch(`${at}/api/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trip: run, ...body }) }); return { ok: r.ok, ...await r.json() as any }; }, settle = () => new Promise((r) => setTimeout(r, 60));
+  for (let i = 0; i < 40 && !jobs.started.length; i++) await settle(); assert.deepEqual([jobs.started[0].step, jobs.started[0].early], ['review', true]);
+  await post('stop', {}); await settle(); assert.equal(jobs.started.length, 1);
+  assert.equal((await post('run', { step: 'review' })).ok, true); await settle(); assert.deepEqual([jobs.started.length, jobs.started[1].step, !!jobs.started[1].early], [2, 'review', false]); assert.equal((await post('run', { step: 'review' })).ok, true); assert.equal(jobs.started.length, 2);
+  await review(db, log, pretend(), run); jobs.end('done'); await settle(); assert.equal(jobs.started.length, 2); assert.equal((await post('run', { step: 'review' })).ok, false);
+  const s = await post('review', { off: 'nothing:1' }); assert.equal(s.review.done, false); assert.equal((await post('review', { done: true })).review.done, true);
+});
