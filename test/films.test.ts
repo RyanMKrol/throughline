@@ -123,6 +123,9 @@ test('films: the whole album in the films you are considering, a few photos at a
   assert.deepEqual(readdirSync(join(config.lightroom.folder, 'photos')), []);
   const last = chosen()[4]; act(db, { do: 'remove', album, shot: last }, rev(db)); assert.equal(whole().photos.length, 4); act(db, { do: 'add', album, shot: last }, rev(db)); assert.equal(toMake(await planFilms(db, run, proposal, [A, C])), 0);
   assert.match((await planFilms(db, run, proposal, ['gone'])).problem!, /no longer in your pack/); assert.match((await planFilms(db, run, proposal, [])).problem!, /Shortlist some films/);
+  // Photos the last look brings up needn't be in the album. The album's own are left alone.
+  act(db, { do: 'remove', album, shot: last }, rev(db)); const out = runShots(db, run).find((x) => x.id === last)!, one = () => planFilms(db, run, proposal, [A], true, [out.id]); assert.deepEqual((await one()).photos.map((p) => p.photo), [out.lead]); db.prepare('DELETE FROM film_render WHERE photo_id = ?').run(out.lead);
+  await films(db, log, run, proposal, lightroom(), [A], true, [out.id]); assert.ok(existsSync(filmPath(out.lead, A))); assert.equal(toMake(await one()), 0); assert.ok(!chosen().includes(out.id)); act(db, { do: 'add', album, shot: last }, rev(db));
   keepFilm(db, proposal, A, false); act(db, { do: 'film', album, film: '' }, rev(db));
 });
 

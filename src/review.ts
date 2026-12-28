@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { config } from './config.ts';
-import { stagesDone, type Db, type Run, type Shot } from './db.ts';
+import { finishStage, stagesDone, type Db, type Run, type Shot } from './db.ts';
 import { shortlisted } from './ideas.ts';
 import type { pickerState } from './picker.ts';
 import { readOutings } from './places.ts';
-import { lookNamed, untried } from './previews.ts';
+import { filmed, lookNamed, untried } from './previews.ts';
 import { Refused } from './refused.ts';
 
 // The last look: Claude goes over every finalized album, with the photos left out beside it, and then over all of them as a grid. It only ever suggests.
@@ -51,13 +51,45 @@ export function reviewProblem(db: Db, run: Run): string | undefined {
  * After that it is up to you, because each change would start it again.
  */
 export function reviewDue(db: Db, run: Run): boolean {
-  if (stagesDone(run).finish || rowOf(db, run.id) || !shortlisted(db, run.id)) return false;
+  if (stagesDone(run).finish || trying(run) || rowOf(db, run.id) || !shortlisted(db, run.id)) return false;
   const all = finals(db, run.id);
   return all.length > 0 && all.every((a) => { const look = lookNamed(db, a.film); return !!a.final && !(look && untried(db, shotsIn(db, a.id), [look.id])); });
 }
 
 export function saveReview(db: Db, run: number, seen: Record<string, string>, result: Review): void {
-  db.prepare('INSERT INTO review (run_id, seen, result) VALUES (?,?,?) ON CONFLICT(run_id) DO UPDATE SET seen = excluded.seen, result = excluded.result, done = 0').run(run, JSON.stringify(seen), JSON.stringify(result));
+  db.prepare('INSERT INTO review (run_id, seen, result) VALUES (?,?,?) ON CONFLICT(run_id) DO UPDATE SET seen = excluded.seen, result = excluded.result, done = 0').run(run, JSON.stringify(seen), JSON.stringify(result)); setTrying(db, run, null);
+}
+
+/** Photos Lightroom puts in the film of an album they aren't in. */
+export interface FilmWant { album: number; look: string; shots: number[] }
+/**
+ * A last look under way, waiting for Lightroom: Claude judges a photo only once it has it in the album's film. The step ends there, so Claude's lane is free
+ * meanwhile, and starts again once the pictures are there. Its finished calls are kept, so it carries on where it was.
+ * early says that nobody asked for it, and go that it should carry on with the pictures there are.
+ */
+export interface Trying { early: boolean; go: boolean; wants: FilmWant[] }
+export const trying = (run: Run): Trying | null => (stagesDone(run) as unknown as { trying?: Trying }).trying ?? null;
+export function setTrying(db: Db, run: number, t: Trying | null): void {
+  if (t) finishStage(db, run, 'trying', { ...t }); else db.prepare("UPDATE run SET stages = json_remove(stages, '$.trying') WHERE id = ?").run(run);
+}
+
+/** Photos an idea would bring in, each with the album's film as it is now, so you see them the way they would sit there. Changing the film makes them again in the new one. */
+function ideaShots(db: Db, run: Run): FilmWant[] {
+  const row = rowOf(db, run.id), out: FilmWant[] = []; if (!row) return out;
+  const off = new Set(JSON.parse(row.off) as string[]), by = new Map(finals(db, run.id).map((a) => [a.p, a]));
+  for (const { album, ideas } of (JSON.parse(row.result) as Review).albums) {
+    const a = by.get(album), look = a && lookNamed(db, a.film); if (!look) continue;
+    const cut = (db.prepare('SELECT shot_id id FROM album_cut WHERE album_id = ?').all(a.id) as { id: number }[]).map((r) => r.id), shots = shotsIn(db, a.id);
+    const open = ideas.filter((i) => (i.what === 'add' || i.what === 'swap') && !off.has(ideaKey(album, i)) && ideaState(i, { shots, cut }) === 'open').map((i) => i.shot);
+    if (open.length) out.push({ album, look: look.id, shots: open });
+  }
+  return out;
+}
+/** Everything the last look wants in an album's film. waits says that Claude can't go on without. What is made already is in here too. */
+export function filmWants(db: Db, run: Run): (FilmWant & { waits: boolean })[] {
+  if (stagesDone(run).finish) return [];
+  const film = new Map(finals(db, run.id).map((a) => [a.p, lookNamed(db, a.film)?.id]));
+  return [...(trying(run)?.wants ?? []).filter((w) => film.get(w.album) === w.look).map((w) => ({ ...w, waits: true })), ...ideaShots(db, run).map((w) => ({ ...w, waits: false }))];
 }
 
 const ideaKey = (album: number, i: Idea) => [i.what, album, i.shot, ...(i.out ? [i.out] : [])].join(':');
@@ -85,12 +117,16 @@ function ideaState(i: Idea, { shots, cut }: { shots: number[]; cut: number[] }):
 /** What the pages show of the last look. */
 export function reviewState(db: Db, run: Run, themes: Theme[]) {
   const row = rowOf(db, run.id), final = themes.filter((p) => p.album?.final).length, by = new Map(themes.filter((p) => p.album?.shots.length).map((p) => [p.id, p.album!]));
-  if (!row) return { result: null, final, open: 0, changed: false, done: false };
+  const t = trying(run), wait = t && { early: t.early }; // Claude is waiting for Lightroom
+  if (!row) return { result: null, final, open: 0, changed: false, done: false, trying: wait };
   const r = JSON.parse(row.result) as Review, off = new Set(JSON.parse(row.off) as string[]);
   const albums = r.albums.filter((a) => by.has(a.album)).map((a) => ({ ...a, ideas: a.ideas.flatMap((i) => {
-    const key = ideaKey(a.album, i), state = ideaState(i, by.get(a.album)!); return state && !off.has(key) ? [{ ...i, key, state }] : [];
+    const key = ideaKey(a.album, i), state = ideaState(i, by.get(a.album)!); 
+    if (!state || off.has(key)) return [];
+    const look = (i.what === 'add' || i.what === 'swap') && lookNamed(db, by.get(a.album)!.film), photo = look && filmed(db, i.shot, look.id); // photo is there once it is in the album's film
+    return [{ ...i, key, state, ...(photo && { photo }) }];
   }) }));
-  return { result: { say: r.say, order: r.order.filter((id) => by.has(id)), albums, notes: r.notes.filter((x) => x.albums.every((id) => by.has(id))) }, final, open: albums.reduce((n, a) => n + a.ideas.filter((i) => i.state === 'open').length, 0), changed: changed(db, run.id, row), done: !!row.done };
+  return { result: { say: r.say, order: r.order.filter((id) => by.has(id)), albums, notes: r.notes.filter((x) => x.albums.every((id) => by.has(id))) }, final, open: albums.reduce((n, a) => n + a.ideas.filter((i) => i.state === 'open').length, 0), changed: changed(db, run.id, row), done: !!row.done, trying: wait };
 }
 export type ReviewState = ReturnType<typeof reviewState>;
 
