@@ -166,13 +166,13 @@ The look starts in the background once the last album is finalized and in its fi
 
 Once an album has its film, press **Finalize album**. That finishes it and takes you to the next one, also when its previews are still being made.
 
-When every album is finalized, you go on to one last look, and then to uploading. There you see all your finalized albums together, each in its own film.
+When every album is finalized, you go on to one last look, and then to uploading. There the covers of your finalized albums lie together, each in its own film, much as they would on your profile. Press a cover to circle it: that album is chosen, and you see all of it beside the covers. Press it again to take the circle off. The ones you circled lie in the tray along the bottom.
 
 If two look too alike, "Change film" shows that album in the other films you considered, and brings you back when you have picked one. Its photos, crops and order stay as they are. "Change photos" does the same for the photos: you see them in the album's film, cut some, bring others in or put them in a new order, and go back. A photo you add gets the film by itself, and shows without it until then.
 
 If an album was already copied to a folder, copy it again after a change.
 
-Then choose the ones you want to upload. One button copies those to folders: numbered copies of the originals, with a contact sheet and a short recipe of the film and fixes. The copies are whole, and the contact sheet and recipe show the crop you chose for each photo. The editing is yours to do. The others stay as they are, and you can choose them later.
+When the ones you want are circled, one button copies those to folders: numbered copies of the originals, with a contact sheet and a short recipe of the film and fixes. The copies are whole, and the contact sheet and recipe show the crop you chose for each photo. The editing is yours to do. The others stay as they are, and you can choose them later.
 
 ### 13. Finishes
 

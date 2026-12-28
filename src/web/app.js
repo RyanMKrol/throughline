@@ -86,7 +86,8 @@ async function measure(shots) {
 const groundOfTheme = (p) => { const look = p.album?.film && S.looks.find((l) => lookName(l) === p.album.film); return look ? groundOf(look.grp) : `var(--ground-${groundOfPhotos(p.id, p.examples.length ? p.examples : p.members)})`; };
 function setTable() {
   const { page, id } = where(), p = page === 'themes' ? S.picker.proposals.find((x) => x.id === themeNow) : page !== 'trips' && (ALBUM[page] || page === 'review') && S.picker.proposals.find((x) => x.id === id && x.album), one = page === 'whole' && !wholeSide && S.looks.find((l) => l.id === wholeFilm);
-  document.body.style.setProperty('--table', one ? groundOf(one.grp) : p ? groundOfTheme(p) : `var(--ground-${HOUSE})`);
+  const dark = p && page === 'films' && developing(p); document.body.classList.toggle('darkroom', !!dark);
+  document.body.style.setProperty('--table', dark ? '#34090a' : one ? groundOf(one.grp) : p ? groundOfTheme(p) : `var(--ground-${HOUSE})`);
 }
 
 /** A photo as a print: white paper round it, in its own shape. */
@@ -421,11 +422,13 @@ function lookPage() {
 // ---- finish ----
 function finishPage() {
   const d = S.done.finish, left = uploads().filter((p) => p.album.copy?.state !== 'done'), never = albumsNow().filter((p) => !p.album.upload && p.album.shots.length && p.album.copy?.state !== 'done'), names = (list, at) => h('ul', { className: 'plainlist' }, list.map((p) => h('li', {}, h('a', { href: at(p) }, p.title), !p.album.film && h('span', { className: 'quiet' }, ', no film yet'))));
-  show(hero(d ? "That's a wrap" : 'Ready to wrap up?', S.picker.order, false, h('p', {}, d ? `${count(d.files, 'original')} went to the Bin on ${new Date(d.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}. Your marks, themes and albums are kept.` : 'Albums in Lightroom? Then the originals can go to the Bin. Everything you decided stays, with a picture of every photo.'),
+  show(hero(d ? "That's a wrap" : 'Box it up?', S.picker.order, false, h('p', {}, d ? `${count(d.files, 'original')} went to the Bin on ${new Date(d.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}. Your marks, themes and albums are kept.` : 'Albums in Lightroom? Then the originals can go to the Bin. Everything you decided stays, with a picture of every photo.'),
     !d && left.length > 0 && h('div', { className: 'found' }, h('p', {}, `Copy ${left.length === 1 ? 'this one to its folder' : 'these to their folders'} first. You chose ${left.length === 1 ? 'it' : 'them'} to upload.`), names(left, () => link('upload'))),
     !d && never.length > 0 && h('div', { className: 'found' }, h('p', {}, h('strong', {}, `${count(never.length, 'album')} not copied. `), `That's fine, but once the originals go, ${never.length === 1 ? 'it' : 'they'} can't be.`), names(never, () => link('upload'))),
     !d && runner('finish', 'See what goes', { look: left.length ? '' : 'main', okay: 'Move to the Bin', ready: (plan) => !!plan.sure, more: (plan) => ({ sure: true, albumsToo: !!plan.albumsToo }),
       ticks: (plan) => [checkbox('sure', 'My albums are in Lightroom, and the originals are safe somewhere else, such as Photos.'), plan.albums > 0 && checkbox('albumsToo', `Move the ${count(plan.albums, 'copied album folder')} to the Bin too. Only once Lightroom has finished uploading them.`)] })));
+  // The pile goes in a box, with the trip's name on it. Once the originals are gone, it is packed.
+  const heap = main.querySelector('.hero > .pile'); if (heap) { const box = h('div', { className: `boxed ${d ? 'packed' : ''}`, 'aria-hidden': 'true' }); heap.replaceWith(box); box.append(heap, h('div', { className: 'box' }, h('div', { className: 'tag' }, h('strong', {}, S.trip.name), `${count(S.picker.order.length, 'photo')}, ${count(albumsNow().length, 'album')}`))); }
 }
 
 // ---- reset ----
@@ -1151,14 +1154,23 @@ function sortable(list) {
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && sorting) { e.preventDefault(); sorting.stop(); } });
 
 /** Every finalized album beside the others, for you to choose which to upload. Nothing is chosen for you, and only those are copied to folders. */
+let uploadAt = null; // the album you are looking at there
+/** An album's cover as it would sit on your profile. A press circles it, or takes the circle off, and shows the album beside it. */
+function cover(p, on, over) {
+  const a = p.album, s = a.shots[0], state = over ? '' : a.upload ? sending(p) : null;
+  const b = h('button', { className: `cover ${a.upload ? 'chosen' : ''}`, type: 'button', ariaPressed: String(a.upload), 'aria-current': on ? 'true' : null, 'data-cover': p.id, 'aria-label': p.title, onclick: () => { uploadAt = p.id; if (over || needsShape(p) && !a.upload) draw(); else album({ do: 'upload', album: a.id, on: !a.upload }); } },
+    h('span', { className: 'ph' }, picOf(p, s), a.upload && loop(p.id)), h('strong', {}, p.title), h('span', { className: `small ${state?.kind ?? 'quiet'}` }, state ? state.say : `${count(a.shots.length, 'photo')}`));
+  b.style.setProperty('--at', (({ side, at }) => (side ? `${at * 100}% 50%` : `50% ${at * 100}%`))(sits(p, s))); return b;
+}
 function uploadPage() {
   const list = albumsNow().filter((p) => p.album.final), rest = albumsNow().filter((p) => !list.includes(p)), over = !!S.done.finish, broke = copy?.trip === S.trip.id && ['stopped', 'interrupted'].includes(copy.state);
-  show(h('h1', {}, over ? 'What you uploaded' : 'Which ones go on the grid?'), h('p', { className: 'quiet' }, over ? 'The trip is finished, so nothing more can be copied.' : 'Choose your albums, then copy them to folders for Lightroom.'), broke && ending(copy),
-    list.length ? h('div', { className: 'picks' }, list.map((p) => pickRow(p, over))) : h('div', { className: 'found' }, h('p', {}, 'Nothing here yet. Finalize an album and it shows up.')),
+  const at = list.find((p) => p.id === uploadAt) ?? list.find((p) => p.album.upload) ?? list[0]; uploadAt = at?.id;
+  show(asks_(over ? 'What you uploaded' : 'Which ones go on the grid?', over ? 'The trip is finished, so nothing more can be copied.' : 'Circle the albums you want to post. Then copy them to folders for Lightroom.'), broke && ending(copy),
+    list.length ? h('div', { className: 'uploads' }, h('div', { className: 'covers', role: 'group', 'aria-label': 'Your finished albums' }, list.map((p) => cover(p, p === at, over))), h('div', { className: 'picks' }, pickRow(at, over))) : h('div', { className: 'found' }, h('p', {}, 'Nothing here yet. Finalize an album and it shows up.')),
     rest.length > 0 && !over && [h('h2', { className: 'later' }, 'Not ready yet'), h('ul', { className: 'plainlist' }, rest.map((p) => h('li', {}, h('a', { href: stepLink(p, standing(p).at) }, p.title), h('span', { className: 'quiet' }, !p.album.shots.length ? ', no photos yet' : !p.album.narrowed ? ', to narrow down first' : !p.album.film ? ', no film yet' : ', to finalize'))))]);
   if (!list.length || over) return;
   const mine = uploads(), togo = mine.filter((p) => sending(p).kind === 'you').length, ask = mine.filter((p) => needsShape(p) && sending(p).kind === 'you').length;
-  foot(!mine.length ? 'Nothing chosen yet' : copying() ? 'Copying to folders' : ask ? `${count(ask, 'album')} to make portrait or landscape first` : togo ? `${count(mine.length, 'album')} chosen${togo < mine.length ? `, ${togo} to copy` : ''}` : `${count(mine.length, 'album')} copied, ready to import into Lightroom`,
+  trayOf(!mine.length ? 'Nothing chosen yet' : copying() ? 'Copying to folders' : ask ? `${count(ask, 'album')} to make portrait or landscape first` : togo ? `${count(mine.length, 'album')} chosen${togo < mine.length ? `, ${togo} to copy` : ''}` : `${count(mine.length, 'album')} copied, ready to import into Lightroom`, mine.length > 0 && h('div', { className: 'tray', 'data-keep': 'uploads' }, mine.map((p) => h('button', { className: 'ph', 'aria-label': `See ${p.title}`, title: p.title, onclick: () => { uploadAt = p.id; draw(); } }, picOf(p, p.album.shots[0], 360)))),
     mine.length && !togo && !copying() ? h('a', { className: 'btn main', href: link('finish') }, 'Finish the trip') : h('button', { className: 'main', disabled: !togo || ask > 0 || copying(), onclick: () => start('export', {}) }, togo > 1 ? `Copy ${togo} albums to folders` : 'Copy to a folder'));
 }
 /** Where this album's other films are: the ones it was compared in, or every film when it has no others. */
@@ -1168,7 +1180,7 @@ function pickRow(p, over) {
   const a = p.album, ask = needsShape(p), x = a.upload && sending(p), look = S.looks.find((l) => lookName(l) === a.film), n = a.shots.length, short = a.shots.filter((s) => !inFilm(p, s, 900)).length, soon = look && coming(p), id = `pick-${p.id}`;
   const strip = h('div', { className: 'whole-strip', 'data-keep': id }, h('div', {}, a.shots.map((s) => { const b = shaped(photo(s, a.shots, { size: 900 }), p, s); const film = inFilm(p, s, 900); if (film) b.querySelector('img').src = film; return b; })));
   strip.style.setProperty('--sum', sumOf(p, a.shots));
-  return h('section', { className: a.upload ? 'picked' : '', 'aria-labelledby': id },
+  return h('section', { 'aria-labelledby': id },
     h('div', { className: 'head' }, h('div', {}, h('h2', { id }, h('a', { href: stepLink(p, standing(p).at) }, p.title)), h('p', { className: 'inphotos small' }, h('span', { className: 'quiet' }, `${count(n, 'photo')}${a.shape && `, ${a.shape}`}${n > S.picker.max ? `. Instagram takes ${S.picker.max} at most.` : ''}`), !over && h('a', { href: `#narrow/${S.trip.id}/${p.id}/upload`, 'aria-label': `Change the photos of ${p.title}` }, 'Change photos')),
       h('p', { className: 'infilm' }, h('strong', {}, a.film), !over && h('a', { href: otherFilms(p), 'aria-label': `Change the film of ${p.title}` }, 'Change film')),
       short > 0 && a.film && h('p', { className: 'small nofilm' }, h('span', { className: soon ? 'work' : 'quiet' }, soon ? `${short === n ? 'All' : short} on the way in this film.` : `${short === n ? 'Shown' : `${count(short, 'photo')} shown`} without the film, which isn't made yet.`), look && !soon && !over && h('a', { href: `#whole/${S.trip.id}/${p.id}/upload`, 'aria-label': `Make the film pictures of ${p.title}` }, short === 1 ? 'Make it' : 'Make them')),
@@ -1483,6 +1495,8 @@ async function openFilms() {
   const at = location.hash, s = await post('film-open', { proposal: p.id, whole });
   if (s && at === location.hash) { S = s; job = s.job; filming = s.filming; queue = s.queue; follow(); }
 }
+/** Whether this album's first film previews are being made, or will be by themselves, with nothing to compare yet. Then its page is a darkroom. */
+const developing = (p) => !needsShape(p) && !p.album.film && !picking(p) && p.album.previews.photos.length > 0 && !filmsMade(p).length && !queue.held && (filmJob(p) && making_() || waiting().some((q) => q.album === p.id && q.kind === 'three') || early_ahead(p) && !ahead().problem);
 /** The top of the film step: which photos the films go on, and whether previews are not made, being made or ready. */
 function filmPanel(p, a) {
   const v = a.previews, live = filmJob(p) && making_();
@@ -1500,9 +1514,9 @@ function filmPanel(p, a) {
   const swap = !live && a.shots.length > v.photos.length && h('button', { className: 'plain', onclick: () => { const shots = v.photos.map((x) => x.shot); trying = { album: p.id, shots, order: [...shots, ...a.shots.filter((s) => !shots.includes(s))] }; draw(); } }, 'Swap photos');
   // Once there is something to compare, the films come first and this is one line.
   if (v.status === 'ready' && !live && !wait && !broke && !pick) return h('p', { className: 'ready' }, said, ' ', stand > 0 && h('span', { className: 'quiet' }, standInWords(v, stand)), stand > 0 && ' ', v.photos.some((x) => x.stand && !x.cut) && h('a', { href: albumLink(p) }, 'Choose photos'), swap);
-  return h('div', { className: 'found first' }, h('p', { className: 'state-line' }, said), broke ? ending({ state: 'stopped', error: broke.problem, logs: broke.logs }) : left && !live && !wait ? ending({ state: 'stopped', error: left.problem, logs: left.logs }) : filmJob(p) && !filming.early && failed(filming) && !wait && ending(filming),
+  return h('div', { className: `found first ${developing(p) ? 'inbath' : ''}` }, h('p', { className: 'state-line' }, said), broke ? ending({ state: 'stopped', error: broke.problem, logs: broke.logs }) : left && !live && !wait ? ending({ state: 'stopped', error: left.problem, logs: left.logs }) : filmJob(p) && !filming.early && failed(filming) && !wait && ending(filming),
       wait && queue.held && h('p', { className: 'warn' }, queue.held),
-      v.photos.length > 0 && (pick ? tryOn(p, a) : [h('div', { className: 'three' }, v.photos.map((x) => h('div', {}, img(x.shot, 360)))),
+      v.photos.length > 0 && (pick ? tryOn(p, a) : [developing(p) ? h('div', { className: 'bath' }, v.photos.map((x, i) => { const e = h('div', { className: 'snap dev', style: `--turn: ${[-2, .8, 1.8][i % 3]}deg; --wait: ${i * -1.7}s` }, img(x.shot, 900)); return shaped(e, p, x.shot); })) : h('div', { className: 'three' }, v.photos.map((x) => h('div', {}, img(x.shot, 360)))),
         h('p', { className: 'small quiet' }, stand ? `${standInWords(v, stand)}${own && !yours && live && !early_() ? ` ${stand === 1 ? 'It is' : 'They are'} done after yours.` : ''}` : v.photos.every((x) => v.suggested.includes(x.shot)) ? 'Picked because they differ most in light and colour. ' : 'The films go on these. ', swap)]),
       !live && !wait && !pick && v.status !== 'ready' && readyHere(p, v.photos),
       !pick && h('div', { className: 'row' }, [live && h('button', { onclick: () => load().then(draw) }, 'Show the ones made so far'), !a.shots.length && h('a', { className: 'btn main', href: albumLink(p) }, 'Choose photos'),
@@ -1555,7 +1569,7 @@ function filmsPage() {
   if (!groups.includes(filmGroup)) filmGroup = '';
   const list = groups.flatMap((g) => (!filmGroup || g === filmGroup ? mixed.filter((l) => l.grp === g) : []));
   const bad = v.photos.reduce((n, x) => n + x.failed.length, 0), pick = picking(p), top = filmPanel(p, p.album), quick = top.matches('.ready'); // one line once there is something to compare
-  show(asks_(p.album.film ? `In ${p.album.film}` : made.length ? 'Which film suits it?' : 'Off to the darkroom', made.length > 0 && !pick && 'Shortlist the ones you like. They go on the whole album by themselves. Press one to see it large.'), !quick && top, bad > 0 && !live && h('p', { className: 'warn' }, `Lightroom could not do ${count(bad, 'preview')}.`),
+  show(asks_(p.album.film ? `In ${p.album.film}` : made.length ? 'Which film suits it?' : developing(p) ? 'In the darkroom' : 'Which film suits it?', made.length > 0 && !pick ? 'Shortlist the ones you like. They go on the whole album by themselves. Press one to see it large.' : developing(p) && 'Every film goes on these photos. Do another album meanwhile, or stay and watch.'), !quick && top, bad > 0 && !live && h('p', { className: 'warn' }, `Lightroom could not do ${count(bad, 'preview')}.`),
     h('div', { className: 'row filmmore' }, quick && top, filmNamed(p, p.album), p.album.tips.seen && !p.album.film && h('a', { href: missedLink(p) }, "See Claude's picks again")),
     made.length > 0 && !pick && [h('div', { className: 'row tools' }, sizeTool(),
       groups.length > 1 && h('select', { 'aria-label': 'Kind of film', onchange: (e) => { filmGroup = e.target.value; draw(); } }, h('option', { value: '' }, `All ${made.length} films${made.length < S.looks.length ? ' so far' : ''}`), groups.map((g) => h('option', { value: g, selected: g === filmGroup }, `${kindName(g)} (${made.filter((l) => l.grp === g).length})`))), offSwitch()),
