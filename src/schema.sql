@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS album (
   title TEXT NOT NULL,
   film TEXT NOT NULL DEFAULT '',
   shape TEXT NOT NULL DEFAULT '',     -- portrait or landscape, once you say which
-  upload INTEGER NOT NULL DEFAULT 0,  -- 1 once you choose it to upload, which needs photos and a film
+  upload INTEGER NOT NULL DEFAULT 0,  -- no longer used: from when you chose which albums to upload. Steps to undo from then still hold it
   final INTEGER NOT NULL DEFAULT 0,   -- 1 once you finalize it, which needs photos and a film
   target INTEGER NOT NULL DEFAULT 0,  -- how many photos you want it to end up with. 0 is the size you last set for any album
   narrowed INTEGER NOT NULL DEFAULT 0 -- 1 once you say these are the photos. Until then they are candidates, and there can be more than fit a post
@@ -198,7 +198,7 @@ CREATE TABLE IF NOT EXISTS chat (
   spot TEXT NOT NULL DEFAULT '{}', show TEXT NOT NULL DEFAULT '{}', problem TEXT NOT NULL DEFAULT '', gone INTEGER NOT NULL DEFAULT 0
 );
 -- Claude's last look at a trip's finalized albums. seen is how each of them stood (JSON), result what Claude had to say (JSON).
--- off is the ideas you turned down (JSON), kept when Claude looks again. done is 1 once you went on to uploading.
+-- off is the ideas you turned down (JSON), kept when Claude looks again. done is 1 once you went on to your posts.
 -- picks is the photo you took in place of the one an idea had, by the idea's key (JSON).
 CREATE TABLE IF NOT EXISTS review (
   run_id INTEGER PRIMARY KEY REFERENCES run(id) ON DELETE CASCADE,

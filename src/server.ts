@@ -6,11 +6,11 @@ import { config, paths } from './config.ts';
 import { getRun, runShots, stagesDone, type Db, type Run } from './db.ts';
 import { filmPack } from './films.ts';
 import { Gazetteer } from './gazetteer.ts';
-import { chooseFolder, Jobs } from './jobs.ts';
+import { chooseFolder, finder, Jobs } from './jobs.ts';
 import { previewPath, writeAtomic } from './images.ts';
 import type { Log } from './log.ts';
 import { setStartAtLogin, startsAtLogin } from './login.ts';
-import { copies, exportHome } from './export.ts';
+import { copies, homeOf } from './export.ts';
 import { Chat } from './chat.ts';
 import { Posts } from './post.ts';
 import { Claude } from './claude.ts';
@@ -117,6 +117,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         if (url.pathname === '/api/chat') { if (chat.busy) seen.change = Date.now(); const trip = known(url.searchParams.get('trip')); return send(200, trip ? chat.state(trip) : { lines: [], doing: null }); } // an update waits while you wait for an answer
         if (url.pathname === '/api/alike') return send(200, moreOf(getRun(db, url.searchParams.get('trip') ?? '').id, Number(url.searchParams.get('album')), Number(url.searchParams.get('shot'))));
         if (url.pathname === '/api/post') return send(200, await posts.state(getRun(db, url.searchParams.get('trip') ?? ''), Number(url.searchParams.get('album'))));
+        if (url.pathname === '/api/posts') return send(200, await posts.all(getRun(db, url.searchParams.get('trip') ?? '')));
         if (url.pathname === '/api/names') return send(200, names.find(db, getRun(db, url.searchParams.get('trip') ?? '').id, Number(url.searchParams.get('start')), (url.searchParams.get('q') ?? '').slice(0, 120)));
         if (url.pathname === '/api/state') return send(200, await state(url.searchParams.get('trip') ?? undefined));
         return send(404, { error: 'Not found' });
@@ -149,6 +150,12 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         if (b.do === 'ask') chat.ask(run, b.text, b.spot); else if (b.do === 'again') chat.again(run); else if (b.do === 'stop') await chat.stop(run.id); else if (b.do === 'clear') await chat.clear(run.id); else if (b.do === 'restore') chat.restore(run.id); else throw new Refused('Unknown action.');
         log.event('change', { what, do: b.do }); return send(200, chat.state(run.id)); // the words stay out of the log
       }
+      if (what === 'open') { // an album's folder in Finder, or the one they are all in. The page never says which path
+        const album = b.album ? albumOf(run.id, Number(b.album)) : null, at = [...(await copies(db, run, homeOf(run))).entries()], dir = album ? at.find(([id, c]) => id === album.id && c.state !== 'none')?.[1].dir : at.some(([, c]) => c.state !== 'none') ? homeOf(run) : undefined;
+        if (!dir) throw new Refused(album ? 'That album has no folder yet.' : 'Nothing is copied to a folder yet.');
+        await finder.open(dir); return send(200, { ok: true });
+      }
+      if (what === 'post' && b.do === 'missing') { posts.missing(run); return send(200, await posts.all(run)); }
       if (what === 'post') {
         const album = Number(b.album); albumOf(run.id, album);
         if (b.text !== undefined) posts.save(album, b.text);
@@ -279,14 +286,14 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
     const run = getRun(db, trip), shots = runShots(db, run.id), order = markingOrder(shots), g = gate(db, run.id), picker = pickerState(db, run.id);
     // Not sent at all, so they can't be seen by accident.
     if (g.hidden) { picker.proposals = picker.proposals.filter((p) => p.own || p.album); picker.leftovers = []; }
-    const offers = names.offers(db, run.id), at = await copies(db, run, (stagesDone(run).export as { home?: string } | undefined)?.home ?? exportHome(run));
+    const offers = names.offers(db, run.id), at = await copies(db, run, homeOf(run));
     return {
       trips: runs, trip: { id: run.id, name: run.name, folder: run.folder }, job: jobs.current, copy: copying.current, ...films(run.id), done: stagesDone(run), costs: { look: planLook(db, run).calls, review: planReview(db, run).calls, problem: planSuggest(db, run).problem ?? '' }, config: { minMarks: config.taste.minMarks },
       films: filmPack().films.map((f) => ({ name: f.name, kind: f.kind })), pack: filmPack().pack, looks: looksFound(db), lightroom: isSetUp(), filmSecs: secs(),
       placeList: names.state(db, run.id),
       places: readOutings(db, run.id).map((o) => { const t = o.shots.map((s) => shots.find((x) => x.id === s)?.taken ?? null).filter((x) => x !== null); return { ...o, near: offers.get(o.start)?.near ?? [], meant: offers.get(o.start)?.meant ?? null, from: when(t[0] ?? null), to: when(t.at(-1) ?? null) }; }),
       marking: { ask: order.ask, order: order.order, marks: Object.fromEntries(shots.filter((s) => s.mark).map((s) => [s.id, s.mark])) },
-      picker: { ...picker, proposals: picker.proposals.map((p) => ({ ...p, album: p.album && { ...p.album, copy: at.get(p.album.id) ?? null } })) }, review: reviewState(db, run, picker.proposals, early.shown), gate: g, shortlisted: shortlisted(db, run.id), search: asked.search(run), compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), posts: posts.first(run.id), rev: rev(db),
+      picker: { ...picker, proposals: picker.proposals.map((p) => ({ ...p, album: p.album && { ...p.album, copy: at.get(p.album.id) ?? null } })) }, review: reviewState(db, run, picker.proposals, early.shown), gate: g, shortlisted: shortlisted(db, run.id), search: asked.search(run), compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), home: homeOf(run), canOpen: finder.can, rev: rev(db),
     };
   }
 

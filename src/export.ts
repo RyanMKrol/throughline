@@ -3,7 +3,7 @@ import { copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
 import sharp, { type OverlayOptions } from 'sharp';
-import type { Db, Run } from './db.ts';
+import { stagesDone, type Db, type Run } from './db.ts';
 import { filmPack } from './films.ts';
 import { codedCopy, fingerprint, STRIP, writeAtomic } from './images.ts';
 import type { Log } from './log.ts';
@@ -11,10 +11,12 @@ import { crop, cropWords, SHAPES, type Shape } from './shape.ts';
 import type { Detail } from './stages/suggest.ts';
 
 export const exportHome = (run: Run) => join(homedir(), 'Pictures', 'Photo albums', safe(run.name));
+/** Where this trip's albums were copied to, or will be. */
+export const homeOf = (run: Run) => (stagesDone(run).export as { home?: string } | undefined)?.home ?? exportHome(run);
 export const safe = (s: string) => s.normalize('NFC').replace(/[/\\:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 80) || 'album';
 
 interface Item { shot: number; photo: string; name: string; ratio: number; at: number; files: { path: string; fingerprint: string; bytes: number; to: string }[] }
-export interface AlbumPlan { id: number; title: string; film: string; shape: Shape; crops: string; upload: boolean; dir: string; items: Item[]; detail: Detail; problems: string[]; bytes: number; moveTo?: string } // moveTo is where its folder goes with the next copy, once you gave the album another title
+export interface AlbumPlan { id: number; title: string; film: string; shape: Shape; crops: string; final: boolean; dir: string; items: Item[]; detail: Detail; problems: string[]; bytes: number; moveTo?: string } // moveTo is where its folder goes with the next copy, once you gave the album another title
 interface Manifest { tool: string; album: number; trip: string; title: string; film: string; crops?: string; complete: boolean; files: { file: string; from: string; bytes: number }[] }
 
 function readManifest(dir: string): Manifest | null {
@@ -36,7 +38,7 @@ export async function copies(db: Db, run: Run, home: string): Promise<Map<number
 }
 
 export async function planExport(db: Db, run: Run, home: string): Promise<AlbumPlan[]> {
-  const albums = db.prepare("SELECT a.id, a.title, a.film, a.shape, a.upload, p.detail FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? ORDER BY a.id").all(run.id) as { id: number; title: string; film: string; shape: Shape; upload: number; detail: string }[];
+  const albums = db.prepare("SELECT a.id, a.title, a.film, a.shape, a.final, p.detail FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? ORDER BY a.id").all(run.id) as { id: number; title: string; film: string; shape: Shape; final: number; detail: string }[];
   const plans: AlbumPlan[] = [], used = new Set<string>(), earlier = new Map<number, string>();
   // An album copied under an earlier title is still in the folder with that name.
   for (const d of await readdir(home, { withFileTypes: true }).catch(() => [])) if (d.isDirectory()) { const m = readManifest(join(home, d.name)); if (m?.trip === run.name && m.title !== albums.find((a) => a.id === m.album)?.title) earlier.set(m.album, join(home, d.name)); }
@@ -61,7 +63,7 @@ export async function planExport(db: Db, run: Run, home: string): Promise<AlbumP
     if (!items.length) continue; // a theme you haven't chosen photos for yet
     // The guide in the folder shows these, so a copy made before you moved one is out of date.
     const crops = a.shape && `${a.shape} ${items.map((i) => (crop(i.ratio, a.shape) ? i.at : '-')).join(' ')}`;
-    plans.push({ id: a.id, title: a.title, film: a.film, shape: a.shape, crops, upload: !!a.upload, dir, items, detail: JSON.parse(a.detail), problems, bytes: items.flatMap((i) => i.files).reduce((s, f) => s + f.bytes, 0), moveTo });
+    plans.push({ id: a.id, title: a.title, film: a.film, shape: a.shape, crops, final: !!a.final, dir, items, detail: JSON.parse(a.detail), problems, bytes: items.flatMap((i) => i.files).reduce((s, f) => s + f.bytes, 0), moveTo });
   }
   return plans;
 }

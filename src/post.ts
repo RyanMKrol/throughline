@@ -3,7 +3,7 @@ import { extname, join } from 'node:path';
 import sharp from 'sharp';
 import { type Claude, Halted, PlanLimit, list, obj, str, type Picture } from './claude.ts';
 import { config, paths } from './config.ts';
-import { runShots, type Db, type Run, type Shot } from './db.ts';
+import { runShots, stagesDone, type Db, type Run, type Shot } from './db.ts';
 import { parseCr3, parseExif } from './exif.ts';
 import { codeFor, codedCopy, filmSheet, fingerprint, isCloudOnly } from './images.ts';
 import { pickerState } from './picker.ts';
@@ -117,25 +117,32 @@ export class Posts {
   get writing(): { trip: number; album: number; title: string }[] { return [...this.now].map(([album, x]) => ({ trip: x.trip, album, title: x.title })); }
 
   private row = (proposal: number) => this.db.prepare('SELECT text, stats, openings, at, shots FROM post WHERE proposal_id = ?').get(proposal) as Row | undefined;
-  private album(run: Run, proposal: number) {
-    const p = pickerState(this.db, run.id).proposals.find((x) => x.id === proposal);
+  private album(run: Run, proposal: number, all = pickerState(this.db, run.id).proposals) {
+    const p = all.find((x) => x.id === proposal);
     if (!p?.album) throw new Refused('That album is no longer picked.');
     const by = new Map(runShots(this.db, run.id).map((s) => [s.id, s])), shots = p.album.shots.flatMap((s) => by.get(s) ?? []);
     if (!shots.length) throw new Refused('Choose some photos for this album first.');
     return { title: p.title, film: p.album.film, shots, ids: JSON.stringify(p.album.shots), stats: statsOf(this.db, run.id, p.album.film, shots) };
   }
 
-  /** The first lines of each draft, for the upload page. */
-  first(trip: number): Record<number, string> {
-    return Object.fromEntries((this.db.prepare('SELECT o.proposal_id id, o.text FROM post o JOIN proposal p ON p.id = o.proposal_id WHERE p.run_id = ?').all(trip) as { id: number; text: string }[]).map((r) => [r.id, r.text.trim().split(/\n\s*\n/)[0].slice(0, 300)]));
+  /** The drafts of every finalized album, by its number. */
+  async all(run: Run) {
+    const all = pickerState(this.db, run.id).proposals, out: Record<number, Awaited<ReturnType<Posts['state']>>> = {};
+    for (const p of all) if (p.album?.final) out[p.id] = await this.state(run, p.id, all);
+    return out;
+  }
+  /** Drafts one for every finalized album that has none. One that didn't work waits for you to try again. */
+  missing(run: Run): void {
+    if (stagesDone(run).finish) return;
+    for (const p of pickerState(this.db, run.id).proposals) if (p.album?.final && !this.row(p.id) && !this.failed.has(p.id)) this.write(run, p.id);
   }
 
   /** A draft as it is now. The film, lenses, places and dates in it follow the album. */
-  async state(run: Run, proposal: number) {
-    if (this.row(proposal)) await readLenses(this.db, this.album(run, proposal).shots.map((s) => s.lead)); // a photo may have come in since
+  async state(run: Run, proposal: number, all?: ReturnType<typeof pickerState>['proposals']) {
+    if (this.row(proposal)) await readLenses(this.db, this.album(run, proposal, all).shots.map((s) => s.lead)); // a photo may have come in since
     const doing = this.now.has(proposal), problem = this.failed.get(proposal) ?? '', r = this.row(proposal);
     if (!r) return { text: null, doing, problem, asks: true, unread: 0 };
-    const a = this.album(run, proposal), text = freshen(r.text, JSON.parse(r.stats), a.stats), stats = JSON.stringify(a.stats);
+    const a = this.album(run, proposal, all), text = freshen(r.text, JSON.parse(r.stats), a.stats), stats = JSON.stringify(a.stats);
     if (stats !== r.stats) this.db.prepare('UPDATE post SET text = ?, stats = ? WHERE proposal_id = ?').run(text, stats, proposal);
     const unread = a.shots.filter((s) => (this.db.prepare('SELECT lens FROM photo WHERE id = ?').get(s.lead) as { lens: string | null }).lens === null).length;
     return { text, doing, problem, asks: this.asks(r, a.ids), unread };

@@ -137,7 +137,7 @@ export function pickedFor(db: Db, run: number, key: string, shot: number): void 
 }
 /** Photos of the same thing as this one that could go in an album too, the closest first. */
 export const moreLike = (db: Db, run: number, album: { shots: number[]; cut: number[]; shape: string }, shot: number): number[] => { const all = runShots(db, run); return alike(all, shot, leftOut(all, album), config.review.alike); };
-/** You are done with it, so uploading comes next. */
+/** You are done with it, so your posts come next. */
 export const closeReview = (db: Db, run: number): void => { db.prepare('UPDATE review SET done = 1 WHERE run_id = ?').run(run); };
 
 /** Where an idea stands, worked out from the album as it is now: taken up already, still open, or null when it makes no sense any more. */

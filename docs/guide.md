@@ -4,7 +4,6 @@ What every step does, and what happens in the background. The [README](../README
 
 - [The pages](#the-pages)
 - [The steps of a trip](#the-steps-of-a-trip)
-- [Draft a post](#draft-a-post)
 - [Ask Claude](#ask-claude)
 - [Resetting a trip](#resetting-a-trip)
 - [Film previews in Lightroom](#film-previews-in-lightroom)
@@ -20,7 +19,7 @@ Setting up happens once per trip: read the photos, let Claude look, check the pl
 
 Claude starts looking for its own themes by itself, in the background, as soon as the places are confirmed and enough photos are marked. That uses your plan's allowance without asking first. You can stop it and carry on later, and anything you ask for goes ahead of it.
 
-The panel on the left shows the whole trip on every page: set-up, themes, albums, the last look, choosing what to upload, and finishing, so you can go back to pick more themes or change marks at any time. The number of the next step you can go on to pulses in blue.
+The panel on the left shows the whole trip on every page: set-up, themes, albums, the last look and your posts, so you can go back to pick more themes or change marks at any time. The number of the next step you can go on to pulses in blue.
 
 Every album is listed there, with the step it is on. Each goes through its steps at its own pace: choose photos, narrow them down, compare films, and pick one with the whole album in front of you. Making the film previews, and then the whole album in the films you shortlisted, are steps in between that happen by themselves. You can look at the films that are ready while the rest are made.
 
@@ -28,7 +27,7 @@ The album with the most left to do is at the top, finished ones are at the botto
 
 Blue means it waits for you, yellow that it is being made or waits its turn, and grey that there is nothing to do.
 
-Once it has a film, a strip along the bottom leads to the next album that waits for you and to choosing what to upload.
+Once it has a film, a strip along the bottom leads to the next album that waits for you and, after the last one, to the last look and your posts.
 
 The bottom of the panel says in two lines what is being made: one for what you asked for, one for the background, with how long is left and how many wait. "All jobs" there opens everything over the page: what runs, when each album in the queue should be ready, and buttons to move, stop or take out jobs. So you can work on one album while others are made.
 
@@ -162,29 +161,21 @@ It also says in which order it would post them, and which covers or films don't 
 
 The look starts in the background once the last album is finalized and in its film, and you can skip it. After that it only runs when you ask. When you change an album, its page says so and offers **Look again**, which goes over that album alone and leaves the ideas for the others as they are. That album moves to the end of the row, so you can go on with the others and come back to it last. The row says when Claude is looking at it, and then how many new ideas there are, or that there is nothing new. **Look again** on the feed goes over all the albums you changed, and the feed itself. It never suggests new albums.
 
-### 12. Lets you choose what to upload
+### 12. Gets your posts ready
 
-Once an album has its film, press **Finalize album**. That finishes it and takes you to the next one, also when its previews are still being made.
+The last page has everything you need to post. Every finalized album is there, one below the other, in the order Claude suggested in its last look. Each has its photos in their film, to swipe through as they would look on Instagram, with the text that goes with them and the folder it is in on your Mac.
 
-When every album is finalized, you go on to one last look, and then to uploading. There the covers of your finalized albums lie together, each in its own film, much as they would on your profile. Press a cover to circle it: that album is chosen, and you see all of it beside the covers. Press it again to take the circle off. The ones you circled lie in the tray along the bottom.
+There is nothing to choose. An album you finalized is one you want to keep, so they all count. If you go off one, "Remove this album" takes it away, and **Undo** brings it back.
 
-If two look too alike, "Change film" shows that album in the other films you considered, and brings you back when you have picked one. Its photos, crops and order stay as they are. "Change photos" does the same for the photos: you see them in the album's film, cut some, bring others in or put them in a new order, and go back. A photo you add gets the film by itself, and shows without it until then.
+**The text.** Claude writes a line or two from the photos in their film. Below that the tool lists the film look, the lenses, the towns and the months. The first time you open the page it does this for every album by itself, which uses a little of your Claude plan. Change what you like in place, ask for another opening, and press "Copy text" to paste it into Instagram. It's kept with the album, and if you change the film or the photos later, those lines follow. The tool never posts anything itself.
 
-If an album was already copied to a folder, copy it again after a change.
+**The folders.** One button in the tray copies every album that isn't in its folder yet: numbered copies of the originals, with a contact sheet and a short recipe of the film and fixes. The copies are whole, and the contact sheet and recipe show the crop you chose for each photo. The editing is yours to do. The page then says where each album is, and "Open folder" shows it in Finder. The step gets its tick once every finalized album is in its folder.
 
-When the ones you want are circled, one button copies those to folders: numbered copies of the originals, with a contact sheet and a short recipe of the film and fixes. The copies are whole, and the contact sheet and recipe show the crop you chose for each photo. The editing is yours to do. The others stay as they are, and you can choose them later.
+**Changes.** If two albums look too alike, "Change film" shows that album in the other films you considered, and brings you back when you have picked one. Its photos, crops and order stay as they are. "Change photos" does the same for the photos: you see them in the album's film, cut some, bring others in or put them in a new order, and go back. A photo you add gets the film by itself, and shows without it until then. The page says which albums changed since they were copied, and the button copies those again.
 
-### 13. Finishes
-
-Once the albums you chose are in Lightroom, the last step moves the trip's originals to the Bin, where you can still put them back. It needs you to have them somewhere else, such as Photos.
-
-It checks that every album you chose to upload was copied, lists the ones you didn't choose, and leaves any file it didn't read.
+**Clean up?** This is at the bottom of the page, and there's no rush. Once your albums are in Lightroom, it moves the trip's originals to the Bin, where you can still put them back. It needs you to have them somewhere else, such as Photos. "See what goes" shows the list first, and nothing moves until you tick that they are safe and press the button below it. It checks that every finalized album was copied, and leaves any file it didn't read.
 
 Your marks, themes, notes and film previews stay, with a 1620 pixel picture of every photo, so new trips go on learning from this one.
-
-## Draft a post
-
-On the page where you choose what to upload, "Draft a post" writes something to go with an album. Claude looks at the photos in their film and writes a line or two. Below that the tool lists the film look, the lenses, the towns and the months. Change what you like, ask for another opening, and press Copy to paste it into Instagram. It's kept with the album, and if you change the film or the photos later, those lines follow. The tool never posts anything itself.
 
 ## Ask Claude
 
@@ -234,7 +225,7 @@ That runs whatever is newest here without asking you, so it's off unless you tur
 
 ## What happens to your photos
 
-- Your originals are only ever read. Export makes copies. The one exception is the last step, Finish the trip, and only when you press it.
+- Your originals are only ever read. Export makes copies. The one exception is "Clean up?" at the bottom of the last page, and only when you press it.
 - **Small copies of your photos are sent to Claude**, with all metadata removed. So are small copies of film previews: without the films' names when it looks for ones you missed, and in the chat or for a post when it needs to see them. In the last look it gets your finalized albums in their films, with the films' names. GPS positions stay on your Mac, but the names of places are sent.
 - **A list of real places is downloaded once per country**, the first time you open the places page. It comes from [GeoNames](https://www.geonames.org) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and is kept on your Mac, where all the looking up happens. GeoNames sees which country's list was asked for, and nothing about your photos. The page offers the nearest places and suggests names as you type, also when they are misspelled. Your own words always work.
 - Everything else stays in `~/Library/Application Support/photo-album-picker`. The pages answer only to your own Mac.
