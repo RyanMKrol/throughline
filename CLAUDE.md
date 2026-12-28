@@ -1,6 +1,8 @@
 # Throughline
 
-A local tool that turns a folder of holiday photos into Instagram album ideas. TypeScript run by `tsx`, SQLite, plain HTML pages, and Claude through `claude -p` on the owner's plan. README.md says how to use it. Update both files in the same change as the code they describe.
+A local tool that turns a folder of holiday photos into Instagram album ideas. TypeScript run by `tsx`, SQLite, plain HTML pages, and Claude through `claude -p` on the owner's plan. `docs/guide.md` says in detail how it behaves for the person using it: every step, the background work, Lightroom, what is sent where, and the Terminal commands. Read it before changing how something behaves, and update it and this file in the same change as the code they describe.
+
+README.md is for people who have never seen the tool, and the owner wants it short: what it is, how to start, and what happens to your photos. New behaviour goes in the guide. Touch the README only when something it says is no longer true, and never let it grow back into a manual.
 
 This repo is public. Never commit photos, run data, or anything from a real trip: places, dates, file names, marks or verdicts. That goes for tests, examples, screenshots and pull requests too. Nothing about the owner's Mac or accounts belongs here either. Leave links to Claude sessions and projects out of commits and pull requests.
 
