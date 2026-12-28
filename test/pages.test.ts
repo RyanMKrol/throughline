@@ -1,4 +1,4 @@
-import { home, photo } from './helpers.ts';
+import { fakeClaude, home, photo } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
@@ -10,10 +10,10 @@ const { finishStage, getRun, openDb, runShots } = await import('../src/db.ts');
 const { Log } = await import('../src/log.ts'); const { exportAlbum, planExport } = await import('../src/export.ts');
 const { previewPath } = await import('../src/images.ts');
 const { act, pickerState, rev, setVerdict } = await import('../src/picker.ts');
-const { Jobs } = await import('../src/jobs.ts'); const { addTheme, placeTitle } = await import('../src/ideas.ts');
+const { finder, Jobs } = await import('../src/jobs.ts'); const { addTheme, placeTitle } = await import('../src/ideas.ts');
 const { filmPath, keepFilm } = await import('../src/previews.ts');
 const { prepare } = await import('../src/stages/prepare.ts');
-const { serve } = await import('../src/server.ts');
+const { serve } = await import('../src/server.ts'); const { Claude } = await import('../src/claude.ts');
 
 // Draws the pages in a real browser and looks for things that cover each other. It needs Playwright, which is not one of the app's own packages.
 let chromium: any = null;
@@ -698,3 +698,29 @@ const CHECK = `async ([size, place, over, sheet]) => {
   if (document.documentElement.scrollWidth > innerWidth) out.push('the page is wider than the window');
   return out;
 }`;
+
+test('the last page takes you into Lightroom: every name and location to paste, and none for an album that has to be copied first', { skip: chromium ? false : 'Playwright is not installed' }, async () => {
+  const db = openDb(), log = new Log('lightroom', true), folder = join(home, 'way in'), out = join(home, 'Way out'), was = { can: finder.can, lightroom: finder.lightroom }; let opened = 0; mkdirSync(folder);
+  for (let i = 0; i < 3; i++) await photo(join(folder, `L${i}.jpg`), { seed: 700 + i * 9, minute: i * 70 });
+  const run = await prepare(db, log, folder, 'Made-up trip'), shots = runShots(db, run), titles = ['Red Doors', 'A Much Longer Name for an Album of Quiet Corners', 'Changed Since'];
+  const albums = titles.map((title) => {
+    const proposal = Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?, ?, 'colour', 1, 0, ?)").run(run, title, JSON.stringify({ hook: '', why: '', constant: '', varies: '', strangerSaid: [], same: '', different: '', pack: '', arc: '', lookInWords: '', fixes: [], films: [], scores: {}, spares: [], caption: '' })).lastInsertRowid);
+    act(db, { do: 'pick', proposal }, rev(db)); const album = pickerState(db, run).proposals.find((p) => p.id === proposal)!.album!.id;
+    for (const s of shots) act(db, { do: 'add', album, shot: s.id }, rev(db));
+    for (const x of [{ do: 'shape', album, shape: 'portrait' }, { do: 'narrowed', album }, { do: 'film', album, film: 'Made-up' }, { do: 'final', album, on: true }]) act(db, x as any, rev(db));
+    return album;
+  });
+  finishStage(db, run, 'export', { home: out }); for (const p of await planExport(db, getRun(db, String(run)), out)) await exportAlbum(log, getRun(db, String(run)), p);
+  act(db, { do: 'shape', album: albums[2], shape: 'landscape' }, rev(db));
+  Object.assign(finder, { can: true, lightroom: async () => { opened++; } });
+  const server = await serve(db, log, 0, undefined, undefined, undefined, undefined, new Claude(log, fakeClaude().send)), browser = await chromium.launch(), context = await browser.newContext({ permissions: ['clipboard-read', 'clipboard-write'] }), page = await context.newPage(), wrong: string[] = []; page.on('pageerror', (e: Error) => wrong.push(e.message));
+  try {
+    await page.setViewportSize({ width: 1530, height: 1210 }); await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/#upload/${run}`); const part = page.locator('.intolr'), row = (t: string) => part.locator('.handover li', { hasText: t }), pasted = () => page.evaluate('navigator.clipboard.readText()');
+    await part.waitFor(); await page.locator('#bar').getByRole('button', { name: 'Into Lightroom' }).click(); await page.waitForFunction(() => Math.abs((globalThis as any).document.querySelector('.intolr').getBoundingClientRect().top) < 200);
+    for (const [button, text] of [['Copy the name Throughline', 'Throughline'], ['Copy the name Made-up trip', 'Made-up trip'], ['Copy the name of Red Doors', 'Red Doors'], ['Copy the location of Red Doors', join(out, 'Red Doors')]]) { await part.getByRole('button', { name: button, exact: true }).click(); await page.waitForFunction((t: string) => (globalThis as any).navigator.clipboard.readText().then((x: string) => x === t), text); assert.equal(await pasted(), text); }
+    assert.equal(await row('Changed Since').getByRole('button').count(), 0); await row('Changed Since').getByText('Needs copying again').waitFor(); assert.equal(await page.locator('#bar .main').innerText(), 'Copy to a folder');
+    await part.getByRole('button', { name: 'Open Lightroom' }).click(); await page.waitForTimeout(200); assert.equal(opened, 1);
+    for (const width of [390, 820, 1000, 1530, 2200]) { await page.setViewportSize({ width, height: 900 }); assert.equal(await page.evaluate("[...document.querySelectorAll('.intolr *')].some((x) => x.getBoundingClientRect().right > document.querySelector('main').getBoundingClientRect().right + 1)"), false, `${width} wide`); }
+    assert.deepEqual(wrong, []);
+  } finally { Object.assign(finder, was); await browser.close(); server.closeAllConnections(); server.close(); }
+});

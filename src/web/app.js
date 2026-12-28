@@ -1155,19 +1155,35 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && sorting) { e.prev
 function postsPage() {
   const said = S.review.result?.order ?? [], at = (p) => (said.includes(p.id) ? said.indexOf(p.id) : said.length), list = posts_().sort((a, b) => at(a) - at(b)), rest = albumsNow().filter((p) => !p.album.final), over = !!S.done.finish, broke = copy?.trip === S.trip.id && ['stopped', 'interrupted'].includes(copy.state);
   const some = list.some((p) => p.album.copy && p.album.copy.state !== 'none');
-  show(asks_(over ? "That's a wrap" : 'Ready to post', !list.length ? 'Finalize an album and it shows up here, with its text and its folder.' : [`${count(list.length, 'post')}${list.length > 1 && said.length > 1 ? ', in the order Claude would put them up' : ''}. Copy the text and change what you like. ${some ? 'The photos are in ' : over ? '' : 'The photos go to folders, ready for Lightroom.'}`, some && folderWords(S.home), some && '.', some && !over && list.every((p) => sending(p).kind === 'done') && ` For your iPad, make an album in Lightroom and use File › Add Photos on a folder. Raw photos bring their ${S.looks.length ? 'film and ' : ''}crop.`]), broke && h('div', { className: 'pad' }, ending(copy)),
+  show(asks_(over ? "That's a wrap" : 'Ready to post', !list.length ? 'Finalize an album and it shows up here, with its text and its folder.' : [`${count(list.length, 'post')}${list.length > 1 && said.length > 1 ? ', in the order Claude would put them up' : ''}. Copy the text and change what you like. ${some ? 'The photos are in ' : over ? '' : 'The photos go to folders, ready for Lightroom.'}`, some && folderWords(S.home), some && '.']), broke && h('div', { className: 'pad' }, ending(copy)),
     list.length > 0 && h('div', { className: 'posts' }, list.map((p) => postRow(p, over))),
     rest.length > 0 && !over && h('div', { className: 'pad' }, h('h2', { className: 'later' }, 'Not ready yet'), h('ul', { className: 'plainlist' }, rest.map((p) => h('li', {}, h('a', { href: stepLink(p, standing(p).at) }, p.title), h('span', { className: 'quiet' }, !p.album.shots.length ? ', no photos yet' : !p.album.narrowed ? ', to narrow down first' : !p.album.film ? ', no film yet' : ', to finalize'))))),
-    tidyUp());
+    some && !over && intoLightroom(list), tidyUp());
   if (!list.length || over) return;
-  const togo = list.filter((p) => sending(p).kind === 'you').length, ask = list.filter((p) => needsShape(p) && sending(p).kind === 'you').length, open = S.canOpen && some && h('button', { className: togo ? '' : 'main', onclick: () => openFolder() }, 'Open the folder');
+  const togo = list.filter((p) => sending(p).kind === 'you').length, ask = list.filter((p) => needsShape(p) && sending(p).kind === 'you').length, open = S.canOpen && some && h('button', { onclick: () => openFolder() }, 'Open the folder');
+  const next = some && h('button', { className: togo || copying() ? '' : 'main', onclick: () => document.querySelector('.intolr')?.scrollIntoView({ block: 'start', behavior: still() ? 'instant' : 'smooth' }) }, 'Into Lightroom');
   const covers = h('div', { className: 'tray', 'data-keep': 'posts' }, list.map((p) => { const b = h('button', { className: 'ph', 'aria-label': `Go to ${p.title}`, title: p.title, onclick: () => $(`pick-${p.id}`)?.closest('section').scrollIntoView({ block: 'start', behavior: still() ? 'instant' : 'smooth' }) }, picOf(p, p.album.shots[0], 360)); return shaped(b, p, p.album.shots[0]); }));
-  trayOf(copying() ? 'Copying to folders' : ask ? `${count(ask, 'album')} to make portrait or landscape first` : togo ? `${togo} to copy to ${togo > 1 ? 'folders' : 'a folder'}` : list.length > 1 ? `All ${list.length} are in their folders` : "It's in its folder", covers, open,
+  trayOf(copying() ? 'Copying to folders' : ask ? `${count(ask, 'album')} to make portrait or landscape first` : togo ? `${togo} to copy to ${togo > 1 ? 'folders' : 'a folder'}` : list.length > 1 ? `All ${list.length} are in their folders` : "It's in its folder", covers, open, next,
     (togo > 0 || copying()) && h('button', { className: 'main', disabled: ask > 0 || copying(), onclick: () => start('export', {}) }, togo > 1 ? `Copy ${togo} albums to folders` : 'Copy to a folder'));
 }
 /** A folder the way Finder shows it, without the way to your home folder. */
 const folderWords = (dir) => h('span', { className: 'dir', title: dir }, dir.replace(/^\/(Users|home)\/[^/]+\//, '').replace(/^\//, '').split('/').join(' › '));
 const openFolder = (p) => post('open', { album: p?.id });
+/** Getting the albums into Lightroom, for someone with nobody to ask. Lightroom makes no folders or albums from ours, so those are made by hand, and this hands over every name and location to paste. The steps are the ones tried in Lightroom itself. */
+function intoLightroom(list) {
+  const copyButton = (text, label, say) => h('button', { className: 'small', 'aria-label': say, onclick: () => copyWords(text, 'Copied. Paste it into Lightroom.') }, label), menu = (...way) => h('strong', {}, way.join(' › '));
+  return h('section', { className: 'intolr', 'aria-labelledby': 'lrhead' }, h('div', { className: 'inner' },
+    h('div', {}, h('h2', { id: 'lrhead' }, 'Into Lightroom'), h('p', {}, `Do this on your Mac, in Lightroom (not Lightroom Classic). Your albums then sync to your iPad, and raw photos bring their ${S.looks.length ? 'film and ' : ''}crop.`), S.canOpen && h('button', { onclick: () => post('open', { lightroom: true }) }, 'Open Lightroom')),
+    h('div', {}, h('h3', {}, 'Once for this trip'),
+      h('ol', {}, h('li', {}, 'Choose ', menu('Edit', 'Albums', 'Create Folder'), ' and call it ', h('strong', {}, 'Throughline'), '. Have it from another trip? Skip this. ', copyButton('Throughline', 'Copy name', 'Copy the name Throughline')),
+        h('li', {}, 'Click that folder and make another inside it, called ', h('strong', {}, S.trip.name), '. ', copyButton(S.trip.name, 'Copy name', `Copy the name ${S.trip.name}`)))),
+    h('div', {}, h('h3', {}, 'Then for each album'),
+      h('ol', {}, h('li', {}, 'Click the ', h('strong', {}, S.trip.name), ' folder, choose ', menu('Edit', 'Albums', 'Create Album'), ' and paste the name.'),
+        h('li', {}, 'Click the new album and choose ', menu('File', 'Add Photos'), '.'),
+        h('li', {}, 'Press ', h('kbd', {}, 'Cmd'), ' ', h('kbd', {}, 'Shift'), ' ', h('kbd', {}, 'G'), ', paste the location and press Return.'),
+        h('li', {}, 'Press ', h('strong', {}, 'Review for Import'), ', then ', h('strong', {}, 'Add Photos'), ' at the top right.'))),
+    h('ul', { className: 'handover' }, list.map((p) => { const x = sending(p), ok = x.kind === 'done' && p.album.copy; return h('li', {}, h('div', {}, h('strong', {}, p.title), h('span', { className: `small ${ok ? 'quiet' : x.kind}` }, ok ? count(p.album.shots.length, 'photo') : x.say)), ok && h('div', { className: 'row' }, copyButton(p.title, 'Copy name', `Copy the name of ${p.title}`), copyButton(p.album.copy.dir, 'Copy location', `Copy the location of ${p.title}`))); }))));
+}
 /** Where this album's other films are: the ones it was compared in, or every film when it has no others. */
 const otherFilms = (p) => `#${p.album.whole.looks.length + p.album.aside.length > 1 ? 'whole' : 'films'}/${S.trip.id}/${p.id}/${where().page === 'review' ? 'review' : 'upload'}`;
 /** One post: its photos to swipe through, as people will see them, then the text, and where the files are. */
@@ -1416,6 +1432,8 @@ async function copyText(p) {
   try { await navigator.clipboard.writeText(text); } catch { document.querySelector(`[data-name="text-${p.id}"]`)?.select(); return toast('It is selected. Press Cmd+C to copy it.'); }
   toast('Copied. Paste it into Instagram.');
 }
+/** A name or a location, for another app. When the browser won't copy it, the message shows it. */
+async function copyWords(text, say) { try { await navigator.clipboard.writeText(text); } catch { return toast(`Your browser didn't copy it. It is: ${text}`); } toast(say); }
 /** The text on a slip of paper, to change and copy. */
 function caption(p, over) {
   const c = captions.by[p.id]; if (!c) return h('div', { className: 'slip' }, h('p', { className: 'quiet' }, 'Getting the text…'));
