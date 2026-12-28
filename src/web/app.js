@@ -1235,6 +1235,20 @@ const eyesOn = () => !!S.review.trying || running() && job.step === 'review' && 
 /** Whether Claude is looking at one album again, or will: not when it goes over all of them. */
 const lookingAt = (id) => (running() && job.step === 'review' && job.trip === S.trip.id && job.album === id || S.review.trying?.only === id ? 'now' : asked().some((q) => q.step === 'review' && q.trip === S.trip.id && q.album === id && !q.problem) ? 'next' : '');
 const placeOf = (s) => S.places.find((o) => o.shots.includes(s))?.name ?? '';
+/** The albums Claude went over, in the order it would post them, each with what it said. Those you asked it to look at again come last. */
+function lookedOver() {
+  const r = S.review.result, by = new Map(albumsNow().map((p) => [p.id, p])), order = r.order.map((id) => by.get(id)).filter(Boolean), said = new Map(r.albums.map((x) => [x.album, x]));
+  const list = [...order, ...r.albums.map((x) => by.get(x.album)).filter((p) => p && !order.includes(p))].filter((p) => said.has(p.id)).sort((a, b) => r.late.indexOf(a.id) - r.late.indexOf(b.id)).map((p) => ({ p, ...said.get(p.id), look: S.done.finish ? '' : lookingAt(p.id) }));
+  return { by, order, list };
+}
+/** How many ideas an album has left, in words. */
+function lookWords(y) {
+  if (S.done.finish) return '';
+  if (y.look) return y.look === 'now' ? 'Claude is looking' : 'Claude is next';
+  const n = toSort(y).length, fresh = y.no || y.ideas.length > n ? 0 : y.fresh;
+  if (n) return fresh === n ? count(n, 'new idea') : `${count(n, 'idea')}${fresh ? `, ${fresh} new` : ''}`;
+  return y.fresh === 0 && !y.no && !y.ideas.length ? 'Nothing new' : y.ideas.length || y.no ? '✓ All sorted' : 'Good as it is';
+}
 /** What Claude says about your albums before you go: how they sit together as covers on a profile, and then album by album, one idea at a time. It only suggests, and an album changes only when you do something here. */
 function reviewPage() {
   const { result: r, final, open, changed, done } = S.review, all = albumsNow(), over = !!S.done.finish, at = eyesOn(), short = all.length - final;
@@ -1245,12 +1259,8 @@ function reviewPage() {
     return show(hero('One last look', covers, at && running(), h('p', {}, 'Before you head to Lightroom, Claude goes over your albums with fresh eyes: each one next to the photos you left out, then all of them together as your feed. It suggests, you decide.'),
       over ? h('p', { className: 'quiet' }, 'This trip is finished.') : !final ? h('p', { className: 'quiet' }, 'Finalize an album first. Once they all are, this starts by itself.') : [short > 0 && !at && h('p', { className: 'quiet' }, `${count(short, 'album')} still to finalize. It's best once they're all in, and then it starts by itself.`), runner('review', 'Look now', { look: short ? '' : 'main', note })]));
   }
-  const by = new Map(all.map((p) => [p.id, p])), order = r.order.map((id) => by.get(id)).filter(Boolean), said = new Map(r.albums.map((x) => [x.album, x]));
-  const list = [...order, ...r.albums.map((x) => by.get(x.album)).filter((p) => p && !order.includes(p))].filter((p) => said.has(p.id)).sort((a, b) => r.late.indexOf(a.id) - r.late.indexOf(b.id)).map((p) => ({ p, ...said.get(p.id), look: over ? '' : lookingAt(p.id) })); // those you asked it to look at again come last
-  const x = list.find((y) => y.p.id === where().id), words = (y) => { const n = toSort(y).length, fresh = y.no || y.ideas.length > n ? 0 : y.fresh; return over ? '' : y.look ? (y.look === 'now' ? 'Claude is looking' : 'Claude is next') : n ? (fresh === n ? count(n, 'new idea') : `${count(n, 'idea')}${fresh ? `, ${fresh} new` : ''}`) : y.fresh === 0 && !y.no && !y.ideas.length ? 'Nothing new' : y.ideas.length || y.no ? '✓ All sorted' : 'Good as it is'; }, left = list.reduce((n, y) => n + (y.look ? 0 : toSort(y).length), 0), looking = list.filter((y) => y.look);
-  const door = (id, title, say, todo, look) => h('a', { href: deckLink(id), ariaCurrent: (x?.p.id ?? 0) === id ? 'true' : null, title }, h('strong', {}, title), say && h('span', { className: `small ${look ? 'work' : todo ? '' : 'quiet'}` }, say));
+  const { by, order, list } = lookedOver(), x = list.find((y) => y.p.id === where().id), left = list.reduce((n, y) => n + (y.look ? 0 : toSort(y).length), 0), looking = list.filter((y) => y.look);
   const deck = h('section', { className: 'deck', style: '--ground: var(--table)', 'aria-label': 'One last look' },
-    h('nav', { className: 'doors', 'aria-label': 'Your albums' }, door(0, 'The feed', 'All together'), list.map((y) => door(y.p.id, y.p.title, words(y), !over && toSort(y).length > 0, y.look))),
     x ? albumDeck(x, list, over) : h('div', { className: 'table' }, h('div', { className: 'feedroom' }, order.length > 1 && profile(order), h('div', { className: 'feedtell' }, h('h1', {}, over ? 'How it landed' : open ? "Here's how it lands" : "That's a feed"), h('p', { className: 'lead' }, r.say),
       order.length > 1 && h('p', { className: 'small quiet' }, 'The covers, in the order Claude would post them. Number 1 goes up first.'),
       r.notes.length > 0 && h('ul', { className: 'notes' }, r.notes.map((n) => h('li', {}, h('p', {}, n.why), !over && h('p', { className: 'small links' }, n.albums.map((id) => by.get(id)).filter(Boolean).map((p) => h('a', { href: n.what === 'film' ? otherFilms(p) : `#narrow/${S.trip.id}/${p.id}/review`, 'aria-label': `Change the ${n.what === 'film' ? 'film' : 'photos'} of ${p.title}` }, `${p.title}: ${n.what === 'film' ? 'change film' : 'change photos'}`)))))),
@@ -1310,7 +1320,7 @@ function albumDeck(x, list, over) {
       h('div', { className: 'row' }, !over && undoButton(), next ? h('a', { className: 'btn main', href: deckLink(next.p.id) }, `Next: ${next.p.title}`) : h('a', { className: 'btn main', href: deckLink(0) }, 'See the feed again')))), h('div', { className: 'below' }, prints(p, null, over), again, tools)];
   }
   const top = printCard(p, i, true), what = kindOf(p, i), press = IDEAS[what][1], name = `${info(i.shot).name}, ${p.title}`;
-  return [h('div', { className: 'table' }, ideas.slice(1, 3).map((y, n) => { const c = printCard(p, y); c.style.setProperty('--turn', `${[4, -5][n]}deg`); c.style.setProperty('--sum', top.style.getPropertyValue('--sum')); return c; }).reverse(), top),
+  return [h('h1', { className: 'deckname' }, p.title), h('div', { className: 'table' }, ideas.slice(1, 3).map((y, n) => { const c = printCard(p, y); c.style.setProperty('--turn', `${[4, -5][n]}deg`); c.style.setProperty('--sum', top.style.getPropertyValue('--sum')); return c; }).reverse(), top),
     h('div', { className: 'below' }, h('div', { className: 'row acts' }, h('button', { 'aria-label': `No thanks: ${name}`, onclick: () => toss(top, p, i, false) }, 'No thanks'), h('button', { className: 'main', 'aria-label': `${press}: ${name}`, onclick: () => toss(top, p, i, true) }, press),
       ['add', 'swap'].includes(what) && h('button', { onclick: () => pickSwap(p, i), 'aria-label': `Pick a photo to swap for ${name}` }, what === 'swap' ? 'Swap another' : 'Swap'), ['add', 'swap'].includes(what) && h('button', { 'aria-label': `Find more like ${name}`, onclick: () => moreLike(p, i) }, 'More like this'), i.was === 'add' && h('button', { 'aria-label': `Just add it: ${name}`, onclick: () => { want(i, { out: 0 }); toss(top, p, { ...i, what: 'add' }, true); } }, 'Just add it'), undoButton()), prints(p, i, over), again, tools)];
 }
@@ -1965,15 +1975,22 @@ narrow.addEventListener('change', () => { drawer = false; if (S || where().page 
 
 const albumItem = (p) => { const x = standing(p), at = stepAt(x.at), page = where(), on = ALBUM[page.page] && page.id === p.id, cover = p.album.shots[0] ?? p.examples[0] ?? p.members[0]; return h('li', { className: `item ${x.kind}`, 'data-album': p.id }, h('a', { href: stepLink(p, x.at), 'aria-current': on ? 'true' : null }, cover ? img(cover, 360, '') : h('span', { className: 'nocover' }), h('span', {}, h('strong', {}, p.title), h('span', { className: 'say', 'data-say': p.id }, x.say),
   h('span', { className: 'pips', role: 'img', 'aria-label': x.kind === 'done' ? 'Finished' : `Step ${at + 1} of ${STEPS.length}, ${STEPS[at].t.toLowerCase()}` }, STEPS.map((_, i) => h('i', { className: i < at || x.kind === 'done' ? 'past' : i === at ? 'now' : '' })))))); };
+/** The last look in the panel: your feed, and then each album with the ideas it has left. */
+function lookItems() {
+  const { order, list } = lookedOver(), { page, id } = where(), at = page === 'review' && (list.find((y) => y.p.id === id)?.p.id ?? 0), item = (to, kind, pic, title, say) => h('li', { className: `item ${kind}` }, h('a', { href: deckLink(to), 'aria-current': at === to ? 'true' : null }, pic, h('span', {}, h('strong', {}, title), say && h('span', { className: 'say' }, say))));
+  const cover = (p) => (p.album.shots.length ? img(p.album.shots[0], 360, '') : h('span', { className: 'nocover' }));
+  return h('ul', { className: 'items looks' }, item(0, '', h('span', { className: 'nocover minifeed' }, order.slice(0, 9).reverse().map(cover)), 'The feed', 'All together'),
+    list.map((y) => item(y.p.id, y.look ? 'work' : !S.done.finish && toSort(y).length ? 'you' : '', cover(y.p), y.p.title, lookWords(y))));
+}
 // Albums change places as they get further, but never under your pointer, or while you go through them with the keyboard: then the list keeps its order until you leave it.
 let onAlbums = false, shown = [];
-const isSteady = () => onAlbums || !!document.activeElement?.matches('#side .items :focus-visible');
+const isSteady = () => onAlbums || !!document.activeElement?.matches('#side .albums :focus-visible');
 function panelOrder() {
   const list = inTurn(), was = isSteady() ? shown.map((id) => list.find((p) => p.id === id)) : [], keep = was.length === list.length && was.every(Boolean);
   if (!keep) shown = list.map((p) => p.id);
   return keep ? was : list;
 }
-const places_ = () => new Map([...document.querySelectorAll('#side .item')].map((x) => [x.dataset.album, x.offsetTop]));
+const places_ = () => new Map([...document.querySelectorAll('#side .albums .item')].map((x) => [x.dataset.album, x.offsetTop]));
 /** Shows where each album went, from where it was. */
 function glide(was) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -1981,15 +1998,15 @@ function glide(was) {
 }
 /** Puts the list in its order once you have left it. Only the albums move, so what you went on to press stays. */
 function settleAlbums() {
-  const box = document.querySelector('#side .items'), old = shown.join(); if (!box || isSteady()) return;
+  const box = document.querySelector('#side .albums'), old = shown.join(); if (!box || isSteady()) return;
   const was = places_(), order = panelOrder(); if (shown.join() === old) return;
   box.append(...order.map((p) => box.querySelector(`[data-album="${p.id}"]`)).filter(Boolean)); glide(was);
 }
-$('side').addEventListener('pointerover', (e) => { const was = onAlbums; onAlbums = !!e.target.closest('.items'); if (was && !onAlbums) settleAlbums(); });
+$('side').addEventListener('pointerover', (e) => { const was = onAlbums; onAlbums = !!e.target.closest('.albums'); if (was && !onAlbums) settleAlbums(); });
 $('side').addEventListener('pointerleave', () => { if (onAlbums) { onAlbums = false; settleAlbums(); } });
-$('side').addEventListener('focusout', (e) => { if (e.relatedTarget && e.target.closest('.items') && !e.relatedTarget.closest('.items')) setTimeout(settleAlbums); });
+$('side').addEventListener('focusout', (e) => { if (e.relatedTarget && e.target.closest('.albums') && !e.relatedTarget.closest('.albums')) setTimeout(settleAlbums); });
 
-/** The trip from start to end, the same on every page: where you are in it, and a way to every part. Set-up opens into its steps while you are in it, and albums are always listed. */
+/** The trip from start to end, the same on every page: where you are in it, and a way to every part. A part opens into its steps while you are in it. Albums stay listed until every one is finalized, and then the last look takes over until you have been through it. */
 function tripFlow(page) {
   const list = inTurn(), on = SETUP.includes(page) ? 1 : page === 'themes' ? 2 : ALBUM[page] ? 3 : page === 'review' ? 4 : page === 'upload' ? 5 : 0, sent = posts_(), copyOut = sent.filter((p) => sending(p).kind === 'you').length, busy = sent.some((p) => sending(p).kind === 'work'), steps = setupSteps(), at = steps.find((s) => !s.done), yours = list.filter((p) => standing(p).kind === 'you').length, making = list.some((p) => ['work', 'queued'].includes(standing(p).kind)), over = list.filter((p) => standing(p).kind === 'done').length, go = begun();
   const more = S.picker.proposals.filter((p) => !p.cleared && !p.album && (p.passed || p.own || p.axis === 'asked')).length;
@@ -2010,8 +2027,8 @@ function tripFlow(page) {
   const flow = h('ol', { className: 'flow', 'aria-label': 'This trip, step by step' },
     stage(1, 'Set-up', link('setup'), !at || ready() ? 'Photos, places and marks' : 'Once per trip', { done: ready() || !at }, (on === 1 || !ready() && at) && h('ul', { className: 'subs' }, steps.filter((s) => s.page !== 'ideas' || !ready()).map(sub))),
     stage(2, 'Themes', themesOpen() && link('themes'), themesSay, { done: themesOpen() && S.shortlisted, kind: stuck || (ready() || mine) && !S.shortlisted ? 'yours' : looking ? 'back' : '' }),
-    stage(3, 'Albums', first && stepLink(first, standing(first).at), !list.length ? 'After your shortlist' : !go ? `${list.length} to go through next` : `${over} of ${list.length} done${yours ? `, ${yours} waiting for you` : ''}`, { done: S.shortlisted && over > 0 && over === list.length, kind: !go ? '' : yours ? 'yours' : making ? 'work' : '', go: !go && themesOpen() && toAlbums }, go && list.length > 0 && h('ul', { className: 'items' }, panelOrder().map(albumItem))),
-    stage(4, 'Last look', (list.some((p) => p.album.final) || last.result) && link('review'), eyes ? running() && job.step === 'review' && job.album || S.review.trying?.only || waitsHere('review')?.album ? 'Claude is looking at one again' : 'Claude is going over your albums' : last.result ? last.open ? `${count(last.open, 'idea')} from Claude` : last.done ? 'Claude has been over them' : 'Good to go, says Claude' : all && blind ? 'It stopped. Try again, or skip it' : all ? 'It starts by itself' : 'Once every album is finalized', { done: last.done && !eyes, kind: eyes ? (S.review.trying ? S.review.trying.early : running() && job.step === 'review' && job.early) ? 'back' : 'work' : read && all && !over_ ? 'yours' : '', quiet: !last.result && !all }),
+    stage(3, 'Albums', first && stepLink(first, standing(first).at), !list.length ? 'After your shortlist' : !go ? `${list.length} to go through next` : `${over} of ${list.length} done${yours ? `, ${yours} waiting for you` : ''}`, { done: S.shortlisted && over > 0 && over === list.length, kind: !go ? '' : yours ? 'yours' : making ? 'work' : '', go: !go && themesOpen() && toAlbums }, go && list.length > 0 && (on === 3 || !all) && h('ul', { className: 'items albums' }, panelOrder().map(albumItem))),
+    stage(4, 'Last look', (list.some((p) => p.album.final) || last.result) && link('review'), eyes ? running() && job.step === 'review' && job.album || S.review.trying?.only || waitsHere('review')?.album ? 'Claude is looking at one again' : 'Claude is going over your albums' : last.result ? last.open ? `${count(last.open, 'idea')} from Claude` : last.done ? 'Claude has been over them' : 'Good to go, says Claude' : all && blind ? 'It stopped. Try again, or skip it' : all ? 'It starts by itself' : 'Once every album is finalized', { done: last.done && !eyes, kind: eyes ? (S.review.trying ? S.review.trying.early : running() && job.step === 'review' && job.early) ? 'back' : 'work' : read && all && !over_ ? 'yours' : '', quiet: !last.result && !all }, last.result && (on === 4 || on !== 3 && all && !last.done && !over_) && lookItems()),
     stage(5, 'Post', link('upload'), over_ ? "That's a wrap" : busy ? 'Copying to folders' : copyOut ? `${copyOut} to copy to ${copyOut > 1 ? 'folders' : 'a folder'}` : sent.length ? `${count(sent.length, 'album')} in ${sent.length > 1 ? 'their folders' : 'its folder'}` : 'Once an album is finalized', { done: over_ || sorted, kind: over_ ? '' : busy ? 'work' : copyOut ? 'yours' : '', quiet: !sent.length && !over_ }));
   flow.style.setProperty('--beat', `-${Date.now() % 2400}ms`); // the panel is drawn again often, and the pulse carries on where it was
   flow.style.setProperty('--albums', list.length);
@@ -2210,7 +2227,7 @@ function readyHere(p, photos) {
     : h('strong', {}, `✓ ${all === album.total ? `All ${all} photos are ready` : 'These photos are ready'}, so this is quick.`));
 }
 function panel(page) {
-  const box = $('side'), spots = () => [box, box.querySelector('.flow'), box.querySelector('.items'), box.querySelector('#status')], at = spots().map((x) => x?.scrollTop ?? 0), was = places_(), old = shown.join();
+  const box = $('side'), spots = () => [box, box.querySelector('.flow'), box.querySelector('.albums'), box.querySelector('.looks'), box.querySelector('#status')], at = spots().map((x) => x?.scrollTop ?? 0), was = places_(), old = shown.join();
   box.hidden = page === 'trips' || folded();
   document.body.classList.toggle('panelled', !box.hidden);
   if (box.hidden) { onAlbums = false; return box.replaceChildren(); }
