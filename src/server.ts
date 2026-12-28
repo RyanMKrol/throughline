@@ -25,7 +25,7 @@ import { folderPath, next, planCopies, planFilmPreviews, planAdvise, planGather,
 import { filmed, filmPath, isSetUp, lookNamed, keepFilm, looksFound, setFilmPhotos } from './previews.ts';
 import { FilmQueue } from './queue.ts';
 import { planReset } from './reset.ts';
-import { closeReview, moreLike, pickedFor, reviewState, turnDown } from './review.ts';
+import { closeReview, moreLike, pickedFor, putLast, reviewState, turnDown } from './review.ts';
 import { Preparer, readySecs } from './ready.ts';
 import { when } from './stages/look.ts';
 import { showTips } from './tips.ts';
@@ -172,7 +172,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           const one = step === 'review' && b.album ? Number(b.album) : 0; if (one) albumOf(run.id, one);
           const p = step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'review' ? planReview(db, run, one) : null;
           if (p?.problem) throw new Refused(p.problem);
-          await asked.ask(step as Waits, run.id, run.name, step === 'prepare' ? run.folder : '', one);
+          await asked.ask(step as Waits, run.id, run.name, step === 'prepare' ? run.folder : '', one); if (one) putLast(db, run.id, one);
           log.event('change', { what: 'asked', step, trip: run.id });
           return send(200, { job: jobs.current, ...films(run.id) });
         }

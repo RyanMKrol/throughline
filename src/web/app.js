@@ -130,7 +130,7 @@ function trayOf(say, items, ...ways) { $('bar').hidden = false; $('bar').replace
 new ResizeObserver(([e]) => { const tall = e.target.offsetHeight; if (tall) document.documentElement.style.setProperty('--bar', `${tall}px`); }).observe(document.querySelector('#bar'));
 let toastTimer;
 function toast(text, undo) {
-  ([$('jobs'), $('naming'), $('post')].find((d) => d.open) ?? document.body).append($('toast')); // over all jobs, or a title or post being typed, when those are open
+  ([$('jobs'), $('naming'), $('post'), $('spread')].find((d) => d.open) ?? document.body).append($('toast')); // over all jobs, or a title or post being typed, when those are open
   $('toast').replaceChildren(h('p', { className: 'row' }, text, undo && h('button', { onclick: () => { $('toast').replaceChildren(); undo(); } }, 'Undo')));
   clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').replaceChildren(), undo ? 10000 : 6000);
 }
@@ -268,22 +268,24 @@ function afterPlaces() {
 }
 
 // ---- photo viewer ----
-/** One photo, as large as the window. On an album page it can also be chosen from here. */
-function view(list, at, choose) {
+/** One photo, as large as the window. On an album page it can also be chosen from here. With an album (its theme's number) it shows as it will be posted: in the album's shape, your crop and its film. On the last look it can be taken out from here too. */
+function view(list, at, choose, id) {
   const box = $('big'), paint = () => {
+    const p = id && albumsNow().find((y) => y.id === id), out = p && where().page === 'review' && !S.done.finish; if (out) { list = p.album.shots; at = Math.min(at, list.length - 1); }
     const s = list[at], x = info(s), mine = choose && album_().album.shots.includes(s);
     // Each button has its own place, whatever the name or the number of frames, so it doesn't move from photo to photo.
-    box.replaceChildren(bigImg(s, 1620), h('div', { className: 'viewer' },
+    box.replaceChildren(p ? h('div', { className: 'fitted' }, shaped(h('div', { className: 'stack' }, h('img', { src: inFilm(p, s, 1620) || src(s, 1620), alt: `${info(s).name}, as it is in the album` })), p, s)) : bigImg(s, 1620), h('div', { className: 'viewer' },
       h('button', { onclick: () => step(-1), disabled: at === 0 }, 'Previous'), h('div', { className: 'about' }, h('span', {}, `${x.name} · ${x.when}${choose && standout(album_(), s) && remember('labels') !== 'off' ? " · Claude's standout" : ''}`),
       choose && x.frames.length > 0 && h('span', { className: 'row' }, 'Similar frames: ', x.frames.map((f, i) => h('button', { ariaPressed: String(f.id === x.lead), 'aria-label': `Frame ${i + 1}, ${f.name}`, onclick: () => frame(s, f.id).then(paint) }, i + 1)))),
       choose && h('button', { className: `choose ${mine ? '' : 'main'}`, onclick: () => choose(s).then(paint) }, pressWords(mine)),
+      out && [h('button', { disabled: !(canUndo() && undoing.album === id), onclick: async (e) => { e.currentTarget.disabled = true; await undoIt(); paint(); } }, 'Undo'), h('button', { disabled: list.length < 2, onclick: async (e) => { e.currentTarget.disabled = true; await takeOut(p, s); paint(); } }, 'Take it out')],
       h('button', { onclick: () => step(1), disabled: at === list.length - 1 }, 'Next'), h('button', { onclick: () => box.close() }, 'Close')));
   };
   const step = (d) => { at = Math.max(0, Math.min(list.length - 1, at + d)); paint(); };
   box.onkeydown = (e) => { if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1); };
   paint(); box.showModal();
 }
-const photo = (s, list, extra = {}) => h('button', { className: 'ph', type: 'button', onclick: () => view(list, list.indexOf(s)), 'aria-label': `Open ${info(s).name}` }, bigImg(s, extra.size));
+const photo = (s, list, extra = {}) => h('button', { className: 'ph', type: 'button', onclick: () => view(list, list.indexOf(s), null, extra.album), 'aria-label': `Open ${info(s).name}` }, bigImg(s, extra.size));
 
 /** An album as a post: one large photo at a time, swiped in order, in the album's shape. Until it has one, tall photos are trimmed to 4:5 and wide ones have bands. Its place is kept when the page redraws. */
 function post45(p, list, { draw = (s) => bigImg(s, 1620), open = (i) => view(list, i), key = 'reel', start = 0, moved = () => {} } = {}) {
@@ -985,7 +987,7 @@ async function frame(shot, id) { const s = await post('frame', { shot, photo: id
 /** The album's photos in the tray, in their order. In a film once it has one and they are made. Where you put them in order (`sorts`), a drag moves one, and so do the arrow keys. */
 function photoTray(p, sorts) {
   const { shots } = p.album; sorts &&= shots.length > 1;
-  const tile = (s, n) => shaped(h('button', { className: 'ph', 'aria-label': sorts ? `${n + 1}: ${info(s).name}${n ? '' : ', the cover'}. The arrow keys move it` : `See ${info(s).name} larger`, onclick: () => view(p.album.shots, p.album.shots.indexOf(s)) }, h('img', { src: (where().page === 'done' || sorts && returning(p)) && inFilm(p, s, 360) || src(s, 360), alt: '', loading: 'lazy' })), p, s);
+  const tile = (s, n) => shaped(h('button', { className: 'ph', 'aria-label': sorts ? `${n + 1}: ${info(s).name}${n ? '' : ', the cover'}. The arrow keys move it` : `See ${info(s).name} larger`, onclick: () => view(p.album.shots, p.album.shots.indexOf(s), null, p.id) }, h('img', { src: (where().page === 'done' || sorts && returning(p)) && inFilm(p, s, 360) || src(s, 360), alt: '', loading: 'lazy' })), p, s);
   if (!sorts) return h('div', { className: 'tray', 'data-keep': 'tray' }, shots.map(tile));
   const list = h('ol', { className: 'tray order', 'data-keep': 'tray', 'aria-label': `${p.title}, in order` }, shots.map((s, n) => h('li', { 'data-shot': s, title: n ? null : 'The cover' }, tile(s, n)))); sortable(list); byArrows(list); return list;
 }
@@ -1082,9 +1084,9 @@ async function saveOrder(list) {
 }
 /** The same from the strip of the last look, where the page is drawn again once the last one is saved. The focus stays on the photo that moved. */
 async function saveStrip(list, was, shots) {
-  const p = album_(), on = list.contains(document.activeElement) && document.activeElement.closest('li').dataset.shot;
+  const p = album_(), on = list.contains(document.activeElement) && document.activeElement.closest('li').dataset.shot, root = list.closest('dialog') ?? main;
   saves++; const ok = await dealt(p, () => change({ do: 'order', album: p.album.id, shots }), () => change({ do: 'undo' })); saves--; if (!ok) p.album.shots = was;
-  if (where().page !== 'review' || saves) return; draw(); if (on) document.querySelector(`.prints [data-shot="${on}"] .ph`)?.focus({ preventScroll: true });
+  if (where().page !== 'review' || saves) return; draw(); if (on) root.querySelector(`ol [data-shot="${on}"] .ph`)?.focus({ preventScroll: true });
 }
 let sorting = null; // the photo being dragged to another place. The page isn't drawn again under it
 /** Dragging a photo moves it, and the others make room. A finger holds it first, because a swipe scrolls. Near the top or the bottom the page scrolls along. Esc puts it back. */
@@ -1093,7 +1095,7 @@ function sortable(list) {
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const lift = () => {
     const { x, li } = d, pic = li.querySelector('.ph'), r = pic.getBoundingClientRect(), w = Math.min(r.width, 260), k = w / r.width, copy = pic.cloneNode(true);
-    copy.className = 'ph lifted'; copy.tabIndex = -1; copy.ariaHidden = 'true'; Object.assign(copy.style, { width: `${w}px`, height: `${r.height * k}px` }); document.body.append(copy);
+    copy.className = 'ph lifted'; copy.tabIndex = -1; copy.ariaHidden = 'true'; Object.assign(copy.style, { width: `${w}px`, height: `${r.height * k}px` }); (list.closest('dialog') ?? document.body).append(copy);
     Object.assign(d, { copy, dx: (x - r.left) * k, dy: (d.y - r.top) * k, was: [...list.children], up: true }); dragged = true;
     list.setPointerCapture(d.id); li.classList.add('gap'); document.body.classList.add('sorting');
     sorting = { stop: () => end(false), again: false }; follow_(); d.frame = requestAnimationFrame(edge);
@@ -1109,8 +1111,8 @@ function sortable(list) {
   const edge = (now) => {
     if (!d?.up) return;
     if (list.matches('.tray')) { const o = list.getBoundingClientRect(), by = d.x < o.left + 50 ? d.x - o.left - 50 : d.x > o.right - 50 ? d.x - o.right + 50 : 0, x = list.scrollLeft; list.scrollLeft += Math.max(-1, Math.min(1, by / 50)) * .7 * Math.min(40, now - (then || now)); if (list.scrollLeft !== x) place(); then = now; return void (d.frame = requestAnimationFrame(edge)); }
-    const top = $('top').getBoundingClientRect().bottom, foot = $('bar').hidden ? innerHeight : $('bar').getBoundingClientRect().top, near = 90, push = d.y < top + near ? -(top + near - d.y) : d.y > foot - near ? d.y - foot + near : 0, y = scrollY;
-    if (push) { scrollBy({ top: Math.max(-1, Math.min(1, push / near)) * 1.1 * Math.min(40, now - (then || now)), behavior: 'instant' }); if (scrollY !== y) place(); }
+    const over = list.closest('dialog'), top = over ? over.querySelector('header').getBoundingClientRect().bottom : $('top').getBoundingClientRect().bottom, foot = over || $('bar').hidden ? innerHeight : $('bar').getBoundingClientRect().top, near = 90, push = d.y < top + near ? -(top + near - d.y) : d.y > foot - near ? d.y - foot + near : 0, room = over ?? document.scrollingElement, y = room.scrollTop;
+    if (push) { room.scrollBy({ top: Math.max(-1, Math.min(1, push / near)) * 1.1 * Math.min(40, now - (then || now)), behavior: 'instant' }); if (room.scrollTop !== y) place(); }
     then = now; d.frame = requestAnimationFrame(edge);
   };
   const end = (keep) => {
@@ -1167,7 +1169,7 @@ const otherFilms = (p) => `#${p.album.whole.looks.length + p.album.aside.length 
 /** One album on that page: all of it in its film, whether you chose it, and where its copies are. */
 function pickRow(p, over) {
   const a = p.album, ask = needsShape(p), x = a.upload && sending(p), look = S.looks.find((l) => lookName(l) === a.film), n = a.shots.length, short = a.shots.filter((s) => !inFilm(p, s, 900)).length, soon = look && coming(p), id = `pick-${p.id}`;
-  const strip = h('div', { className: 'whole-strip', 'data-keep': id }, h('div', {}, a.shots.map((s) => { const b = shaped(photo(s, a.shots, { size: 900 }), p, s); const film = inFilm(p, s, 900); if (film) b.querySelector('img').src = film; return b; })));
+  const strip = h('div', { className: 'whole-strip', 'data-keep': id }, h('div', {}, a.shots.map((s) => { const b = shaped(photo(s, a.shots, { size: 900, album: p.id }), p, s); const film = inFilm(p, s, 900); if (film) b.querySelector('img').src = film; return b; })));
   strip.style.setProperty('--sum', sumOf(p, a.shots));
   return h('section', { 'aria-labelledby': id },
     h('div', { className: 'head' }, h('div', {}, h('h2', { id }, h('a', { href: stepLink(p, standing(p).at) }, p.title)), h('p', { className: 'inphotos small' }, h('span', { className: 'quiet' }, `${count(n, 'photo')}${a.shape && `, ${a.shape}`}${n > S.picker.max ? `. Instagram takes ${S.picker.max} at most.` : ''}`), !over && h('a', { href: `#narrow/${S.trip.id}/${p.id}/upload`, 'aria-label': `Change the photos of ${p.title}` }, 'Change photos')),
@@ -1182,6 +1184,8 @@ function pickRow(p, over) {
 // ---- the last look ----
 /** Claude is at it, or about to be: you asked, and it waits for its turn. */
 const eyesOn = () => !!S.review.trying || running() && job.step === 'review' && job.trip === S.trip.id || !!waitsHere('review') && !waitsHere('review').problem;
+/** Whether Claude is looking at one album again, or will: not when it goes over all of them. */
+const lookingAt = (id) => (running() && job.step === 'review' && job.trip === S.trip.id && job.album === id || S.review.trying?.only === id ? 'now' : asked().some((q) => q.step === 'review' && q.trip === S.trip.id && q.album === id && !q.problem) ? 'next' : '');
 const placeOf = (s) => S.places.find((o) => o.shots.includes(s))?.name ?? '';
 /** What Claude says about your albums before you go: how they sit together as covers on a profile, and then album by album, one idea at a time. It only suggests, and an album changes only when you do something here. */
 function reviewPage() {
@@ -1194,18 +1198,18 @@ function reviewPage() {
       over ? h('p', { className: 'quiet' }, 'This trip is finished.') : !final ? h('p', { className: 'quiet' }, 'Finalize an album first. Once they all are, this starts by itself.') : [short > 0 && !at && h('p', { className: 'quiet' }, `${count(short, 'album')} still to finalize. It's best once they're all in, and then it starts by itself.`), runner('review', 'Look now', { look: short ? '' : 'main', note })]));
   }
   const by = new Map(all.map((p) => [p.id, p])), order = r.order.map((id) => by.get(id)).filter(Boolean), said = new Map(r.albums.map((x) => [x.album, x]));
-  const list = [...order, ...r.albums.map((x) => by.get(x.album)).filter((p) => p && !order.includes(p))].filter((p) => said.has(p.id)).map((p) => ({ p, ...said.get(p.id) }));
-  const x = list.find((y) => y.p.id === where().id), words = (y) => (over ? '' : toSort(y).length ? count(toSort(y).length, 'idea') : y.ideas.length || y.no ? '✓ All sorted' : 'Good as it is');
-  const door = (id, title, say, todo) => h('a', { href: deckLink(id), ariaCurrent: (x?.p.id ?? 0) === id ? 'true' : null, title }, h('strong', {}, title), say && h('span', { className: `small ${todo ? '' : 'quiet'}` }, say));
+  const list = [...order, ...r.albums.map((x) => by.get(x.album)).filter((p) => p && !order.includes(p))].filter((p) => said.has(p.id)).sort((a, b) => r.late.indexOf(a.id) - r.late.indexOf(b.id)).map((p) => ({ p, ...said.get(p.id), look: over ? '' : lookingAt(p.id) })); // those you asked it to look at again come last
+  const x = list.find((y) => y.p.id === where().id), words = (y) => { const n = toSort(y).length, fresh = y.no || y.ideas.length > n ? 0 : y.fresh; return over ? '' : y.look ? (y.look === 'now' ? 'Claude is looking' : 'Claude is next') : n ? (fresh === n ? count(n, 'new idea') : `${count(n, 'idea')}${fresh ? `, ${fresh} new` : ''}`) : y.fresh === 0 && !y.no && !y.ideas.length ? 'Nothing new' : y.ideas.length || y.no ? '✓ All sorted' : 'Good as it is'; }, left = list.reduce((n, y) => n + (y.look ? 0 : toSort(y).length), 0), looking = list.filter((y) => y.look);
+  const door = (id, title, say, todo, look) => h('a', { href: deckLink(id), ariaCurrent: (x?.p.id ?? 0) === id ? 'true' : null, title }, h('strong', {}, title), say && h('span', { className: `small ${look ? 'work' : todo ? '' : 'quiet'}` }, say));
   const deck = h('section', { className: 'deck', style: '--ground: var(--table)', 'aria-label': 'One last look' },
-    h('nav', { className: 'doors', 'aria-label': 'Your albums' }, door(0, 'The feed', 'All together'), list.map((y) => door(y.p.id, y.p.title, words(y), !over && toSort(y).length > 0))),
+    h('nav', { className: 'doors', 'aria-label': 'Your albums' }, door(0, 'The feed', 'All together'), list.map((y) => door(y.p.id, y.p.title, words(y), !over && toSort(y).length > 0, y.look))),
     x ? albumDeck(x, list, over) : h('div', { className: 'table' }, h('div', { className: 'feedroom' }, order.length > 1 && profile(order), h('div', { className: 'feedtell' }, h('h1', {}, over ? 'How it landed' : open ? "Here's how it lands" : "That's a feed"), h('p', { className: 'lead' }, r.say),
       order.length > 1 && h('p', { className: 'small quiet' }, 'The covers, in the order Claude would post them. Number 1 goes up first.'),
       r.notes.length > 0 && h('ul', { className: 'notes' }, r.notes.map((n) => h('li', {}, h('p', {}, n.why), !over && h('p', { className: 'small links' }, n.albums.map((id) => by.get(id)).filter(Boolean).map((p) => h('a', { href: n.what === 'film' ? otherFilms(p) : `#narrow/${S.trip.id}/${p.id}/review`, 'aria-label': `Change the ${n.what === 'film' ? 'film' : 'photos'} of ${p.title}` }, `${p.title}: ${n.what === 'film' ? 'change film' : 'change photos'}`)))))),
-      !over && open > 0 && ((y) => h('div', { className: 'row' }, h('a', { className: 'btn main', href: deckLink(y.p.id) }, `Start with ${y.p.title}`)))(list.find((y) => toSort(y).length)),
+      !over && left > 0 && ((y) => h('div', { className: 'row' }, h('a', { className: 'btn main', href: deckLink(y.p.id) }, `Start with ${y.p.title}`)))(list.find((y) => !y.look && toSort(y).length)),
       (at || broke || (changed || better) && !over) && h('div', { className: 'again' }, (changed || better) && !at && h('p', { className: 'small quiet' }, changed ? "Your albums or marks have changed since. That's fine, but Claude can look again: at all of them here, or at one on its own page." : 'Claude can now look for better versions of your photos too: in all of them here, or in one on its own page.'), runner('review', 'Look again', { look: '', note }))))));
   show(deck);
-  if (!over) foot(open ? `${count(open, 'idea')} left. Take them or leave them.` : 'All sorted', done ? h('a', { className: `btn ${open ? '' : 'main'}`, href: link('upload') }, 'Choose what to upload') : h('button', { className: open ? '' : 'main', onclick: async () => { const s = await post('review', { done: true }); if (s) { S = s; location.hash = link('upload'); } } }, 'Choose what to upload'));
+  if (!over) foot(left ? `${count(left, 'idea')} left. Take them or leave them.` : looking.length ? `Claude is still looking at ${looking.length === 1 ? looking[0].p.title : count(looking.length, 'album')}.` : 'All sorted', done ? h('a', { className: `btn ${open ? '' : 'main'}`, href: link('upload') }, 'Choose what to upload') : h('button', { className: open ? '' : 'main', onclick: async () => { const s = await post('review', { done: true }); if (s) { S = s; location.hash = link('upload'); } } }, 'Choose what to upload'));
 }
 const deckLink = (id) => `${link('review')}${id ? `/${id}` : ''}`;
 const toSort = (x) => x.ideas.filter((i) => i.state === 'open');
@@ -1222,7 +1226,8 @@ const kindOf = (p, i) => (i.what === 'swap' && !p.album.shots.includes(i.out) ? 
 /** What you want different about an idea, by its key: out is the photo to make room, shot the one to bring in. You see it on the print before anything changes. */
 const yours = new Map(), yourKey = (i) => `${S.trip.id} ${i.key}`, want = (i, x) => yours.set(yourKey(i), { ...yours.get(yourKey(i)), ...x });
 function asPicked(p, i) {
-  const { out, shot } = yours.get(yourKey(i)) ?? {}, { shots } = p.album;
+  const { out, shot, cut } = yours.get(yourKey(i)) ?? {}, { shots } = p.album;
+  if (cut && i.beside?.includes(cut)) return { ...i, shot: cut, beside: [i.shot, ...i.beside.filter((s) => s !== cut)], mine: true, why: 'You would rather cut this one.' };
   if (shot && shot !== i.shot && !shots.includes(shot)) i = { ...i, shot, mine: true, have: false, why: "You picked this one in place of Claude's." };
   return out && shots.includes(out) ? { ...i, what: 'swap', out, was: i.what } : i;
 }
@@ -1231,7 +1236,8 @@ let lastPrint = '';                       // the print on top. It only drops in 
 const printKey = (i) => `${i.key} ${i.shot} ${i.out ?? ''}`;
 let undoing = null;                       // how to take back what you did last here, and the album it was in
 const canUndo = () => undoing && undoing.trip === S.trip.id && (undoing.rev === undefined || undoing.rev === S.rev);
-const undoButton = () => canUndo() && h('button', { onclick: async (e) => { e.currentTarget.disabled = true; const u = undoing; undoing = null; if (await u.go()) { if (location.hash !== deckLink(u.album)) location.hash = deckLink(u.album); } else undoing = u; draw(); } }, 'Undo');
+async function undoIt() { const u = undoing; if (!canUndo()) return; undoing = null; if (await u.go()) { if (location.hash !== deckLink(u.album)) location.hash = deckLink(u.album); } else undoing = u; draw(); }
+const undoButton = () => canUndo() && h('button', { onclick: (e) => { e.currentTarget.disabled = true; undoIt(); } }, 'Undo');
 /** Does something to an album from this page, and remembers how to take it back. An album change can be taken back until the next one. */
 async function dealt(p, go, back, album = true) {
   const was = undoing, mine = undoing = { trip: S.trip.id, album: p.id, go: back }, s = await go(); if (!s) { undoing = was; return; }
@@ -1243,15 +1249,16 @@ const sayNo = async (key, back) => { const s = await post('review', { off: key, 
 function albumDeck(x, list, over) {
   const { p } = x, a = p.album, ideas = over ? [] : toSort(x).map((y) => asPicked(p, y)), i = ideas[0], few = a.shots.slice(0, 7), mid = (few.length - 1) / 2, dealtKey = `${S.trip.id}-${p.id}`;
   const fan = () => h('div', { className: 'fan', 'aria-hidden': 'true', style: `--few: ${few.length}; --r: ${Math.max(...few.map((s) => sits(p, s).r))}` }, few.map((s, n) => { const e = picOf(p, s); shaped(e, p, s); e.style.setProperty('--tilt', `${(n - mid) * 5}deg`); e.style.setProperty('--drop', `${(n - mid) ** 2 * 3}px`); e.style.setProperty('--wait', `${n * 45}ms`); return e; }));
-  if (i && !begunDeck.has(dealtKey)) return h('div', { className: 'table' }, h('div', { className: 'intro' }, fan(), h('h1', {}, p.title), h('p', { className: 'lead' }, x.say),
+  if (x.look) begunDeck.delete(dealtKey); // what comes of it is dealt from the start
+  if (i && !x.look && !begunDeck.has(dealtKey)) return h('div', { className: 'table' }, h('div', { className: 'intro' }, fan(), h('h1', {}, p.title), h('p', { className: 'lead' }, x.say),
     h('button', { className: 'main big', onclick: () => { begunDeck.add(dealtKey); draw(); document.querySelector('.deck .acts .main')?.focus({ preventScroll: true }); } }, ideas.length > 1 ? `Deal me ${ideas.length} ideas` : 'Show me the idea'), h('p', { className: 'small quiet' }, 'Drag a print right for yes, left for no. Or use the buttons.')));
   const tools = !over && h('p', { className: 'small links' }, h('a', { href: `#narrow/${S.trip.id}/${p.id}/review`, 'aria-label': `Change the photos of ${p.title}`, onclick: () => { lastAlbum = p.id; openMore = openRest = openTall = openCut = false; } }, 'Change photos'), h('a', { href: otherFilms(p), 'aria-label': `Change the film of ${p.title}` }, 'Change film'));
   // Only when it has something to go on: you changed the album, or it can now look for more than it did.
   const broke = job?.trip === S.trip.id && job.step === 'review' && job.album === p.id && failed(), atIt = running() && job.step === 'review' && job.trip === S.trip.id && (!job.album || job.album === p.id) || S.review.trying && (!S.review.trying.only || S.review.trying.only === p.id) || asked().some((q) => q.step === 'review' && q.trip === S.trip.id && (!q.album || q.album === p.id));
   const again = !over && a.final && (x.again || broke || atIt) && h('div', { className: 'relook' }, !atIt && h('p', {}, x.again === 'better' ? 'Claude can now look for better versions of your photos too.' : x.again ? "You've changed this album since Claude looked." : ''), runner('review', 'Look again', { look: '', note: `Only at this album. ${cost(3)}`, album: p.id }));
-  if (!i) {
-    lastPrint = ''; const yes = x.ideas.filter((y) => y.state === 'taken').length, next = list[list.findIndex((y) => y.p === p) + 1], none = !x.ideas.length && !x.no;
-    return [h('div', { className: 'table' }, h('div', { className: 'intro' }, fan(), h('h1', {}, over ? p.title : none ? 'Nothing to change here' : yes ? `${count(yes, 'change')} later, it's looking good` : 'Kept just as you had it'), none || over ? h('p', { className: 'lead' }, x.say) : null, !over && h('p', { className: 'quiet' }, `${p.title}, ${count(a.shots.length, 'photo')}`),
+  if (!i || x.look) {
+    lastPrint = ''; const yes = x.ideas.filter((y) => y.state === 'taken').length, todo = list.find((y) => y !== x && !y.look && toSort(y).length), next = x.look ? todo : list[list.indexOf(x) + 1] ?? todo, none = !x.ideas.length && !x.no, nothing = x.fresh === 0 && none;
+    return [h('div', { className: 'table' }, h('div', { className: 'intro' }, fan(), h('h1', {}, over ? p.title : x.look ? (x.look === 'now' ? 'Claude is looking again' : 'Claude looks at this next') : nothing ? 'Nothing new this time' : none ? 'Nothing to change here' : yes ? `${count(yes, 'change')} later, it's looking good` : 'Kept just as you had it'), x.look ? h('p', { className: 'lead' }, next ? 'Go on with the others. This one waits for you at the end.' : 'What it finds will be here.') : none || over ? h('p', { className: 'lead' }, x.say) : null, !over && h('p', { className: 'quiet' }, `${p.title}, ${count(a.shots.length, 'photo')}`),
       h('div', { className: 'row' }, !over && undoButton(), next ? h('a', { className: 'btn main', href: deckLink(next.p.id) }, `Next: ${next.p.title}`) : h('a', { className: 'btn main', href: deckLink(0) }, 'See the feed again')))), h('div', { className: 'below' }, prints(p, null, over), again, tools)];
   }
   const top = printCard(p, i, true), what = kindOf(p, i), press = IDEAS[what][1], name = `${info(i.shot).name}, ${p.title}`;
@@ -1263,10 +1270,12 @@ function albumDeck(x, list, over) {
 function printCard(p, i, top) {
   const what = kindOf(p, i), a = p.album, frame = what === 'frame', other = top && (what === 'swap' ? i.out : what === 'cover' ? a.shots[0] : frame ? i.shot : 0), plain = a.film && !(frame ? i.photo : inFilm(p, i.shot, 900)), wider = frame && albumsNow().filter((y) => y.album.shots.includes(i.shot)).length > 1, place = ['add', 'swap'].includes(what) && placeOf(i.shot);
   const one = (s, cls, say) => h('figure', {}, shaped(h('div', { className: `ph ${cls}` }, picOf(p, s, 1620, top ? `${say || IDEAS[what][0]} ${info(s).name}` : '')), p, s), say && h('figcaption', { className: 'small' }, say));
+  const stays = top && what === 'cut' ? i.beside ?? [] : [], rs = other ? [sits(p, other).r, sits(p, i.shot).r] : [i.shot, ...stays].map((s) => sits(p, s).r), many = rs.length > 1, claudes = S.review.result.albums.find((x) => x.album === p.id)?.ideas.find((x) => x.key === i.key)?.shot;
+  const stay = (s) => { const f = one(s, '', 'Stays'); f.append(h('button', { className: 'small', 'aria-label': `Cut ${info(s).name} instead`, onclick: () => { want(i, { cut: s === claudes ? 0 : s }); draw(); document.querySelector('.deck .acts .main')?.focus({ preventScroll: true }); } }, 'Cut this one instead')); return f; };
   // What is there now and what would take its place, side by side, so there is nothing to press to compare them.
-  const pics = other ? [one(other, '', what === 'cover' ? 'The cover now' : frame ? 'The one you have' : 'Goes out'), one(i.shot, 'coming', what === 'cover' ? 'The new cover' : frame ? 'Taken just before or after' : 'Comes in')] : [one(i.shot, 'coming')], sum = (other ? sits(p, other).r : 0) + sits(p, i.shot).r;
+  const pics = other ? [one(other, '', what === 'cover' ? 'The cover now' : frame ? 'The one you have' : 'Goes out'), one(i.shot, 'coming', what === 'cover' ? 'The new cover' : frame ? 'Taken just before or after' : 'Comes in')] : [one(i.shot, 'coming', stays.length ? 'Goes out' : ''), ...stays.map(stay)], sum = rs.reduce((n, r) => n + r, 0);
   if (frame && other) pics[1].querySelector('img').src = frameIn(p, i, 1620);
-  const c = h('article', { className: `print ${top ? 'top' : ''} ${other ? 'pair' : ''} ${sum > 2 ? 'flat' : ''} ${top && lastPrint !== printKey(i) ? 'arrive' : ''}`, 'data-idea': i.key, inert: !top, style: `--sum: ${sum}; --cols: ${other ? `${sits(p, other).r}fr ${sits(p, i.shot).r}fr` : '1fr'}` }, top && [h('span', { className: 'stamp yes', 'aria-hidden': 'true' }, 'Yes!'), h('span', { className: 'stamp no', 'aria-hidden': 'true' }, 'Nope')], h('div', { className: 'pics' }, pics),
+  const c = h('article', { className: `print ${top ? 'top' : ''} ${many ? 'pair' : ''} ${rs.length > 2 ? 'versus' : ''} ${sum > 2 ? 'flat' : ''} ${top && lastPrint !== printKey(i) ? 'arrive' : ''}`, 'data-idea': i.key, inert: !top, style: `--sum: ${sum}; --cols: ${many ? rs.map((r) => `${r}fr`).join(' ') : '1fr'}` }, top && [h('span', { className: 'stamp yes', 'aria-hidden': 'true' }, 'Yes!'), h('span', { className: 'stamp no', 'aria-hidden': 'true' }, 'Nope')], h('div', { className: 'pics' }, pics),
     h('div', { className: 'cap' }, h('h2', {}, IDEAS[what][0]), h('p', {}, i.why), i.have && h('p', { className: 'have' }, 'You already have one much like it in here.'), (place || plain || wider) && h('p', { className: 'from' }, [place, wider && 'It changes in every album that has this photo', plain && `shown without ${a.film} for now`].filter(Boolean).join(', '))));
   if (!top) return c;
   lastPrint = printKey(i);
@@ -1298,21 +1307,37 @@ function flyIn(from, p, s) {
   const x = from.left + from.width / 2 - r.left - r.width / 2, y = from.top + from.height / 2 - r.top - r.height / 2, k = from.width / r.width;
   f.animate([{ transform: `translate(${x}px, ${y}px) scale(${k})` }, { transform: `translate(${x * .35}px, ${y * .5 - 60}px) scale(${1 + (k - 1) * .45}) rotate(5deg)`, offset: .5 }, { transform: 'none' }], { duration: 620, easing: 'cubic-bezier(.4, 0, .2, 1)' }).finished.finally(() => { f.remove(); to.style.visibility = ''; });
 }
+const takeOut = (p, s) => dealt(p, () => change({ do: 'cut', album: p.album.id, shot: s }), () => change({ do: 'undo' }));
 /** Takes a photo out of the album, the same as cutting it on Narrow down. Undo puts it back in its place. */
 async function outOfStrip(e, p, s, n) {
-  const box = e.currentTarget.closest('.prints'), keys = e.detail === 0; for (const b of box.querySelectorAll('.off')) b.disabled = true;
-  if (!await dealt(p, () => change({ do: 'cut', album: p.album.id, shot: s }), () => change({ do: 'undo' }))) return where().page === 'review' && draw();
-  if (keys) { const all = document.querySelectorAll('.prints .off'); (all[Math.min(n, all.length - 1)] ?? document.querySelector('.deck .acts .main'))?.focus({ preventScroll: true }); }
+  const box = e.currentTarget.closest('ol'), root = box.closest('dialog') ?? main, keys = e.detail === 0; for (const b of box.querySelectorAll('.off')) b.disabled = true;
+  if (!await takeOut(p, s)) return where().page === 'review' && draw();
+  if (keys) { const all = root.querySelectorAll('ol .off'); (all[Math.min(n, all.length - 1)] ?? root.querySelector('.main'))?.focus({ preventScroll: true }); }
 }
 /** The album as small prints, in order. The cross on each takes it out, except for the last one. Drag one to another place, or move the one that has the focus with the arrow keys. What an idea is about has a ring, and one to add has a place kept for it. */
 function prints(p, i, over) {
   const a = p.album, what = i && kindOf(p, i), hot = what === 'swap' ? i.out : ['cut', 'cover', 'frame'].includes(what) ? i.shot : 0, sorts = !over && a.shots.length > 1;
-  const list = h('ol', { className: `prints ${sorts ? 'order' : ''}`, 'aria-label': `${p.title}, in order` }, a.shots.map((s, n) => { const b = shaped(photo(s, a.shots, { size: 360 }), p, s), film = inFilm(p, s, 360); if (film) b.querySelector('img').src = film; b.setAttribute('aria-label', `${n + 1}: ${info(s).name}${n ? '' : ', the cover'}${sorts ? '. The arrow keys move it' : ''}`); return h('li', { 'data-shot': s, className: s === hot ? 'hot' : '' }, b, sorts && h('button', { className: 'off', 'aria-label': `Take ${info(s).name} out of ${p.title}`, title: 'Take it out', onclick: (e) => outOfStrip(e, p, s, n) }, '×')); }),
+  const list = h('ol', { className: `prints ${sorts ? 'order' : ''}`, 'aria-label': `${p.title}, in order` }, a.shots.map((s, n) => { const b = shaped(photo(s, a.shots, { size: 360, album: p.id }), p, s), film = inFilm(p, s, 360); if (film) b.querySelector('img').src = film; b.setAttribute('aria-label', `${n + 1}: ${info(s).name}${n ? '' : ', the cover'}${sorts ? '. The arrow keys move it' : ''}`); return h('li', { 'data-shot': s, className: s === hot ? 'hot' : '' }, b, sorts && h('button', { className: 'off', 'aria-label': `Take ${info(s).name} out of ${p.title}`, title: 'Take it out', onclick: (e) => outOfStrip(e, p, s, n) }, '×')); }),
     what === 'add' && h('li', { className: 'slot', style: `--r: ${sits(p, i.shot).r}`, 'aria-hidden': 'true' })); // in the list, so it goes on in the last row
   if (sorts) { sortable(list); byArrows(list); }
-  const box = h('div', { className: 'printrow' }, list, sorts && h('p', { className: 'small quiet' }, 'Drag to change the order. The first one is the cover.'));
+  const box = h('div', { className: 'printrow' }, list, h('div', { className: 'printhint' }, sorts && h('p', { className: 'small quiet' }, 'Drag to change the order. The first one is the cover.'), h('button', { id: 'seebig', onclick: () => openSpread(p) }, 'See it big')));
   box.style.setProperty('--sum', sumOf(p, a.shots) + (what === 'add' ? sits(p, i.shot).r : 0)); box.style.setProperty('--many', a.shots.length + (what === 'add')); return box;
 }
+/** The whole album over the window, big enough to compare its photos, in its film and your crops. What you do here is done to the album, so the page below follows. */
+let spreadOf = 0;
+function openSpread(p) { spreadOf = p.id; paintSpread(); $('spread').showModal(); $('spread').scrollTop = 0; }
+function paintSpread() {
+  const box = $('spread'), room = box.firstElementChild, p = album_(), a = p?.album; if (where().page !== 'review' || p?.id !== spreadOf || !a?.shots.length) return box.close();
+  const sorts = !S.done.finish && a.shots.length > 1, old = new Map([...room.querySelectorAll('ol img')].map((x) => [x.getAttribute('src'), x])), y = box.scrollTop, on = room.contains(document.activeElement) && document.activeElement, at = on && { id: on.id, shot: on.closest('li')?.dataset.shot };
+  const size = h('input', { type: 'range', id: 'spreadsize', min: 140, max: 1000, step: 20, value: remember('spread') ?? (innerWidth < 700 ? 200 : 380), oninput: () => { room.style.setProperty('--tall', `${size.value}px`); remember('spread', size.value); } }); room.style.setProperty('--tall', `${size.value}px`);
+  const pic = (s) => { const url = inFilm(p, s, 1620) || src(s, 1620); return old.get(url) ?? h('img', { src: url, alt: '', draggable: false }); }; // the same picture again, so nothing blinks
+  const list = h('ol', { className: sorts ? 'order' : '', 'aria-label': `${p.title}, in order` }, a.shots.map((s, n) => shaped(h('li', { 'data-shot': s }, h('button', { className: 'ph', type: 'button', 'aria-label': `${n + 1}: ${info(s).name}${n ? '' : ', the cover'}. Open it larger${sorts ? ', or move it with the arrow keys' : ''}`, onclick: () => view(a.shots, n, null, p.id) }, pic(s)), sorts && h('button', { className: 'off', 'aria-label': `Take ${info(s).name} out of ${p.title}`, title: 'Take it out', onclick: (e) => outOfStrip(e, p, s, n) }, '×'), h('span', { className: 'small' }, n ? n + 1 : '1, the cover')), p, s)));
+  if (sorts) { sortable(list); byArrows(list); }
+  room.replaceChildren(h('header', {}, h('div', {}, h('h2', { id: 'spreadhead' }, p.title), h('p', { className: 'small' }, `${count(a.shots.length, 'photo')}${a.film ? ` in ${a.film}` : ''}`)), h('label', { htmlFor: 'spreadsize' }, 'Photo size'), size,
+    !S.done.finish && h('button', { id: 'spreadundo', disabled: !(canUndo() && undoing.album === p.id), onclick: undoIt }, 'Undo'), h('button', { id: 'spreaddone', className: 'main', onclick: () => box.close() }, 'Done')), sorts && h('p', { className: 'small how' }, 'Press a photo to see it larger, or drag it to another place.'), list);
+  box.scrollTop = y; if (at) (at.shot ? room.querySelector(`[data-shot="${at.shot}"] .ph`) : at.id && $(at.id))?.focus({ preventScroll: true });
+}
+$('spread').addEventListener('close', () => $('seebig')?.focus({ preventScroll: true }));
 addEventListener('keydown', (e) => {
   const yes = { ArrowRight: true, ArrowLeft: false }[e.key], c = where().page === 'review' && document.querySelector('.print.top'); if (yes === undefined || !c || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || sorting || document.querySelector('dialog[open]') || e.target.closest?.('.prints, #side, #chat, #top, textarea, input')) return;
   const p = album_(), i = S.review.result?.albums.find((x) => x.album === p?.id)?.ideas.find((x) => x.key === c.dataset.idea); if (!i) return; e.preventDefault(); toss(c, p, asPicked(p, i), yes);
@@ -1401,7 +1426,7 @@ $('post').addEventListener('click', (e) => { if (e.target === $('post')) $('post
 const likeIn = (p, s) => { const photo = S.review.result?.albums.find((y) => y.album === p.id)?.films?.[s]; return photo && { photo }; };
 /** This photo in the album's own film, once that picture is made. */
 function inFilm(p, s, size) {
-  const look = p.album.film && S.looks.find((l) => lookName(l) === p.album.film), x = look && p.album.whole.photos.find((y) => y.shot === s);
+  const look = p.album.film && S.looks.find((l) => lookName(l) === p.album.film), x = look ? p.album.whole.photos.find((y) => y.shot === s) : undefined;
   // A photo Claude would bring in isn't in the album yet, but is there in its film all the same.
   const pick = look && !x && (S.review.result?.albums.find((y) => y.album === p.id)?.ideas.find((i) => i.shot === s && i.photo && !i.frame) ?? likeIn(p, s));
   return x?.done.includes(look.id) ? filmSrc(x.photo, look.id, size) : pick ? filmSrc(pick.photo, look.id, size) : null;
@@ -1936,7 +1961,7 @@ function tripFlow(page) {
     stage(1, 'Set-up', link('setup'), !at || ready() ? 'Photos, places and marks' : 'Once per trip', { done: ready() || !at }, (on === 1 || !ready() && at) && h('ul', { className: 'subs' }, steps.filter((s) => s.page !== 'ideas' || !ready()).map(sub))),
     stage(2, 'Themes', themesOpen() && link('themes'), themesSay, { done: themesOpen() && S.shortlisted, kind: stuck || (ready() || mine) && !S.shortlisted ? 'yours' : looking ? 'back' : '' }),
     stage(3, 'Albums', first && stepLink(first, standing(first).at), !list.length ? 'After your shortlist' : !go ? `${list.length} to go through next` : `${over} of ${list.length} done${yours ? `, ${yours} waiting for you` : ''}`, { done: S.shortlisted && over > 0 && over === list.length, kind: !go ? '' : yours ? 'yours' : making ? 'work' : '', go: !go && themesOpen() && toAlbums }, go && list.length > 0 && h('ul', { className: 'items' }, panelOrder().map(albumItem))),
-    stage(4, 'Last look', (list.some((p) => p.album.final) || last.result) && link('review'), eyes ? running() && job.step === 'review' && job.album ? 'Claude is looking at one again' : 'Claude is going over your albums' : last.result ? last.open ? `${count(last.open, 'idea')} from Claude` : last.done ? 'Claude has been over them' : 'Good to go, says Claude' : all && blind ? 'It stopped. Try again, or skip it' : all ? 'It starts by itself' : 'Once every album is finalized', { done: last.done && !eyes, kind: eyes ? (S.review.trying ? S.review.trying.early : running() && job.step === 'review' && job.early) ? 'back' : 'work' : read && all && !over_ ? 'yours' : '', quiet: !last.result && !all }),
+    stage(4, 'Last look', (list.some((p) => p.album.final) || last.result) && link('review'), eyes ? running() && job.step === 'review' && job.album || S.review.trying?.only || waitsHere('review')?.album ? 'Claude is looking at one again' : 'Claude is going over your albums' : last.result ? last.open ? `${count(last.open, 'idea')} from Claude` : last.done ? 'Claude has been over them' : 'Good to go, says Claude' : all && blind ? 'It stopped. Try again, or skip it' : all ? 'It starts by itself' : 'Once every album is finalized', { done: last.done && !eyes, kind: eyes ? (S.review.trying ? S.review.trying.early : running() && job.step === 'review' && job.early) ? 'back' : 'work' : read && all && !over_ ? 'yours' : '', quiet: !last.result && !all }),
     stage(5, 'Upload', list.length && link('upload'), busy ? 'Copying to folders' : copyOut ? `${copyOut} to copy to folders` : sent.length ? `${count(sent.length, 'album')} copied` : free && !S.done.finish ? `${free} to choose from` : 'Once an album is finalized', { kind: busy ? 'work' : copyOut && !S.done.finish ? 'yours' : '', quiet: !free && !sent.length }),
     stage(6, 'Finish', link('finish'), S.done.finish ? "That's a wrap" : "Once they're in Lightroom", { done: over_, quiet: !over_ && !wrap }));
   flow.style.setProperty('--beat', `-${Date.now() % 2400}ms`); // the panel is drawn again often, and the pulse carries on where it was
@@ -2284,7 +2309,7 @@ function draw() {
     scrollTo(0, y); goToFilm(spot); (caret ? box() : part?.querySelectorAll(buttons)[focus])?.focus({ preventScroll: true });
     if (caret) box()?.setSelectionRange(...caret);
   } else scrollTo(0, 0);
-  draw.at = location.hash;
+  draw.at = location.hash; if ($('spread').open) paintSpread();
 }
 let filmSpot = null; // where you were among all the films, for when you come back
 addEventListener('hashchange', async () => {
@@ -2292,7 +2317,7 @@ addEventListener('hashchange', async () => {
   if (draw.at?.startsWith('#films/')) filmSpot = { hash: draw.at, at: filmAt() };
   // Going to your shortlist and back is one visit. Anywhere else ends it, and next time the films are shuffled again.
   const { page, id } = where(), same = onFilms(page) && filmOrder?.album === id; if (!same) filmOrder = null;
-  takeFilms(false); trying = null; drawer = false; $('jobs').close(); $('sure').close(); $('naming').close();
+  takeFilms(false); trying = null; drawer = false; $('jobs').close(); $('sure').close(); $('naming').close(); $('spread').close();
   if (where().from && where().page === 'whole') wholeSide = true; // to see them all at once
   await load(); await openFilms(); draw();
   if (filmSpot?.hash === location.hash && !goTo) (same ? goToFilm : goToKindOf)(filmSpot.at);
@@ -2312,7 +2337,7 @@ async function checkVersion() {
     $('fresh').hidden = now === version; if (S || T.trips.length) header(where().page);
   } catch { /* restarting, or stopped */ }
 }
-const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '') || $('big').open || $('jobs').open || $('sure').open || $('naming').open || $('post').open;
+const typing = () => /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '') || $('big').open || $('jobs').open || $('sure').open || $('naming').open || $('post').open || $('spread').open || $('swap').open;
 $('fresh').addEventListener('click', loadAgain);
 document.addEventListener('visibilitychange', async () => { if (document.hidden) return; await checkVersion(); if (!$('fresh').hidden && !typing()) loadAgain(); });
 checkVersion(); setInterval(checkVersion, 30_000);

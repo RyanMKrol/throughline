@@ -105,6 +105,8 @@ export const config = {
     frames: 4, // other frames of one photo that are held against it
     others: 3, // and other photos of the same thing, by how alike their notes are
     akin: 0.45,
+    near: 0.25, // the same for what a photo to cut is held against, when Claude didn't say
+    next: 2, // and how many of those are shown beside it
     versions: 40, // all of those for one album
     better: 4, // how many better versions it may suggest
     unused: 90, // liked photos in no album, shown with all the albums together

@@ -10,14 +10,16 @@ import { Refused } from './refused.ts';
 
 // The last look: Claude goes over every finalized album, with the photos left out beside it, and then over all of them as a grid. It only ever suggests.
 
-/** One change to one album. shot is the photo it is about: the one to bring in, to cut, or to put first. out is the one it takes the place of. rather, on an add, is the one Claude would take out if the album shouldn't grow. frame, on a frame, is the near-identical photo to use for shot in place of the one it uses now. */
-export interface Idea { what: 'add' | 'swap' | 'cut' | 'cover' | 'frame'; shot: number; frame?: string; out?: number; rather?: number; why: string }
+/** One change to one album. shot is the photo it is about: the one to bring in, to cut, or to put first. out is the one it takes the place of. rather, on an add, is the one Claude would take out if the album shouldn't grow. frame, on a frame, is the near-identical photo to use for shot in place of the one it uses now. beside, on a cut, is the photos of the album it is held against, which stay. */
+export interface Idea { what: 'add' | 'swap' | 'cut' | 'cover' | 'frame'; shot: number; frame?: string; out?: number; rather?: number; beside?: number[]; why: string }
 export interface Review {
   say: string;
   /** Albums by their theme's number, in the order to post them. */
   order: number[];
   /** better says that Claude also looked for better versions of the photos in it. It didn't do that at first. */
-  albums: { album: number; say: string; ideas: Idea[]; better?: boolean }[];
+  albums: { album: number; say: string; ideas: Idea[]; better?: boolean; fresh?: number }[]; // fresh is how many new ideas came of looking at this album again
+  /** The albums you asked Claude to look at again, latest last. The page keeps those for the end, so you come back to them. */
+  late?: number[];
   /** How albums sit together. */
   notes: { what: 'film' | 'photos' | 'mix'; albums: number[]; why: string }[];
   /** Albums that could still be made from the photos in none. theme says it in words, to ask Claude for more like it. */
@@ -71,11 +73,17 @@ export function saveReview(db: Db, run: number, seen: Record<string, string>, re
   db.prepare("INSERT INTO review (run_id, seen, result) VALUES (?,?,?) ON CONFLICT(run_id) DO UPDATE SET seen = excluded.seen, result = excluded.result, done = 0, picks = '{}'").run(run, JSON.stringify(seen), JSON.stringify(result)); setTrying(db, run, null);
 }
 
+/** Puts an album you asked Claude to look at again at the end of the row. */
+export function putLast(db: Db, run: number, id: number): void {
+  const row = rowOf(db, run); if (!row) return; const r = JSON.parse(row.result) as Review;
+  db.prepare('UPDATE review SET result = ? WHERE run_id = ?').run(JSON.stringify({ ...r, late: [...(r.late ?? []).filter((x) => x !== id), id] }), run);
+}
 /** Takes in what Claude said about one album. What it said about the others stays, and so does what only shows with all of them side by side, such as a better cover. */
 export function saveAlbum(db: Db, run: number, seen: Record<string, string>, said: Review['albums'][number]): void {
   const row = rowOf(db, run); if (!row) return; const r = JSON.parse(row.result) as Review, id = said.album, was = r.albums.find((a) => a.album === id);
-  const covers = (was?.ideas ?? []).filter((i) => i.what === 'cover' && !said.ideas.some((x) => x.out === i.shot || (x.what === 'cut' && x.shot === i.shot))), now = { ...said, ideas: [...said.ideas, ...covers] };
-  const result: Review = { ...r, order: r.order.includes(id) ? r.order : [...r.order, id], albums: was ? r.albums.map((a) => (a === was ? now : a)) : [...r.albums, now] };
+  const off = new Set(turnedDown(db, run)), first = db.prepare('SELECT x.shot_id id FROM album_shot x JOIN album a ON a.id = x.album_id WHERE a.proposal_id = ? ORDER BY x.position LIMIT 1').get(id) as { id: number } | undefined;
+  const covers = (was?.ideas ?? []).filter((i) => i.what === 'cover' && i.shot !== first?.id && !off.has(ideaKey(id, i)) && !said.ideas.some((x) => x.out === i.shot || (x.what === 'cut' && x.shot === i.shot))), now = { ...said, ideas: [...said.ideas, ...covers], fresh: said.ideas.length };
+  const result: Review = { ...r, order: r.order.includes(id) ? r.order : [...r.order, id], albums: was ? r.albums.map((a) => (a === was ? now : a)) : [...r.albums, now], late: r.late?.includes(id) ? r.late : [...(r.late ?? []), id] };
   const picks = Object.fromEntries(Object.entries(JSON.parse(row.picks) as Record<string, number>).filter(([k]) => k.split(':')[1] !== String(id)));
   db.prepare('UPDATE review SET seen = ?, result = ?, picks = ? WHERE run_id = ?').run(JSON.stringify({ ...JSON.parse(row.seen), [id]: seen[id] }), JSON.stringify(result), JSON.stringify(picks), run); setTrying(db, run, null);
 }
@@ -134,7 +142,7 @@ export const closeReview = (db: Db, run: number): void => { db.prepare('UPDATE r
 
 /** Where an idea stands, worked out from the album as it is now: taken up already, still open, or null when it makes no sense any more. */
 function ideaState(i: Idea, { shots, cut }: { shots: number[]; cut: number[] }, pick?: number, frame?: number): 'open' | 'taken' | null {
-  if (pick && shots.includes(pick)) return 'taken'; // with another photo than Claude's
+  if (pick && (i.what === 'cut' ? !shots.includes(pick) : shots.includes(pick))) return 'taken'; // with another photo than Claude's
   const has = shots.includes(i.shot); if ((i.what === 'add' || i.what === 'swap') && !has && cut.includes(i.shot)) return null; // you had it in and cut it
   switch (i.what) {
     case 'add': return has ? 'taken' : 'open';
@@ -160,9 +168,11 @@ export function reviewState(db: Db, run: Run, themes: Theme[], shown = new Map<n
     const photo = (i.what === 'add' || i.what === 'swap') && inFilm(a.album, i.shot) || (i.frame && (() => { const look = lookNamed(db, album.film); return look && db.prepare("SELECT 1 FROM film_render WHERE photo_id = ? AND look_id = ? AND problem = ''").get(i.frame!, look.id) ? i.frame : undefined; })()); // photo is there once it is in the album's film
     // You may have added one yourself since, or found it another way. Claude can't have known, so the idea says so.
     const have = i.what === 'add' && state === 'open' && album.shots.some((s) => (like ??= likeness(runShots(db, run.id)))(i.shot, s) >= config.review.same);
-    return [{ ...i, key, state, ...(photo && { photo }), ...(have && { have }) }];
+    // What a photo to cut is held against. Claude didn't always say: then it is the ones in the album most like it.
+    const own = new Set(album.shots), beside = i.what === 'cut' && state === 'open' && (i.beside ?? alike(runShots(db, run.id), i.shot, runShots(db, run.id).filter((s) => own.has(s.id)), { least: config.review.near, most: config.review.next })).filter((s) => own.has(s) && s !== i.shot);
+    return [{ ...i, key, state, ...(photo && { photo }), ...(have && { have }), ...(beside && { beside }) }];
   }) }));
-  return { result: { say: r.say, order: r.order.filter((id) => by.has(id)), albums, notes: r.notes.filter((x) => x.albums.every((id) => by.has(id))) }, final, open: albums.reduce((n, a) => n + a.ideas.filter((i) => i.state === 'open').length, 0), changed: changed(db, run.id, row), done: !!row.done, trying: wait };
+  return { result: { say: r.say, order: r.order.filter((id) => by.has(id)), albums, late: (r.late ?? []).filter((id) => by.has(id)), notes: r.notes.filter((x) => x.albums.every((id) => by.has(id))) }, final, open: albums.reduce((n, a) => n + a.ideas.filter((i) => i.state === 'open').length, 0), changed: changed(db, run.id, row), done: !!row.done, trying: wait };
 }
 export type ReviewState = ReturnType<typeof reviewState>;
 
