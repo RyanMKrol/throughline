@@ -9,7 +9,7 @@ let listAsked = 0;       // the trip whose place list was asked for since this p
 let saving = Promise.resolve(); // the marks still on their way to the server
 let markAt = null;       // position in the marking order
 let idea = '';           // what is typed in the box on the themes page
-let markMore = false;    // carry on marking after there are enough
+let markMore = null;     // carrying on after there are enough: 'more' for new photos, 'again' for the ones that have a mark
 const openThemes = new Set();
 let openMore = false, openRest = false; // the lower parts of an album page
 let reveal = false;      // show albums that didn't pass
@@ -73,7 +73,7 @@ async function load() {
   else {
     const r = await fetch(`/api/state${trip ? `?trip=${encodeURIComponent(trip)}` : ''}`), s = await r.json();
     if (!r.ok || !s.trip) { location.replace('#trips'); return load(); }
-    if (S?.trip?.id !== s.trip.id) { markAt = null; markMore = false; idea = ''; asking = null; openThemes.clear(); }
+    if (S?.trip?.id !== s.trip.id) { markAt = null; markMore = null; idea = ''; asking = null; openThemes.clear(); }
     S = s; job = s.job; filming = s.filming; queue = s.queue; copy = s.copy;
   }
   follow();
@@ -320,7 +320,7 @@ function setupSteps() {
     { page: 'read', t: 'Read the photos', done: !!d.prepare, say: busy('prepare') ? 'Reading' : waitsHere('prepare') ? 'In the queue' : d.prepare ? `${d.prepare.photos} photos` : 'Not read yet', work: busy('prepare') },
     { page: 'look', t: 'Let Claude look', done: !!d.look, say: busy('look') ? 'Claude is looking' : waitsHere('look') ? 'In the queue' : d.look ? 'Every photo has a note' : 'A note on every photo', work: busy('look') },
     { page: 'places', t: 'Check the places', done: !!d.look && !open, say: !d.look ? 'Claude names them first' : open ? `${open} to confirm` : `${count(S.places.length, 'outing')} confirmed` },
-    { page: 'mark', t: 'Mark what you like', done: marks >= S.marking.enough || !!d.suggest, say: marks >= S.marking.enough || d.suggest ? `${marks} marked` : !d.look && !marks ? 'Best once Claude has looked' : `${marks} of about ${S.marking.ask}` },
+    { page: 'mark', t: 'Mark what you like', done: marks >= S.marking.ask || !!d.suggest, say: marks >= S.marking.ask || d.suggest ? `${marks} marked` : !d.look && !marks ? 'Best once Claude has looked' : `${marks} of ${S.marking.ask}` },
     { page: 'ideas', t: ready() && !S.gate.revealed ? 'Get album ideas' : `Write ${S.gate.need} ideas of your own`, done: ready() || written(), say: `${S.gate.have} of ${S.gate.need} written` },
   ];
 }
@@ -434,38 +434,42 @@ function places() {
 let markedOut = 0; // the trip that had enough marks when this page last looked
 const KEYS = { yes: 'Q', maybe: 'W', no: 'E' }; // left, middle and right, as the buttons are
 function marking() {
-  const { order, ask, enough, marks } = S.marking, done = Object.keys(marks).length, ideas = !!S.done.suggest;
+  const { order, ask, marks } = S.marking, done = Object.keys(marks).length, ideas = !!S.done.suggest;
   // Marking doesn't ask for the page again, and the last mark needed can set off Claude's own search.
-  if (done >= enough && !ideas && markedOut !== S.trip.id) { markedOut = S.trip.id; saving.then(load).then(draw); }
+  if (done >= ask && !ideas && markedOut !== S.trip.id) { markedOut = S.trip.id; saving.then(load).then(draw); }
   marking.set = null;
-  if (done >= enough && !markMore) return show(hero("That's plenty", order.filter((s) => marks[s] === 'yes'), false,
+  // Kept for the tab, so a page that loads itself again, such as for a new version, goes on where you were.
+  const spot = `mark-${S.trip.id}`, mode = `more-${S.trip.id}`, go = (to, at) => { markMore = to; markAt = at; try { if (to) sessionStorage.setItem(mode, to); else sessionStorage.removeItem(mode); if (at === null) sessionStorage.removeItem(spot); } catch { /* private window */ } draw(); };
+  if (markMore === null) { try { markMore = sessionStorage.getItem(mode) ?? ''; } catch { markMore = ''; } }
+  if (done >= ask && !markMore) return show(hero("That's plenty", order.filter((s) => marks[s] === 'yes'), false,
     h('p', {}, `${count(done, 'photo')} marked, enough for Claude to learn your taste.`),
-    h('div', { className: 'row enough' }, h('a', { className: 'btn main', href: ready() ? link('home') : link(written() ? 'themes' : 'ideas') }, ready() ? 'Back to your albums' : written() ? 'Next: go through your themes' : `Next: write ${S.gate.need} ideas of your own`), h('button', { onclick: () => { markMore = true; draw(); } }, 'Keep going anyway')),
+    h('div', { className: 'row enough' }, h('a', { className: 'btn main', href: ready() ? link('home') : link(written() ? 'themes' : 'ideas') }, ready() ? 'Back to your albums' : written() ? 'Next: go through your themes' : `Next: write ${S.gate.need} ideas of your own`), h('button', { onclick: () => go('again', 0) }, 'Change my marks'), done < order.length && h('button', { onclick: () => go('more', null) }, 'Mark more photos')),
     ideas && h('p', { className: 'small quiet' }, 'New marks count the next time you ask for themes.')));
-  // Where you were, also after the page reloads, such as for a new version. Otherwise the first one without a mark.
-  const spot = `mark-${S.trip.id}`;
-  if (markAt === null) { let was = null; try { was = order.indexOf(Number(sessionStorage.getItem(spot))); } catch { /* private window */ } markAt = was > 0 ? was : Math.max(0, order.findIndex((s) => !marks[s])); }
-  const s = order[markAt], put = (mark) => { if (mark) marks[s] = mark; else delete marks[s]; };
+  // Going through them again shows only the photos that have a mark, from the first. Pressing the mark one already has keeps it and goes on.
+  const again = done >= ask && markMore === 'again', list = again ? order.filter((x) => marks[x]) : order;
+  // Where you were. Otherwise the first one without a mark.
+  if (markAt === null) { let was = null; try { was = list.indexOf(Number(sessionStorage.getItem(spot))); } catch { /* private window */ } markAt = was > 0 ? was : Math.max(0, list.findIndex((s) => !marks[s])); }
+  const s = list[markAt = Math.min(markAt, list.length - 1)], put = (mark) => { if (mark) marks[s] = mark; else delete marks[s]; };
   // The next photo comes at once and the mark is saved behind it, so keys pressed fast each count for the photo they were meant for. One that can't be saved brings its photo back.
-  const set = (mark) => { const at = markAt, was = marks[s], next = was === mark ? null : mark; put(next); if (next && markAt < order.length - 1) markAt++; saving = saving.then(() => post('mark', { shot: s, mark: next })).then((ok) => { if (!ok) { put(was); markAt = at; if (where().page === 'mark') draw(); } }); draw(); };
+  const set = (mark) => { const at = markAt, was = marks[s], next = was === mark && !again ? null : mark, last = markAt >= list.length - 1; put(next); if (next && !last) markAt++; saving = saving.then(() => post('mark', { shot: s, mark: next })).then((ok) => { if (!ok) { put(was); markAt = at; if (where().page === 'mark') draw(); } }); if (again && last) go('', null); else draw(); };
   try { sessionStorage.setItem(spot, s); } catch { /* private window */ }
   const choice = (mark, label) => h('button', { ariaPressed: String(marks[s] === mark), onclick: () => set(mark) }, label, h('span', { className: 'keys' }, ` (${KEYS[mark]})`));
   show(h('h1', {}, 'Would you post it?'),
-    h('p', { className: 'quiet' }, done < enough ? done >= enough * .85 ? 'Nearly there.' : done >= enough / 2 ? 'Over halfway. Claude is getting the idea.' : 'Go with your gut. A no helps as much as a yes.' : [`${done} marked, and that's plenty. Stop whenever you like. `, h('button', { className: 'plain', onclick: () => { markMore = false; draw(); } }, "I'm done")]),
-    h('div', { className: 'mark' }, done < enough && h('progress', { max: enough, value: done, 'aria-label': 'Photos marked' }),
+    h('p', { className: 'quiet' }, done < ask ? done >= ask * .85 ? 'Nearly there.' : done >= ask / 2 ? 'Over halfway. Claude is getting the idea.' : 'Go with your gut. A no helps as much as a yes.' : [again ? 'The mark it has is outlined. Press it to keep it, or pick another. ' : `${done} marked, and that's plenty. Stop whenever you like. `, h('button', { className: 'plain', onclick: () => go('', null) }, "I'm done")]),
+    h('div', { className: 'mark' }, done < ask && h('progress', { max: ask, value: done, 'aria-label': 'Photos marked' }),
       // The photo is fitted into an area that is the same for every one, so nothing around it moves.
       h('div', { className: 'canvas' }, Object.assign(img(s, 1620), { loading: 'eager', decoding: 'sync' })),
       h('div', { className: 'choices' }, choice('yes', 'Yes'), choice('maybe', 'Maybe'), choice('no', 'No')),
-      h('div', { className: 'turns' }, h('button', { disabled: markAt === 0, onclick: () => { markAt--; draw(); } }, 'Back'), h('span', { className: 'small quiet' }, done < enough ? `${done} of about ${ask} marked` : `${done} marked`, h('span', { className: 'keys' }, ' · keys: Q, W, E and arrows')), h('button', { disabled: markAt === order.length - 1, onclick: () => { markAt++; draw(); } }, 'Skip'))));
-  for (const n of [1, 2]) if (order[markAt + n]) new Image().src = src(order[markAt + n], 1620);
-  marking.set = set;
+      h('div', { className: 'turns' }, h('button', { disabled: markAt === 0, onclick: () => { markAt--; draw(); } }, 'Back'), h('span', { className: 'small quiet' }, again ? `${markAt + 1} of ${list.length}` : done < ask ? `${done} of ${ask} marked` : `${done} marked`, h('span', { className: 'keys' }, ' · keys: Q, W, E and arrows')), h('button', { disabled: markAt === list.length - 1, onclick: () => { markAt++; draw(); } }, 'Skip'))));
+  for (const n of [1, 2]) if (list[markAt + n]) new Image().src = src(list[markAt + n], 1620);
+  marking.set = set; marking.last = list.length - 1;
 }
 addEventListener('keydown', (e) => {
   if (where().page !== 'mark' || $('jobs').open || !S?.trip || e.metaKey || e.ctrlKey || e.altKey || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || !marking.set) return;
   if (e.repeat && e.key.length === 1) return; // a key held down is one mark
   const mark = { q: 'yes', w: 'maybe', e: 'no', y: 'yes', m: 'maybe', n: 'no' }[e.key.toLowerCase()]; // Y, M and N were the keys before
   if (mark) marking.set(mark);
-  else if (e.key === 'ArrowLeft' && markAt > 0) { markAt--; draw(); } else if (e.key === 'ArrowRight' && markAt < S.marking.order.length - 1) { markAt++; draw(); }
+  else if (e.key === 'ArrowLeft' && markAt > 0) { markAt--; draw(); } else if (e.key === 'ArrowRight' && markAt < marking.last) { markAt++; draw(); }
 });
 
 // ---- themes ----
@@ -1201,7 +1205,7 @@ function goToFilm(at) { const x = at && document.querySelector(`.filmwall [data-
 function goToKindOf(at) { const l = at && S.looks.find((x) => x.id === at.film); if (l && document.querySelector(`.kind[data-kind="${CSS.escape(l.grp)}"]`)) goToKind(l.grp); }
 // When the page loads itself again for an update, that is no new visit, and the films stay in their order. When you load it again, they are shuffled.
 let updating = false;
-const loadAgain = () => { updating = true; location.reload(); };
+const loadAgain = () => { updating = true; saving.then(() => location.reload()); }; // a mark still on its way would be lost
 addEventListener('pagehide', () => { try { sessionStorage.setItem('film-at', JSON.stringify({ hash: location.hash, at: filmAt(), order: updating ? filmOrder : null })); } catch { /* private window */ } });
 function lastSpot() { try { const was = JSON.parse(sessionStorage.getItem('film-at')); return was?.hash === location.hash && performance.getEntriesByType('navigation')[0]?.type === 'reload' ? was : null; } catch { return null; } }
 /** A photo with a film on it, and under the same frame the photo without, so that swapping them moves nothing and loads nothing. */

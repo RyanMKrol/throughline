@@ -59,8 +59,7 @@ export const config = {
     timeoutMs: 180_000,
   },
   taste: {
-    markTarget: 140,
-    enough: 0.9, // of the target. A skipped photo or two shouldn't keep you from being done
+    markTarget: 126,
     likelyYes: 70, // trial: 80 and up was right 19 times in 20
     possible: 52,
     minMarks: 30,

@@ -27,7 +27,7 @@ function due(db: Db, run: Run): boolean {
   if (!done.look || done.suggest || done.finish || done.held || db.prepare("SELECT 1 FROM asked WHERE run_id = ? AND step = 'suggest'").get(run.id)) return false;
   if (db.prepare('SELECT 1 FROM outing WHERE run_id = ? AND confirmed = 0').get(run.id)) return false;
   const shots = runShots(db, run.id);
-  return shots.filter((s) => s.mark).length >= markingOrder(shots).enough && !planSuggest(db, run).problem;
+  return shots.filter((s) => s.mark).length >= markingOrder(shots).ask && !planSuggest(db, run).problem;
 }
 
 /**
