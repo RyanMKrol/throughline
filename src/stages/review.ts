@@ -101,16 +101,16 @@ Swipe through the album in your head, then hold it against what was left out. Is
 Adding is fine: a post takes up to ${config.albums.max} photos and they aimed for about ${a.album.target}. But a photo has to earn it, and one more of what is there already doesn't.
 say: how the album reads as it is, in at most 30 words. What works, or what you noticed, not both unless both matter. When it is good to go, say so.
 ideas: up to ${config.review.ideas}, best first. An empty list is a fine answer, and the right one for an album that is good to go.
-what: add brings in a left out photo. swap brings one in for a photo of the album, named in instead_of. cut takes one out. photo is the one to bring in, or to cut. instead_of is empty except for a swap.
+what: add brings in a left out photo. swap brings one in for a photo of the album, named in instead_of. cut takes one out. photo is the one to bring in, or to cut. instead_of is for a swap, and for an add too: there it is the photo of the album you would take out if they don't want the album to grow. Leave it empty for an add when every photo should stay, and for a cut.
 ${WORTH}
 why: in 8 to 22 words. For a photo to bring in, say what it gives the album that isn't there yet, with its place when that is the point. For a swap, say what it does better than the one it replaces.`,
-          check: (x) => { const bad = x.ideas.find((i) => (i.what === 'cut' ? !mine.has(i.photo) : !theirs.has(i.photo)) || (i.what === 'swap' && !mine.has(i.instead_of))); return bad ? `it suggested to ${bad.what} a photo that isn't there to ${bad.what}` : undefined; },
+          check: (x) => { const bad = x.ideas.find((i) => (i.what === 'cut' ? !mine.has(i.photo) : !theirs.has(i.photo)) || ((i.what === 'swap' || (i.what === 'add' && i.instead_of)) && !mine.has(i.instead_of))); return bad ? `it suggested to ${bad.what} a photo that isn't there to ${bad.what}` : undefined; },
         });
         const ideas: Idea[] = [], used = new Set<number>();
         for (const i of [...got.ideas].sort((x, y) => y.worth - x.worth)) {
           const shot = at.get(i.photo)!.id, out = i.what === 'swap' ? at.get(i.instead_of)!.id : undefined;
           if (i.worth < config.review.gate || used.has(shot) || (out && used.has(out)) || ideas.length >= config.review.ideas) continue;
-          used.add(shot); if (out) used.add(out); ideas.push({ what: i.what, shot, ...(out && { out }), why: words(i.why) });
+          used.add(shot); if (out) used.add(out); ideas.push({ what: i.what, shot, ...(out && { out }), ...(i.what === 'add' && i.instead_of && { rather: at.get(i.instead_of)!.id }), why: words(i.why) });
         }
         results.push({ album: a.id, say: words(got.say), ideas });
         log.event('last-look', { album: a.title, left: free.length, wanted: wanted.length, seen: others.length, ideas: ideas.length });

@@ -9,8 +9,8 @@ import { Refused } from './refused.ts';
 
 // The last look: Claude goes over every finalized album, with the photos left out beside it, and then over all of them as a grid. It only ever suggests.
 
-/** One change to one album. shot is the photo it is about: the one to bring in, to cut, or to put first. out is the one it takes the place of. */
-export interface Idea { what: 'add' | 'swap' | 'cut' | 'cover'; shot: number; out?: number; why: string }
+/** One change to one album. shot is the photo it is about: the one to bring in, to cut, or to put first. out is the one it takes the place of. rather, on an add, is the one Claude would take out if the album shouldn't grow. */
+export interface Idea { what: 'add' | 'swap' | 'cut' | 'cover'; shot: number; out?: number; rather?: number; why: string }
 export interface Review {
   say: string;
   /** Albums by their theme's number, in the order to post them. */
@@ -78,7 +78,7 @@ function ideaState(i: Idea, { shots, cut }: { shots: number[]; cut: number[] }):
     case 'add': return has ? 'taken' : 'open';
     case 'cut': return has ? 'open' : 'taken';
     case 'cover': return !has ? null : shots[0] === i.shot ? 'taken' : 'open';
-    case 'swap': return has ? 'taken' : shots.includes(i.out!) ? 'open' : null;
+    case 'swap': return has ? 'taken' : 'open'; // the one it was to replace may be gone: then you pick another
   }
 }
 
