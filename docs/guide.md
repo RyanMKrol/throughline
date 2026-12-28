@@ -21,7 +21,7 @@ Setting up happens once per trip: read the photos, let Claude look, check the pl
 
 Claude starts looking for its own themes by itself, in the background, as soon as the places are confirmed and enough photos are marked. That uses your plan's allowance without asking first. You can stop it and carry on later, and anything you ask for goes ahead of it.
 
-The panel on the left shows the whole trip on every page: set-up, themes, albums, the last look and your posts, so you can go back to pick more themes or change marks at any time. The number of the next step you can go on to pulses in blue.
+The panel on the left shows the whole trip on every page: set-up, themes, albums, the last look and your posts, so you can go back to pick more themes or change marks at any time. Your albums are listed there until every one is finalized. Then the list folds away, and the last look opens into the same kind of list. Press Albums to see them again. The number of the next step you can go on to pulses in blue.
 
 Every album is listed there, with the step it is on. Each goes through its steps at its own pace: choose photos, narrow them down, compare films, and pick one with the whole album in front of you. Making the film previews, and then the whole album in the films you shortlisted, are steps in between that happen by themselves. You can look at the films that are ready while the rest are made.
 
@@ -176,7 +176,7 @@ It also looks for better versions of the photos you picked: the near-identical f
 
 It judges every photo in the film of the album it would join, because one that looks strong by itself can fall flat in a film. Lightroom puts the film on in the background, and Claude carries on once that is done. When a photo doesn't hold up, it looks for another that does the same job. You see the ideas in that film too. If you change an album's film later, they are made again in the new one. Without Lightroom, or after you quit it, Claude goes on with the photos as they are.
 
-The page starts with your feed: your covers the way a profile shows them, and what Claude makes of them together. The row along the top takes you to each album, and says how many ideas are left there.
+The page starts with your feed: your covers the way a profile shows them, and what Claude makes of them together. Under Last look in the side panel are the feed and each album, with how many ideas are left there. Press one to go to it.
 
 An album deals you its ideas as prints on a pile, one at a time. Drag a print to the right to take the idea, or to the left to say no. The buttons and the left and right arrow keys do the same, and **Undo** takes back the last thing you did. A swap shows both photos side by side: the one that goes out and the one that comes in. A new cover is shown next to the one you have. A photo that may be one too many is shown next to the ones it repeats, which stay. You can cut one of those instead. If you don't want an album to grow, press **Swap** on any photo it suggests and pick which one makes room. You then see those two side by side, and nothing changes until you press **Swap them**.
 
@@ -186,7 +186,7 @@ Under the pile is the album in order. Drag a photo there to move it, or press th
 
 It also says in which order it would post them, and which covers or films don't sit well together. An album that is good as it is gets no ideas.
 
-The look starts in the background once the last album is finalized and in its film, and you can skip it. After that it only runs when you ask. When you change an album, its page says so and offers **Look again**, which goes over that album alone and leaves the ideas for the others as they are. That album moves to the end of the row, so you can go on with the others and come back to it last. The row says when Claude is looking at it, and then how many new ideas there are, or that there is nothing new. **Look again** on the feed goes over all the albums you changed, and the feed itself. It never suggests new albums.
+The look starts in the background once the last album is finalized and in its film, and you can skip it. After that it only runs when you ask. When you change an album, its page says so and offers **Look again**, which goes over that album alone and leaves the ideas for the others as they are. That album moves to the end of the list, so you can go on with the others and come back to it last. The list says when Claude is looking at it, and then how many new ideas there are, or that there is nothing new. **Look again** on the feed goes over all the albums you changed, and the feed itself. It never suggests new albums.
 
 ### 12. Gets your posts ready
 
