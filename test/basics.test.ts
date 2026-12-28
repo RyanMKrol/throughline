@@ -79,8 +79,9 @@ test('outings: a photo with no time joins the one before', () => assert.deepEqua
 
 test('marking covers every scene, and every photo has a place in the order', () => {
   const shots = Array.from({ length: 60 }, (_, i) => ({ id: i + 1, scene: `s${i % 12}`, note: { interest: i % 10, craft: 5, clear_failure: false } })) as any[], m = markingOrder(shots, 30);
-  assert.equal(m.order.length, 60); assert.ok(m.ask >= 12 && m.ask <= 31);
-  assert.equal(m.enough, 30); assert.equal(markingOrder(shots.slice(0, 20), 30).enough, 20); // never fewer than Claude needs, never more than there are
-  const big = markingOrder(Array.from({ length: 400 }, (_, i) => ({ id: i + 1, scene: `s${i % 60}`, note: null })) as any[]); assert.equal(big.ask, 140); assert.equal(big.enough, 126);
+  assert.equal(m.order.length, 60); assert.ok(m.ask >= 12);
+  assert.equal(m.ask, 30); assert.equal(markingOrder(shots.slice(0, 20), 30).ask, 20); // never fewer than Claude needs, never more than there are
+  const many = (scenes: number) => markingOrder(Array.from({ length: 400 }, (_, i) => ({ id: i + 1, scene: `s${i % scenes}`, note: null })) as any[]).ask;
+  assert.equal(many(60), 126); assert.equal(many(300), 126); // one number, also with more scenes than that
   assert.equal(new Set(m.order.slice(0, m.ask).map((id) => shots[id - 1].scene)).size, 12);
 });

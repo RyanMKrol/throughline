@@ -50,7 +50,7 @@ export function planLook(db: Db, r: Run): Plan & { calls: number } {
 
 export function planSuggest(db: Db, r: Run): Plan {
   const shots = runShots(db, r.id), marked = shots.filter((s) => s.mark).length, unmarked = shots.length - marked, places = placeGroups(readOutings(db, r.id), new Map(shots.map((s) => [s.id, s]))).length;
-  return { lines: [`${n(marked, 'photo')} marked${marked < config.taste.minMarks ? `. At least ${config.taste.minMarks} are needed, counting other trips` : ''}. A sample of about ${markingOrder(shots).ask} is enough.`,
+  return { lines: [`${n(marked, 'photo')} marked${marked < config.taste.minMarks ? `. At least ${config.taste.minMarks} are needed, counting other trips` : ''}. ${markingOrder(shots).ask} is enough.`,
     `Would ask Claude to predict the other ${unmarked} (about ${n(Math.ceil(unmarked / 28), 'call')}), suggest albums (4 calls, plus ${places ? `about ${places}` : 'one'} for places) and check each one (4 calls per album). Usually 100 to 150 calls in all, on your plan.`,
     'Themes you wrote, asked for, picked, or gave a verdict or note, stay. The others are replaced.'],
     problem: shots.some((s) => !s.note) ? 'Claude has to look at the photos first.' : marked + otherMarks(db, r.id, config.taste.minMarks).length < config.taste.minMarks ? `Mark at least ${config.taste.minMarks} photos first, so Claude can learn what you like.` : undefined };
