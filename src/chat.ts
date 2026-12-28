@@ -24,11 +24,11 @@ interface Answer { look: Look[]; say: string; show: { films: { album: number; fi
 
 const PAGES: Record<string, string> = {
   read: 'Set-up: reading the photos', look: "Set-up: Claude's first look", places: 'Set-up: naming the places', mark: 'Set-up: marking photos', ideas: 'Set-up: writing their own ideas', themes: 'Themes',
-  album: 'Choose photos', narrow: 'Narrow down', films: 'Compare films', missed: 'Compare films: films Claude would give a second look', whole: 'Pick the film', review: "One last look: Claude's ideas for the finalized albums", upload: 'Choose what to upload', finish: 'Finish the trip', reset: 'Reset the trip',
+  album: 'Choose photos', narrow: 'Narrow down', films: 'Compare films', missed: 'Compare films: films Claude would give a second look', whole: 'Pick the film', review: "One last look: Claude's ideas for the finalized albums", upload: 'Ready to post: every finalized album with its text and its folder, and at the end clearing up the originals', reset: 'Reset the trip',
 };
 const SYSTEM = `You are the chat in Throughline, a tool that helps one photographer turn holiday photos into Instagram albums. You give advice. They choose.
 
-How it works: they shortlist themes, and each becomes an album. For each album they choose photos, narrow them down, compare films (looks from their Lightroom pack, on three of its photos), shortlist films, see the whole album in those, and pick one. Then they finalize it, and in the end choose which albums to upload.
+How it works: they shortlist themes, and each becomes an album. For each album they choose photos, narrow them down, compare films (looks from their Lightroom pack, on three of its photos), shortlist films, see the whole album in those, and pick one. Then they finalize it. In the end every finalized album is copied to a folder and gets a text to post with it.
 - Themes: Shortlist, Remove, and a box for their own ideas.
 - Choose photos: press a photo to choose it. Narrow down: press one to cut it, and drag to put them in order.
 - One last look: once albums are finalized you go over them and suggest changes, each with a button there. It can be skipped.
@@ -91,7 +91,7 @@ export function brief(db: Db, run: Run, t: Trip = read(db, run)): string {
       `  ${n(a.shots.length, 'photo')} chosen, aiming for ${a.target}, ${a.narrowed ? 'narrowed down' : 'not narrowed down yet'}. ${a.shape || 'Portrait or landscape not decided yet'}. ${n(a.strong.length, 'photo')} would fit it well.`,
       `  Film: ${a.film || 'not chosen yet'}. Shortlist: ${names(v.kept)}. Set aside (shortlisted before, then taken off): ${names(a.aside)}.`,
       `  Previews: ${looks.length ? `${looks.filter((l) => v.photos.some((x) => x.done.includes(l.id))).length} of ${looks.length} films are made` : 'none'}.${!p.own && p.detail.films.length ? ` Suggested in words when the theme was found: ${p.detail.films.map((f) => f.film).join(', ')}.` : ''}`,
-      `  ${a.final ? `Finalized${a.upload ? ', and chosen to upload' : ', not chosen to upload'}` : 'Not finalized'}.${p.note ? ` Their note: ${quoted(p.note)}` : ''}`].join('\n');
+      `  ${a.final ? 'Finalized' : 'Not finalized'}.${p.note ? ` Their note: ${quoted(p.note)}` : ''}`].join('\n');
   };
   const uses = new Map<string, string[]>(); for (const p of albums) if (p.album.film) uses.set(p.album.film, [...(uses.get(p.album.film) ?? []), quoted(p.title)]);
   const shared = [...uses].filter(([, who]) => who.length > 1), free = themes.filter((p) => !p.album && !p.cleared && (p.passed || p.own || p.axis === 'asked')), gone = themes.filter((p) => p.cleared);

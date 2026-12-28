@@ -65,6 +65,12 @@ export class Jobs {
   }
 }
 
+/** Opens a folder in Finder. Swapped out in tests. */
+export const finder = {
+  can: process.platform === 'darwin',
+  open: (dir: string) => new Promise<void>((ok, no) => execFile('open', [dir], (e) => (e ? no(new Refused('Finder could not open that folder. It may have been moved.')) : ok()))),
+};
+
 let choosing = false;
 /** The Mac's own folder window. A web page can't learn where a folder is, but this can. Null when cancelled. */
 export async function chooseFolder(): Promise<string | null> {

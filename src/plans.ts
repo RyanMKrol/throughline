@@ -88,11 +88,11 @@ export async function planFilmPreviews(db: Db, r: Run, proposal: number, only?: 
   };
 }
 
-/** The albums you chose to upload that aren't in their folder yet, or the one with this theme's number. */
+/** The finalized albums that aren't in their folder yet, or the one with this theme's number. */
 export async function planCopies(db: Db, r: Run, to?: string, proposal?: number) {
   const only = proposal && (db.prepare('SELECT id FROM album WHERE proposal_id = ?').get(proposal) as { id: number } | undefined)?.id;
-  const home = to ? folderPath(to) : exportHome(r), picked = (await planExport(db, r, home)).filter((a) => a.upload && (!proposal || a.id === only)), there = proposal ? null : await copies(db, r, home), albums = picked.filter((a) => there?.get(a.id)?.state !== 'done');
-  return { home, albums, lines: albums.map((a) => `${a.title}: ${n(a.items.length, 'photo')}, ${gb(a.bytes)}, film ${a.film || 'not chosen'}\n  to ${a.moveTo ?? a.dir}${a.problems.map((p) => `\n  Problem: ${p}`).join('')}`), problem: albums.length ? undefined : proposal ? 'Choose this album under "Choose what to upload" first.' : picked.length ? 'Every album you chose to upload is already copied to its folder.' : 'No albums to copy. Pick a theme, choose its photos and film, then choose it under "Choose what to upload".' };
+  const home = to ? folderPath(to) : exportHome(r), picked = (await planExport(db, r, home)).filter((a) => a.final && (!proposal || a.id === only)), there = proposal ? null : await copies(db, r, home), albums = picked.filter((a) => there?.get(a.id)?.state !== 'done');
+  return { home, albums, lines: albums.map((a) => `${a.title}: ${n(a.items.length, 'photo')}, ${gb(a.bytes)}, film ${a.film || 'not chosen'}\n  to ${a.moveTo ?? a.dir}${a.problems.map((p) => `\n  Problem: ${p}`).join('')}`), problem: albums.length ? undefined : proposal ? 'Finalize this album first.' : picked.length ? 'Every finalized album is already copied to its folder.' : 'No albums to copy. Pick a theme, choose its photos and film, then finalize it.' };
 }
 
 /** What to do next: the command for Terminal, and the same in words for the trips page. */
@@ -110,11 +110,11 @@ export function next(db: Db, r: Run): { command: string; words: string } {
     ? { command: `serve, then mark photos (${marked} marked so far${unsure ? `, ${n(unsure, 'place')} to confirm` : ''})`, words: unsure ? 'check the places, then mark some photos' : 'mark some photos' }
     : { command: 'suggest --go', words: unsure ? 'check the places' : g.have < g.need ? own : done.held ? 'let Claude carry on with its themes' : "wait for Claude's themes" };
   if (g.hidden) return { command: `serve, then write your own themes (${g.have} of ${g.need})`, words: own };
-  const [picked, chosen, final, upload] = (['', ' AND a.id IN (SELECT album_id FROM album_shot)', ' AND a.final = 1', ' AND a.upload = 1'] as const).map((and) => (db.prepare(`SELECT COUNT(*) n FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ?${and}`).get(r.id) as { n: number }).n);
+  const [picked, chosen, final] = (['', ' AND a.id IN (SELECT album_id FROM album_shot)', ' AND a.final = 1'] as const).map((and) => (db.prepare(`SELECT COUNT(*) n FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ?${and}`).get(r.id) as { n: number }).n);
   if (picked && !chosen && !shortlisted(db, r.id)) return { command: 'serve, then finish your shortlist of themes', words: 'finish your shortlist of themes' };
   if (picked && !chosen) return { command: 'serve, then choose photos for your albums', words: 'choose photos for your albums' };
   if (done.finish) return { command: 'nothing, this trip is finished', words: 'nothing, this trip is finished' };
   if (picked && done.export) return { command: 'finish', words: 'carry on with your albums, or finish the trip' };
-  if (picked && !upload) return final === picked ? { command: 'serve, then choose which albums to upload', words: 'choose which albums to upload' } : { command: 'serve, then finalize your albums', words: 'carry on with your albums' };
-  return picked ? { command: 'export --go', words: 'carry on with your albums, or copy the ones you chose to folders' } : { command: 'serve, then shortlist themes', words: 'shortlist themes' };
+  if (final < picked) return { command: 'serve, then finalize your albums', words: 'carry on with your albums' };
+  return picked ? { command: 'export --go', words: 'carry on with your albums, or copy them to folders' } : { command: 'serve, then shortlist themes', words: 'shortlist themes' };
 }

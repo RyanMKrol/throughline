@@ -7,7 +7,7 @@ import { after, test } from 'node:test';
 import sharp from 'sharp';
 import type { Ask } from '../src/claude.ts';
 const { Halted, PlanLimit } = await import('../src/claude.ts');
-const { getRun, openDb, runShots } = await import('../src/db.ts');
+const { finishStage, getRun, openDb, runShots } = await import('../src/db.ts'); const { exportAlbum, planExport } = await import('../src/export.ts'); const { finder } = await import('../src/jobs.ts');
 const { Log } = await import('../src/log.ts');
 const { act, pickerState, rev } = await import('../src/picker.ts');
 const { filmWords, freshen, lensWords, monthWords, Posts } = await import('../src/post.ts');
@@ -44,7 +44,7 @@ test('post: films, lenses and months in plain words', () => {
 
 test('post: an opening from Claude, and the facts from the album', async () => {
   fresh(); const c = pretend(['Wet roofs.\nWet dogs.', 'Second.', 'Third.']), p = new Posts(db, c); p.write(run(), id); assert.deepEqual(p.writing, [{ trip, album: id, title: 'Rain' }]); assert.equal((await p.state(run(), id)).text, null);
-  const s = await done(p); assert.equal(s.text, `Wet roofs.\nWet dogs.\n\n${FACTS}`); assert.deepEqual([s.problem, s.asks, s.unread], ['', false, 0]); assert.deepEqual(p.first(trip), { [id]: 'Wet roofs.\nWet dogs.' });
+  const s = await done(p); assert.equal(s.text, `Wet roofs.\nWet dogs.\n\n${FACTS}`); assert.deepEqual([s.problem, s.asks, s.unread], ['', false, 0]); 
   // Nothing about the camera, the date or the file goes along, and it is told which photos lack the film.
   assert.doesNotMatch(c.asked[0].text, /SECRET|2020|10\.5|mm|Portra/); assert.equal(c.asked[0].pictures!.length, 3); assert.match(c.asked[0].text, /without the film[^:]*: \w{3}, \w{3}\./); assert.match(c.asked[0].text, /The Pier, Farhaven/);
   for (const bad of [['One.'], ['One — two.', 'x'], ['Nice! ', 'x'], ['x'.repeat(300), 'x'], ['', 'x']]) assert.ok(c.asked[0].check!({ openings: bad }), bad[0]);
@@ -79,6 +79,22 @@ test('post: over the page', async () => {
   fresh(); const s = await serve(db, log, 0, undefined, undefined, undefined, undefined, pretend(['One.', 'Two.'])), at = `http://127.0.0.1:${(s.address() as AddressInfo).port}/api/`; after(() => { s.closeAllConnections(); s.close(); });
   const post = (b: object) => fetch(`${at}post`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trip, album: id, ...b }) }), get = async () => (await fetch(`${at}post?trip=${trip}&album=${id}`)).json() as Promise<any>;
   assert.equal((await post({ do: 'write' })).status, 200); for (let i = 0; (await get()).doing && i < 200; i++) await new Promise((r) => setTimeout(r, 10));
-  assert.equal((await (await post({ do: 'save', text: 'Mine.\n\nRest' })).json() as any).text, 'Mine.\n\nRest'); assert.deepEqual(((await (await fetch(`${at}state?trip=${trip}`)).json()) as any).posts, { [id]: 'Mine.' });
+  assert.equal((await (await post({ do: 'save', text: 'Mine.\n\nRest' })).json() as any).text, 'Mine.\n\nRest'); assert.deepEqual(await (await fetch(`${at}posts?trip=${trip}`)).json(), {}); // not finalized yet
   assert.equal((await post({ do: 'dance' })).status, 400); assert.equal((await post({ do: 'write', album: 999 })).status, 400);
+});
+
+test('post: every finalized album gets a draft by itself, once, and one that failed waits for you', async () => {
+  fresh(); const c = pretend(new Error('caption: odd'), ['One.', 'Two.']), p = new Posts(db, c); p.missing(run()); assert.equal(p.busy, false); assert.deepEqual(await p.all(run()), {});
+  act(db, { do: 'narrowed', album }, rev(db)); act(db, { do: 'final', album, on: true }, rev(db));
+  p.missing(run()); await done(p); assert.match((await p.all(run()))[id].problem, /odd/); p.missing(run()); assert.equal(c.asked.length, 1);
+  p.write(run(), id); await done(p); assert.match((await p.all(run()))[id].text!, /^One\./); p.missing(run()); assert.equal(c.asked.length, 2);
+});
+
+test('the last page opens a folder in Finder, but only one the tool made', async () => {
+  const was = finder.open, opened: string[] = [], out = join(home, 'out'); finder.open = async (d) => { opened.push(d); };
+  const s = await serve(db, log, 0, undefined, undefined, undefined, undefined, pretend()), open = async (b: object) => { const r = await fetch(`http://127.0.0.1:${(s.address() as AddressInfo).port}/api/open`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trip, ...b }) }); return r.status; };
+  after(() => { finder.open = was; s.closeAllConnections(); s.close(); });
+  finishStage(db, trip, 'export', { home: out }); assert.deepEqual([await open({ album: id }), await open({})], [400, 400]);
+  for (const p of await planExport(db, run(), out)) await exportAlbum(log, run(), p);
+  assert.deepEqual([await open({ album: id, dir: '/etc' }), await open({})], [200, 200]); assert.deepEqual(opened, [join(out, 'Rain'), out]);
 });

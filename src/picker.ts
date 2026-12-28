@@ -20,7 +20,6 @@ export type Action =
   | { do: 'film'; album: number; film: string }
   | { do: 'shape'; album: number; shape: Shape }
   | { do: 'crop'; album: number; shot: number; at: number }
-  | { do: 'upload'; album: number; on: boolean }
   | { do: 'cut'; album: number; shot: number }
   | { do: 'swap'; album: number; shot: number; out: number }
   | { do: 'target'; album: number; size: number }
@@ -28,7 +27,7 @@ export type Action =
   | { do: 'final'; album: number; on: boolean }
   | { do: 'undo' };
 
-interface AlbumRow { id: number; proposal_id: number; title: string; film: string; shape: Shape; upload: number; final: number; target: number; narrowed: number }
+interface AlbumRow { id: number; proposal_id: number; title: string; film: string; shape: Shape; final: number; target: number; narrowed: number }
 interface EventRow { id: number; action: string; detail: string; before: string }
 const TABLES = ['album', 'album_shot', 'album_cut', 'album_crop'] as const;
 
@@ -84,7 +83,7 @@ function change(db: Db, a: Exclude<Action, { do: 'undo' }>): string {
   }
   const get = (id: number) => { const x = db.prepare('SELECT * FROM album WHERE id = ?').get(id) as AlbumRow | undefined; if (!x) throw new Refused('That album is no longer picked.'); return x; };
   const album = get(a.album);
-  const now = shotsIn(db, album.id), held = () => db.prepare('UPDATE album SET upload = 0, final = 0 WHERE id = ?').run(album.id); // without photos or a film it isn't finished, so there is nothing to upload
+  const now = shotsIn(db, album.id), held = () => db.prepare('UPDATE album SET final = 0 WHERE id = ?').run(album.id); // without photos or a film it isn't finished, so there is nothing to post
   /** More photos than you wanted, once you had settled on them, are candidates again. With its film chosen, an album only goes back when it no longer fits a post, and a finalized one never does: you may add a photo before you cut another. */
   const grown = (n: number, target: number) => { if (album.narrowed && !album.final && n > (album.film ? max : target)) { db.prepare('UPDATE album SET narrowed = 0 WHERE id = ?').run(album.id); held(); } };
   switch (a.do) {
@@ -133,12 +132,10 @@ function change(db: Db, a: Exclude<Action, { do: 'undo' }>): string {
       if (!now.length) throw new Refused('Choose some photos for this album first.');
       db.prepare('UPDATE album SET narrowed = 1 WHERE id = ?').run(album.id); return `settling on the photos of ${album.title}`;
     case 'final':
-    case 'upload': // which says the same
       if (a.on && now.length && !album.narrowed) throw new Refused(`Narrow down ${album.title} first.`);
       if (a.on && (!now.length || !album.film)) throw new Refused(`Choose ${now.length ? 'a film' : 'photos and a film'} for ${album.title} first.`);
-      if (a.do === 'final') { if (a.on) db.prepare('UPDATE album SET final = 1 WHERE id = ?').run(album.id); else held(); return `${a.on ? 'finalizing' : 'opening'} ${album.title}${a.on ? '' : ' again'}`; }
-      if (a.on) db.prepare('UPDATE album SET final = 1 WHERE id = ?').run(album.id);
-      db.prepare('UPDATE album SET upload = ? WHERE id = ?').run(a.on ? 1 : 0, album.id); return `${a.on ? 'picking' : 'taking back'} ${album.title} to upload`;
+      if (a.on) db.prepare('UPDATE album SET final = 1 WHERE id = ?').run(album.id); else held();
+      return `${a.on ? 'finalizing' : 'opening'} ${album.title}${a.on ? '' : ' again'}`;
     default: throw new Refused('Unknown action.');
   }
 }
@@ -202,7 +199,7 @@ export function pickerState(db: Db, runId: number) {
       id: p.id, title: p.title, axis: p.axis, passed: !!p.passed, detail: JSON.parse(p.detail) as Detail,
       own, gathered: looked.has(p.id), members, examples: own ? oneEach(fits!.strong, byId) : members, fitting: fits?.strong.length ?? 0, spares: ps.filter((r) => r.role === 'spare').map((r) => r.shot),
       state: album ? 'picked' as const : 'available' as const,
-      album: album ? { id: album.id, film: album.film, shape: album.shape, crops: cropsIn(db, album.id), upload: !!album.upload, final: !!album.final, target: album.target || usualSize(db), narrowed: !!album.narrowed, cut: cutFrom(db, album.id), shots: shotsIn(db, album.id), gathered: looked.has(p.id), previews: filmState(db, p.id, shotsIn(db, album.id), byId, looks), ready: readyIn(shotsIn(db, album.id), byId), whole: wholeState(db, shotsIn(db, album.id), byId, wholeLooks(db, p.id, album.film, looks), aside), aside, tips: missed(db, p.id, keptIn(p.id), aside), ...fits!, standouts: standouts(members, fits!.strong, db, p.id, album.shape, byId) } : null,
+      album: album ? { id: album.id, film: album.film, shape: album.shape, crops: cropsIn(db, album.id), final: !!album.final, target: album.target || usualSize(db), narrowed: !!album.narrowed, cut: cutFrom(db, album.id), shots: shotsIn(db, album.id), gathered: looked.has(p.id), previews: filmState(db, p.id, shotsIn(db, album.id), byId, looks), ready: readyIn(shotsIn(db, album.id), byId), whole: wholeState(db, shotsIn(db, album.id), byId, wholeLooks(db, p.id, album.film, looks), aside), aside, tips: missed(db, p.id, keptIn(p.id), aside), ...fits!, standouts: standouts(members, fits!.strong, db, p.id, album.shape, byId) } : null,
       // "No" clears a theme off the page. It is worked out from the verdict, so taking the verdict back brings it back.
       cleared: !album && said?.verdict === 'no', verdict: said?.verdict ?? '', note: said?.note ?? '',
     };
