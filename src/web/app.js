@@ -868,7 +868,7 @@ function sending(p) {
   const c = p.album.copy?.state, is = (kind, say) => ({ kind, say });
   if (copying() && (copy.album === p.id || !copy.album && copy.trip === S.trip.id && c !== 'done')) return is('work', 'Copying to its folder');
   if (c === 'done' || S.done.finish) return is('done', 'In its folder');
-  return c === 'old' ? is('you', 'Changed since you copied it') : is('you', 'Not copied yet');
+  return c === 'old' ? is('you', 'Needs copying again') : is('you', 'Not copied yet');
 }
 /** The albums that get posted: every one you finalized. */
 const posts_ = () => albumsNow().filter((p) => p.album.final);
@@ -1155,7 +1155,7 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && sorting) { e.prev
 function postsPage() {
   const said = S.review.result?.order ?? [], at = (p) => (said.includes(p.id) ? said.indexOf(p.id) : said.length), list = posts_().sort((a, b) => at(a) - at(b)), rest = albumsNow().filter((p) => !p.album.final), over = !!S.done.finish, broke = copy?.trip === S.trip.id && ['stopped', 'interrupted'].includes(copy.state);
   const some = list.some((p) => p.album.copy && p.album.copy.state !== 'none');
-  show(asks_(over ? "That's a wrap" : 'Ready to post', !list.length ? 'Finalize an album and it shows up here, with its text and its folder.' : [`${count(list.length, 'post')}${list.length > 1 && said.length > 1 ? ', in the order Claude would put them up' : ''}. Copy the text and change what you like. ${some ? 'The photos are in ' : over ? '' : 'The photos go to folders, ready for Lightroom.'}`, some && folderWords(S.home), some && '.']), broke && h('div', { className: 'pad' }, ending(copy)),
+  show(asks_(over ? "That's a wrap" : 'Ready to post', !list.length ? 'Finalize an album and it shows up here, with its text and its folder.' : [`${count(list.length, 'post')}${list.length > 1 && said.length > 1 ? ', in the order Claude would put them up' : ''}. Copy the text and change what you like. ${some ? 'The photos are in ' : over ? '' : 'The photos go to folders, ready for Lightroom.'}`, some && folderWords(S.home), some && '.', some && !over && list.every((p) => sending(p).kind === 'done') && ` For your iPad, make an album in Lightroom and use File › Add Photos on a folder. Raw photos bring their ${S.looks.length ? 'film and ' : ''}crop.`]), broke && h('div', { className: 'pad' }, ending(copy)),
     list.length > 0 && h('div', { className: 'posts' }, list.map((p) => postRow(p, over))),
     rest.length > 0 && !over && h('div', { className: 'pad' }, h('h2', { className: 'later' }, 'Not ready yet'), h('ul', { className: 'plainlist' }, rest.map((p) => h('li', {}, h('a', { href: stepLink(p, standing(p).at) }, p.title), h('span', { className: 'quiet' }, !p.album.shots.length ? ', no photos yet' : !p.album.narrowed ? ', to narrow down first' : !p.album.film ? ', no film yet' : ', to finalize'))))),
     tidyUp());

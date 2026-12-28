@@ -58,3 +58,11 @@ export function fakeClaude(over: (name: string, n: number) => { stdout?: string;
 }
 export const reply = (structured_output: unknown) => JSON.stringify({ type: 'result', subtype: 'success', is_error: false, structured_output, usage: { input_tokens: 10, output_tokens: 5 } }) + '\n';
 export const failure = (result: string) => JSON.stringify({ type: 'result', is_error: true, result }) + '\n';
+
+/** The parts of a CR3 the tool reads, round a preview as it lies on the sensor. */
+export function cr3(preview: Buffer, orientation: number, time: string): Buffer {
+  const entry = (tag: number, type: number, count: number, value: number) => { const b = Buffer.alloc(12); b.writeUInt16LE(tag, 0); b.writeUInt16LE(type, 2); b.writeUInt32LE(count, 4); b.writeUInt32LE(value, 8); return b; };
+  const tiff = (entries: Buffer[], data = Buffer.alloc(0)) => { const n = Buffer.alloc(2); n.writeUInt16LE(entries.length); return Buffer.concat([Buffer.from('II*\0\x08\0\0\0', 'latin1'), n, ...entries, Buffer.alloc(4), data]); };
+  const box = (name: string, body: Buffer) => { const s = Buffer.alloc(4); s.writeUInt32BE(body.length + 8); return Buffer.concat([s, Buffer.from(name), body]); }, size = Buffer.alloc(16); size.writeUInt32BE(preview.length, 12);
+  return Buffer.concat([box('CMT1', tiff([entry(0x112, 3, 1, orientation)])), box('CMT2', tiff([entry(0x9003, 2, 20, 26)], Buffer.from(`${time}\0`))), box('CMT4', tiff([])), box('PRVW', Buffer.concat([size, preview]))]);
+}

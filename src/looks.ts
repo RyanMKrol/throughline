@@ -8,12 +8,12 @@ import { pool } from './log.ts';
 
 type Value = string | number | boolean | number[];
 /** One film from the owner's pack, as the settings Lightroom needs to put it on a photo. */
-export interface Look { id: string; name: string; grp: string; settings: { Name: string; UUID: string; Group: string; Cluster: string; Amount: number; Parameters: Record<string, Value> } }
+export interface Look { id: string; name: string; grp: string; path?: string; settings: { Name: string; UUID: string; Group: string; Cluster: string; Amount: number; Parameters: Record<string, Value> } }
 
 const ENTITY: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
-const text = (s: string) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi, (all, hex, dec, name) => (hex ? String.fromCodePoint(parseInt(hex, 16)) : dec ? String.fromCodePoint(Number(dec)) : ENTITY[name] ?? all));
+export const text = (s: string) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi, (all, hex, dec, name) => (hex ? String.fromCodePoint(parseInt(hex, 16)) : dec ? String.fromCodePoint(Number(dec)) : ENTITY[name] ?? all));
 /** About the profile itself, not the look of the photo. */
-const ABOUT = /^(PresetType|Cluster|UUID|Name|ShortName|SortName|Group|Description|Copyright|ContactInfo|CameraModelRestriction|HasSettings|RequiresRGBTables|Supports\w+|ShowIn\w+|Table_\w+)$/;
+export const PROFILE_ONLY = /^(PresetType|Cluster|UUID|Name|ShortName|SortName|Group|Description|Copyright|ContactInfo|CameraModelRestriction|HasSettings|RequiresRGBTables|Supports\w+|ShowIn\w+|Table_\w+)$/;
 /** Lightroom keeps these as text, though they look like numbers. */
 const WORDS = /^(Version|ProcessVersion|CameraProfile|CameraProfileDigest|LookTable|RGBTable|ToneCurveName\w*)$/;
 const value = (k: string, v: string): Value => (WORDS.test(k) ? v : /^true$/i.test(v) ? true : /^false$/i.test(v) ? false : v.trim() && !Number.isNaN(Number(v)) ? Number(v) : v);
@@ -46,12 +46,12 @@ export function parseLook(xmp: string): Look | null {
   const name = alt('Name'), UUID = attr.get('UUID') ?? '', Group = alt('Group');
   if (!name || !UUID) return null;
   const Parameters: Record<string, Value> = {};
-  for (const [k, v] of attr) if (!ABOUT.test(k)) Parameters[k] = value(k, v);
+  for (const [k, v] of attr) if (!PROFILE_ONLY.test(k)) Parameters[k] = value(k, v);
   const table = attr.get(`Table_${attr.get('RGBTable')}`);
   // One unreadable film must not stop the rest. It keeps the file's name for its table, and shows up as a film that changed little.
   if (table) try { Parameters.RGBTable = tableName(table); } catch { /* as above */ }
   // Curves are lists of "in, out" points. Lightroom's own scripting wants them as one flat list.
-  for (const m of xmp.matchAll(/<crs:(\w+)>\s*<rdf:Seq>([\s\S]*?)<\/rdf:Seq>/g)) if (!ABOUT.test(m[1])) {
+  for (const m of xmp.matchAll(/<crs:(\w+)>\s*<rdf:Seq>([\s\S]*?)<\/rdf:Seq>/g)) if (!PROFILE_ONLY.test(m[1])) {
     const flat = [...m[2].matchAll(/<rdf:li>([^<]*)<\/rdf:li>/g)].flatMap((x) => x[1].split(',').map(Number));
     if (flat.length && flat.every(Number.isFinite)) Parameters[m[1]] = flat;
   }
@@ -70,7 +70,7 @@ export async function findLooks(folders: readonly string[] = config.lightroom.pa
     try { const b = Buffer.alloc(4096); start = b.toString('utf8', 0, (await f.read(b, 0, b.length, 0)).bytesRead); } finally { await f.close(); }
     if (!/PresetType="Look"/.test(start)) return;
     const look = parseLook(await readFile(path, 'utf8'));
-    if (look && config.lightroom.pack.test(`${look.grp} ${look.settings.Cluster}`)) found.set(look.id, look);
+    if (look && config.lightroom.pack.test(`${look.grp} ${look.settings.Cluster}`)) found.set(look.id, { ...look, path });
   });
   const order = (a: string, b: string) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
   return [...found.values()].sort((a, b) => order(a.grp, b.grp) || order(a.name, b.name) || order(a.id, b.id));

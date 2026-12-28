@@ -194,7 +194,13 @@ There is nothing to choose. An album you finalized is one you want to keep, so t
 
 **The text.** Claude writes a line or two from the photos in their film. Below that the tool lists the film look, the lenses, the towns and the months. The first time you open the page it does this for every album by itself, which uses a little of your Claude plan. Change what you like in place, ask for another opening, and press "Copy text" to paste it into Instagram. It's kept with the album, and if you change the film or the photos later, those lines follow. The tool never posts anything itself.
 
-**The folders.** One button in the tray copies every album that isn't in its folder yet: numbered copies of the originals, with a contact sheet and a short recipe of the film and fixes. The copies are whole, and the contact sheet and recipe show the crop you chose for each photo. The editing is yours to do. The page then says where each album is, and "Open folder" shows it in Finder. The step gets its tick once every finalized album is in its folder.
+**The folders.** One button in the tray copies every album that isn't in its folder yet: numbered copies of the originals, with a contact sheet and a short recipe of the film and fixes. Beside each raw photo lies a small `.xmp` file with the film and crop you chose, which Lightroom reads when you add the photo. The copies themselves are whole. The page then says where each album is, and "Open folder" shows it in Finder. The step gets its tick once every finalized album is in its folder.
+
+**Into Lightroom.** In Lightroom on your Mac, make an album and open it, choose File > Add Photos and pick the album's folder. The raw photos come in with their film and crop already on, the sliders at zero, and the album syncs to your iPad. You can change all of it there: the rest of each photo is still around the crop, and the film has its Amount. The crops are 3:4 or 3:2, so leave Aspect at that when you move one. Lightroom's own Instagram choices are other shapes and would cut more off.
+
+JPEG, HEIC and DNG photos come in plain: the recipe says which ones, and what to do by hand. The film needs the RNI pack on your Mac. A folder copied before the app did this says "Needs copying again".
+
+If you save edits in one of those `.xmp` files yourself, a new copy never replaces it. It stops and tells you to move the file first.
 
 **Changes.** If two albums look too alike, "Change film" shows that album in the other films you considered, and brings you back when you have picked one. Its photos, crops and order stay as they are. "Change photos" does the same for the photos: you see them in the album's film, cut some, bring others in or put them in a new order, and go back. A photo you add gets the film by itself, and shows without it until then. The page says which albums changed since they were copied, and the button copies those again.
 

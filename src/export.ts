@@ -1,13 +1,17 @@
+import { createHash } from 'node:crypto';
 import { constants, existsSync, readFileSync, statSync } from 'node:fs';
-import { copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
 import sharp, { type OverlayOptions } from 'sharp';
 import { config } from './config.ts';
 import { stagesDone, type Db, type Run } from './db.ts';
 import { filmPack } from './films.ts';
-import { codedCopy, fingerprint, STRIP, writeAtomic } from './images.ts';
+import { codedCopy, fingerprint, RAW, STRIP, writeAtomic } from './images.ts';
 import type { Log } from './log.ts';
+import { findLooks, type Look } from './looks.ts';
+import { named } from './previews.ts';
 import { crop, cropWords, SHAPES, type Shape } from './shape.ts';
+import { lies, onSensor, sidecar } from './sidecar.ts';
 import type { Detail } from './stages/suggest.ts';
 
 /** A trip's own folder: the one its originals are in when that is in the Throughline folder, whatever you called the trip. */
@@ -23,7 +27,9 @@ export const safe = (s: string) => s.normalize('NFC').replace(/[/\\:*?"<>|\x00-\
 
 interface Item { shot: number; photo: string; name: string; ratio: number; at: number; files: { path: string; fingerprint: string; bytes: number; to: string }[] }
 export interface AlbumPlan { id: number; title: string; film: string; shape: Shape; crops: string; final: boolean; dir: string; items: Item[]; detail: Detail; problems: string[]; bytes: number; moveTo?: string } // moveTo is where its folder goes with the next copy, once you gave the album another title
-interface Manifest { tool: string; album: number; trip: string; title: string; film: string; crops?: string; complete: boolean; files: { file: string; from: string; bytes: number }[] }
+/** What a copy holds. Raise it when a new kind of file joins, so that albums copied before are offered again. 2 brought the film and crop beside each raw photo. */
+const MADE = 2;
+interface Manifest { tool: string; made?: number; album: number; trip: string; title: string; film: string; crops?: string; complete: boolean; edits?: { file: string; hash: string }[]; files: { file: string; from: string; bytes: number }[] }
 
 export function readManifest(dir: string): Manifest | null {
   try { const m = JSON.parse(readFileSync(join(dir, 'album.json'), 'utf8')); return m.tool === 'photo-album-picker' ? m : null; } catch { return null; }
@@ -35,8 +41,8 @@ export function copiedOut(p: AlbumPlan, run: Run): boolean {
   return !!m?.complete && m.album === p.id && m.trip === run.name && m.files.length === want.length && want.every((w) => m.files.some((f) => f.file === w.to && f.from === w.fingerprint) && statSync(join(p.dir, w.to), { throwIfNoEntry: false })?.size === w.bytes);
 }
 
-/** Whether what is in its folder also says the same: its title, film and crops. The recipe names the film, so one you changed since is out of date. */
-export const upToDate = (p: AlbumPlan, run: Run) => { const m = readManifest(p.dir); return copiedOut(p, run) && m!.title === p.title && m!.film === p.film && (m!.crops ?? '') === p.crops; };
+/** Whether what is in its folder also says the same: its title, film and crops, for Lightroom and in the recipe. */
+export const upToDate = (p: AlbumPlan, run: Run) => { const m = readManifest(p.dir); return copiedOut(p, run) && m!.made === MADE && (m!.edits ?? []).every((e) => existsSync(join(p.dir, e.file))) && m!.title === p.title && m!.film === p.film && (m!.crops ?? '') === p.crops; };
 
 /** Whether each album is in its folder: not yet, as it stands now, or as it stood before you changed it. Worked out from the folder, never stored. */
 export async function copies(db: Db, run: Run, home: string): Promise<Map<number, { dir: string; state: 'none' | 'old' | 'done' }>> {
@@ -74,15 +80,43 @@ export async function planExport(db: Db, run: Run, home: string): Promise<AlbumP
   return plans;
 }
 
-export async function exportAlbum(log: Log, run: Run, p: AlbumPlan): Promise<void> {
+const hashOf = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
+/** Which photos open in Lightroom with their film and crop already on, by shot. */
+type Ready = Map<number, { film: boolean; crop: boolean }>;
+
+/** The film and crop for Lightroom, one file for each raw photo. A DNG would need them inside it and a JPEG has no such file, so those stay as they are. */
+async function edits(p: AlbumPlan, looks: Look[]): Promise<{ files: { file: string; hash: string; xmp: string }[]; set: Ready }> {
+  const film = p.film ? looks.find((l) => named(l, p.film)) : undefined, profile = film?.path ? await readFile(film.path, 'utf8') : null;
+  const files: { file: string; hash: string; xmp: string }[] = [], set: Ready = new Map();
+  for (const i of p.items) for (const f of i.files) {
+    const ext = extname(f.path).toLowerCase(); if (!RAW.has(ext) || ext === '.dng') continue;
+    const c = crop(i.ratio, p.shape, i.at), box = c && onSensor(c, lies((await fingerprint(f.path)).head, ext)), xmp = sidecar(profile, box);
+    set.set(i.shot, { film: !!profile, crop: !c || !!box });
+    if (xmp) files.push({ file: `${f.to.slice(0, -ext.length)}.xmp`, hash: hashOf(xmp), xmp });
+  }
+  return { files, set };
+}
+
+/** Looks are the films in the pack, for whoever copies more than one album and has them already. */
+export async function exportAlbum(log: Log, run: Run, p: AlbumPlan, looks?: Look[]): Promise<void> {
   if (p.problems.length) throw new Error(p.problems[0]);
+  const { files: xmps, set } = await edits(p, looks ?? (p.film ? await findLooks() : []));
   if (p.moveTo) { await rename(p.dir, p.moveTo); p = { ...p, dir: p.moveTo, moveTo: undefined }; }
   await mkdir(p.dir, { recursive: true });
   const old = readManifest(p.dir), ours = new Map((old?.files ?? []).map((f) => [f.file, f]));
   const wanted = p.items.flatMap((i) => i.files.map((f) => ({ file: f.to, from: f.fingerprint, bytes: f.bytes, path: f.path })));
-  const extras = ['contact-sheet.jpg', 'recipe.md'];
-  for (const w of [...wanted.map((x) => x.file), ...(old ? [] : [...extras, 'album.json'])]) if (existsSync(join(p.dir, w)) && !ours.has(w)) throw new Error(`${join(p.dir, w)} already exists and this tool didn't make it, so nothing was changed`);
-  const save = (complete: boolean, files: Manifest['files']) => writeAtomic(join(p.dir, 'album.json'), JSON.stringify({ tool: 'photo-album-picker', album: p.id, trip: run.name, title: p.title, film: p.film, crops: p.crops, complete, files } satisfies Manifest, null, 2));
+  // Lightroom takes in every picture in the folder, so the contact sheet isn't one.
+  const extras = old?.made ? [] : ['contact-sheet.html', ...(old ? [] : ['recipe.md', 'album.json'])];
+  for (const w of [...wanted.map((x) => x.file), ...extras]) if (existsSync(join(p.dir, w)) && !ours.has(w)) throw new Error(`${join(p.dir, w)} already exists and this tool didn't make it, so nothing was changed`);
+  // Lightroom may have saved your own edits in one of these, so one that isn't as we left it is never replaced or taken away.
+  const before = new Map((old?.edits ?? []).map((e) => [e.file, e.hash])), stale: string[] = [];
+  for (const file of new Set([...before.keys(), ...xmps.map((x) => x.file)])) {
+    const at = join(p.dir, file), there = await readFile(at).catch(() => null); if (!there) continue;
+    if (!before.has(file)) throw new Error(`${at} already exists and this tool didn't make it, so nothing was changed`);
+    const now = hashOf(there); if (now !== before.get(file)) throw new Error(`${at} was changed after it was copied. Move it somewhere else, then copy the album again.`);
+    if (!xmps.some((x) => x.file === file && x.hash === now)) stale.push(at);
+  }
+  const save = (complete: boolean, files: Manifest['files']) => writeAtomic(join(p.dir, 'album.json'), JSON.stringify({ tool: 'photo-album-picker', made: MADE, album: p.id, trip: run.name, title: p.title, film: p.film, crops: p.crops, complete, edits: xmps.map(({ file, hash }) => ({ file, hash })), files } satisfies Manifest, null, 2));
 
   // Take away our own copies that no longer belong, but only if they are still as we left them.
   const same = (f: { file: string; from: string }) => wanted.some((w) => w.file === f.file && w.from === f.from), kept = [...ours.values()];
@@ -91,6 +125,8 @@ export async function exportAlbum(log: Log, run: Run, p: AlbumPlan): Promise<voi
     if (s && s.size !== f.bytes) throw new Error(`${at} was changed after it was exported. Move it somewhere else, then export again.`);
     await rm(at, { force: true }); kept.splice(kept.indexOf(f), 1);
   }
+  for (const at of stale) await rm(at, { force: true });
+  if (old && !old.made) await rm(join(p.dir, 'contact-sheet.jpg'), { force: true });
   // Name the files before writing them, so a stopped export is still recognised as ours.
   await save(false, [...kept, ...wanted.filter((w) => !kept.some((k) => k.file === w.file)).map(({ path: _, ...w }) => w)]);
   for (const w of wanted) {
@@ -101,10 +137,11 @@ export async function exportAlbum(log: Log, run: Run, p: AlbumPlan): Promise<voi
     await copyFile(w.path, `${to}.part`, constants.COPYFILE_FICLONE);
     await rename(`${to}.part`, to);
   }
-  await writeAtomic(join(p.dir, 'contact-sheet.jpg'), await contactSheet(p));
-  await writeAtomic(join(p.dir, 'recipe.md'), recipe(p));
+  for (const x of xmps) await writeAtomic(join(p.dir, x.file), x.xmp);
+  await writeAtomic(join(p.dir, 'contact-sheet.html'), sheetPage(p.title, await contactSheet(p)));
+  await writeAtomic(join(p.dir, 'recipe.md'), recipe(p, set));
   await save(true, wanted.map(({ path: _, ...w }) => w));
-  log.event('exported', { album: p.title, files: wanted.length, to: p.dir });
+  log.event('exported', { album: p.title, files: wanted.length, edits: xmps.length, to: p.dir });
 }
 
 /** A picture for the contact sheet, with what the crop leaves out dimmed. The black strip below it stays as it is. */
@@ -122,11 +159,24 @@ async function contactSheet(p: AlbumPlan): Promise<Buffer> {
   return sharp({ create: { width: across * (W + 12) + 12, height: Math.ceil(cells.length / across) * (W + 12) + 12, channels: 3, background: '#161616' } }).composite(parts).jpeg({ quality: 86 }).toBuffer();
 }
 
+const html = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+const sheetPage = (title: string, jpg: Buffer) => `<!doctype html><html lang="en"><meta charset="utf-8"><title>${html(title)}</title><body style="margin:0;background:#161616"><img alt="Contact sheet of ${html(title)}" style="display:block;max-width:100%;margin:auto" src="data:image/jpeg;base64,${jpg.toString('base64')}"></html>\n`;
+
 export const signed = (n: number, unit = '') => (n ? `${n > 0 ? '+' : '−'}${Math.abs(n)}${unit}` : '0');
 
-export function recipe(p: AlbumPlan): string {
+export function recipe(p: AlbumPlan, set: Ready = new Map()): string {
   const d = p.detail, film = d.films.find((f) => f.film === p.film), others = d.films.filter((f) => f.film !== p.film), pack = d.pack || filmPack().pack;
   const rows = p.items.map((i, n) => { const f = d.fixes.find((x) => x.shot === i.shot); return `| ${String(n + 1).padStart(2, '0')} ${i.name} | ${f ? signed(f.exposure) : 'by eye'} | ${f ? signed(f.warmth, ' K') : 'by eye'} | ${f ? signed(f.tint) : 'by eye'} | ${f?.note || ''} |${p.shape ? ` ${cropWords(i.ratio, p.shape, i.at)} |` : ''}`; });
+  // What Lightroom can't be told has to be done by hand. Say which photos that goes for when it isn't all of them.
+  const left = (what: 'film' | 'crop') => p.items.flatMap((i, n) => ((what === 'film' ? p.film : crop(i.ratio, p.shape)) && !set.get(i.shot)?.[what] ? [String(n + 1).padStart(2, '0')] : []));
+  const films = left('film'), crops = left('crop'), all = (l: string[]) => l.length === p.items.length, aspect = p.shape && SHAPES[p.shape].name.replace(':', ' x ');
+  const steps = [
+    `In Lightroom on your computer, make an album and open it. Choose File > Add Photos and pick this folder. It then syncs to your iPad.${set.size ? ' The .xmp files are the film and crop, so keep them beside the photos.' : ''}`,
+    ...(!p.film || all(films) ? ['Apply the film to the first photo. Copy its settings to all the others, so they look like one roll.'] : films.length ? [`The film is already on, except on ${films.join(', ')}. Put it on those by hand.`] : ['The film is already on.']),
+    'Make the small fixes below, so the photos match. The film doesn\'t move these sliders.',
+    'If the film looks too strong, lower its Amount. Use the same Amount on every photo.',
+    'Look at all of them together in the grid. If one stands out, fix that one, not the film.',
+  ];
   return `# ${p.title}
 
 ${d.lookInWords}
@@ -137,15 +187,11 @@ ${film ? `${film.reason}${film.variant ? ` Try the "${film.variant}" variant.` :
 ${others.length ? `Other films from ${pack} that would suit it:\n${others.map((f) => `- **${f.film}**${f.variant ? ` (${f.variant})` : ''}: ${f.reason}`).join('\n')}\n` : ''}
 ${p.shape ? `## Shape: ${p.shape}, ${SHAPES[p.shape].name}
 
-Instagram gives every photo in a post one shape. These copies are whole. The bright frames in contact-sheet.jpg show the crops you chose, and the table below says the same in words. In Lightroom, open Crop, choose ${SHAPES[p.shape].name.replace(':', ' x ')} and move the photo to match.
+Instagram gives every photo in a post one shape. These copies are whole. The bright frames in contact-sheet.html show the crops you chose, and the table below says the same in words. ${crops.length ? `${set.size && crops.length < p.items.length ? `Lightroom opens the others with that crop on. For ${crops.join(', ')}, ` : 'In Lightroom, '}open Crop, choose ${aspect} and move the photo to match.` : `Lightroom opens every photo with that crop on. To change one, open Crop and move the photo, with Aspect at ${aspect}.`}
 
 ` : ''}## In Lightroom
 
-1. Import this folder as one album. On the iPad, put the folder in iCloud Drive first, then use Add photos, From Files.
-2. Apply the film to the first photo. Copy its settings to all the others, so they look like one roll.
-3. Make the small fixes below, so the photos match. The film doesn't move these sliders, so you can do this before or after.
-4. If the film looks too strong, lower its Amount. Use the same Amount on every photo.
-5. Look at all of them together in the grid. If one stands out, fix that one, not the film.
+${steps.map((x, i) => `${i + 1}. ${x}`).join('\n')}
 
 | Photo | Exposure | White balance | Tint | Also |${p.shape ? ' Crop |' : ''}
 | --- | --- | --- | --- | --- |${p.shape ? ' --- |' : ''}
