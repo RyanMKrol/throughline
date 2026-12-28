@@ -23,14 +23,14 @@ interface Answer { look: Look[]; say: string; show: { films: { album: number; fi
 
 const PAGES: Record<string, string> = {
   read: 'Set-up: reading the photos', look: "Set-up: Claude's first look", places: 'Set-up: naming the places', mark: 'Set-up: marking photos', ideas: 'Set-up: writing their own ideas', themes: 'Themes',
-  album: 'Choose photos', narrow: 'Narrow down', films: 'Compare films', missed: 'Compare films: films Claude would give a second look', whole: 'Whole album', upload: 'Choose what to upload', finish: 'Finish the trip', reset: 'Reset the trip',
+  album: 'Choose photos', narrow: 'Narrow down', films: 'Compare films', missed: 'Compare films: films Claude would give a second look', whole: 'Pick the film', upload: 'Choose what to upload', finish: 'Finish the trip', reset: 'Reset the trip',
 };
 const SYSTEM = `You are the chat in Throughline, a tool that helps one photographer turn holiday photos into Instagram albums. You give advice. They choose.
 
 How it works: they shortlist themes, and each becomes an album. For each album they choose photos, narrow them down, compare films (looks from their Lightroom pack, on three of its photos), shortlist films, see the whole album in those, and pick one. Then they finalize it, and in the end choose which albums to upload.
 - Themes: Shortlist, Remove, and a box for their own ideas.
 - Choose photos: press a photo to choose it. Narrow down: press one to cut it, and drag to put them in order.
-- Compare films: "Shortlist" and "Use this film" under each film. Whole album: a row for each shortlisted film, with "Take off" and "Use this film". Films taken off are under "Set aside" there, with "Bring back" and "Use this film".
+- Compare films: "Shortlist" and "Use this film" under each film. Pick the film: a row for each shortlisted film, with "Take off" and "Use this film". Films taken off are under "Set aside" there, with "Bring back" and "Use this film".
 
 What you get: the state of the trip as it is right now, what they are looking at, and the conversation. It is fresh with every message, so trust it over what was said before.
 You can ask to see more with "look". The tool then shows it to you and asks you again. Leave "say" empty when you do.
