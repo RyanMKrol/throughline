@@ -21,7 +21,7 @@ import { addDirection, addTheme, compare, directions, gate, renameTheme, reopen,
 import { markingOrder } from './marking.ts';
 import { act, pickerState, Refused, rev, setFrame, setVerdict, Stale, ungathered } from './picker.ts';
 import { editPlace, readOutings } from './places.ts';
-import { folderPath, next, planCopies, planFilmPreviews, planAdvise, planGather, planReview, planSteer, planLook, planPrepare, planReady, planSuggest, STEPS, type Step } from './plans.ts';
+import { folderPath, makePlace, next, planCopies, planFilmPreviews, planAdvise, planGather, planReview, planSteer, planLook, planPrepare, planReady, planSuggest, STEPS, type Step } from './plans.ts';
 import { filmed, filmPath, isSetUp, lookNamed, keepFilm, looksFound, setFilmPhotos } from './previews.ts';
 import { FilmQueue } from './queue.ts';
 import { planReset } from './reset.ts';
@@ -134,6 +134,11 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         const typed = String(b.folder ?? ''); if (!typed.trim()) throw new Refused('Choose a folder first.');
         const p = await planPrepare(typed), same = db.prepare('SELECT id, name FROM run WHERE folder = ?').get(p.folder);
         return send(200, { ...p, same: same ?? null });
+      }
+      if (what === 'trip-folder') { // a folder for a new trip's photos, opened in Finder so you can drop them in
+        const folder = await makePlace(String(b.name ?? '').slice(0, 80)); log.event('change', { what });
+        if (finder.can) await finder.open(folder);
+        return send(200, { folder });
       }
       if (what === 'new') {
         const name = String(b.name ?? '').trim().slice(0, 80);

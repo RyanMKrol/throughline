@@ -1,5 +1,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { config } from './config.ts';
 import type { Log } from './log.ts';
 import { Refused } from './picker.ts';
 import type { Step } from './plans.ts';
@@ -78,7 +80,7 @@ export async function chooseFolder(): Promise<string | null> {
   if (choosing) throw new Refused('The folder window is already open. It may be behind this one.');
   choosing = true;
   try {
-    return await new Promise((ok, no) => execFile('osascript', ['-e', 'activate', '-e', 'POSIX path of (choose folder with prompt "Choose a folder of photos")'], (e, out, err) =>
+    return await new Promise((ok, no) => execFile('osascript', ['-e', 'activate', '-e', `POSIX path of (choose folder with prompt "Choose a folder of photos"${existsSync(config.folder) ? ' default location ((POSIX file (system attribute "ALBUMS_START")) as alias)' : ''})`], { env: { ...process.env, ALBUMS_START: config.folder } }, (e, out, err) =>
       (!e ? ok(out.trim().replace(/(.)\/$/, '$1')) : /-128/.test(err) ? ok(null) : no(new Refused('The folder window could not be opened. Type or paste the folder instead.')))));
   } finally { choosing = false; }
 }

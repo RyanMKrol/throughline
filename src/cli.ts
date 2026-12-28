@@ -56,7 +56,7 @@ const HELP = `Finds Instagram album ideas in a folder of holiday photos.
   --name <name>  name for a new trip (default: the folder's name)
   --sure         for finish: your albums are in Lightroom, and the originals are safe somewhere else
   --albums-too   for finish and reset: move the copied album folders to the Bin as well
-  --to <folder>  where export puts albums (default: ~/Pictures/Photo albums/<trip>)
+  --to <folder>  where export puts albums (default: ~/Pictures/Throughline/<trip>/Albums)
 `;
 const run = promisify(execFile);
 const say = (...lines: string[]) => console.log(lines.join('\n'));

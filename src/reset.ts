@@ -4,7 +4,7 @@ import { dirname, join, sep } from 'node:path';
 import Database from 'better-sqlite3';
 import { config, paths } from './config.ts';
 import { getRun, stagesDone, usedId, type Db, type Run } from './db.ts';
-import { copies, exportHome, safe } from './export.ts';
+import { copies, homeOf, safe } from './export.ts';
 import { bin, size } from './finish.ts';
 import { clearCopies, previewPath } from './images.ts';
 import { pool, type Log } from './log.ts';
@@ -41,7 +41,7 @@ async function pictures(photos: string[]): Promise<string[]> {
 export async function planReset(db: Db, run: Run): Promise<Plan & { albums: string[]; again: boolean }> {
   const { shots, photos, proposals, shared } = belongings(db, run), num = (sql: string, ...of: unknown[]) => (db.prepare(sql).get(...of) as { n: number }).n;
   const marks = num(`SELECT COUNT(*) n FROM taste WHERE mark IS NOT NULL AND shot_id IN ${HAS}`, JSON.stringify(shots)), picked = num(`SELECT COUNT(*) n FROM album WHERE proposal_id IN ${HAS}`, JSON.stringify(proposals)), places = num('SELECT COUNT(*) n FROM outing WHERE run_id = ? AND confirmed = 1', run.id);
-  const home = (stagesDone(run).export as { home?: string } | undefined)?.home ?? exportHome(run), albums = [...(await copies(db, run, home)).values()].filter((a) => a.state !== 'none').map((a) => a.dir);
+  const home = homeOf(run), albums = [...(await copies(db, run, home)).values()].filter((a) => a.state !== 'none').map((a) => a.dir);
   const finished = !!stagesDone(run).finish, there = existsSync(run.folder), others = (db.prepare(`SELECT DISTINCT r.name FROM run r JOIN run_shot x ON x.run_id = r.id WHERE r.id <> ? AND x.shot_id IN ${HAS}`).all(run.id, JSON.stringify(shared)) as { name: string }[]).map((r) => r.name);
   return {
     albums, again: there && !finished,
