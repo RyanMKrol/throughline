@@ -397,7 +397,7 @@ main:has(> .deck) { max-width: none; padding: 0 0 var(--foot); --foot: 104px; }
 .pics { display: grid; grid-template-columns: var(--cols); gap: 12px; } .print figure { margin: 0; min-width: 0; } .print figcaption { padding: 6px 6px 0; font-weight: 600; } .print:not(.top) .ph { aspect-ratio: var(--sum); }
 .print.pair { --wide: min(var(--tall) * var(--sum) + 12px, 100cqw - 24px); } .print.pair .cap { padding-top: 8px; } .print .cap p { max-width: 62ch; }
 @container table (max-width: 620px) { .print.pair.flat { --wide: 100cqw - 24px; } .print.pair.flat .pics { grid-template-columns: minmax(0, 1fr); } }
-.cap { padding: 12px 6px 16px; } .cap h2 { margin: 0 0 2px; font-size: 1.35rem; line-height: 1.2; } .cap .from { margin-top: 4px; font-size: .875rem; color: var(--soft); }
+.cap { padding: 12px 6px 16px; } .cap h2 { margin: 0 0 2px; font-size: 1.35rem; line-height: 1.2; } .outs.alikes { grid-template-columns: repeat(auto-fill, minmax(min(200px, 28vw), 1fr)); } .cap .have { margin-top: 6px; font-weight: 600; } .cap .from { margin-top: 4px; font-size: .875rem; color: var(--soft); }
 .stamp { position: absolute; top: 24px; z-index: 1; padding: 4px 14px; border: 4px solid; border-radius: 10px; background: #fffdf9e6; font: 800 1.7rem/1.2 Headline, system-ui, sans-serif; opacity: 0; pointer-events: none; } .stamp.yes { left: 24px; rotate: -12deg; color: #17683a; } .stamp.no { right: 24px; rotate: 12deg; color: #b02c16; }
 .below { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 14px; padding: 4px 24px 18px; } .deck .acts { justify-content: center; } .deck .acts button { min-height: 46px; padding-inline: 18px; }
 .printrow { width: 100%; display: grid; justify-items: center; gap: 8px; }

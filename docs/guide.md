@@ -148,6 +148,8 @@ The page starts with your feed: your covers the way a profile shows them, and wh
 
 An album deals you its ideas as prints on a pile, one at a time. Drag a print to the right to take the idea, or to the left to say no. The buttons and the left and right arrow keys do the same, and **Undo** takes back the last thing you did. A swap shows both photos side by side: the one that goes out and the one that comes in. A new cover is shown next to the one you have. If you don't want an album to grow, press **Swap** on any photo it suggests and pick which one makes room. You then see those two side by side, and nothing changes until you press **Swap them**.
 
+**More like this** finds other photos of the same thing from the whole trip, for when the idea is right and the photo isn't. It goes by the notes Claude wrote on every photo, so it costs nothing. Lightroom puts them in the album's film while you look. Press one to see it on the print, then add it or swap it in as usual. Photos you cut from the album or marked no are left out. When an album already has a photo much like the one an idea would add, the print says so.
+
 Under the pile is the album in order. Drag a photo there to move it, or press the arrow keys while it has the focus. The first one is the cover. The cross on a photo takes it out, and **Undo** puts it back in its place. **Change photos** and **Change film** open that album's own pages and lead back here. Nothing in an album changes until you do something.
 
 It also says in which order it would post them, and which covers or films don't sit well together. An album that is good as it is gets no ideas.
