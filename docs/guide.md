@@ -269,6 +269,7 @@ That runs whatever is newest here without asking you, so it's off unless you tur
 
 ## Limits
 
+- It only works on a Mac. Reading HEIC and most RAW files, moving things to the Bin, choosing a folder in a window and everything with Lightroom use macOS. Windows has never been tried.
 - It was tuned on one trip of 600 photos by one person. How well it does on another trip, or for someone else's taste, isn't known yet.
 - A trip that size used about 160 Claude calls and 2 million tokens, which is a noticeable part of a plan's allowance. It goes through your Claude plan, with no API key and no separate bill.
 - Canon CR3 and JPEG are tested on real photos. PNG, HEIC and other RAW files should work, but haven't been. Photos that are only in iCloud are listed and skipped.
