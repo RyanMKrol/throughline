@@ -9,6 +9,8 @@ const { finishStage, getRun, openDb } = await import('../src/db.ts');
 const { exportHome, homeOf } = await import('../src/export.ts');
 const { Log } = await import('../src/log.ts');
 const { makePlace, planPrepare } = await import('../src/plans.ts');
+const { serve } = await import('../src/server.ts');
+const { finder } = await import('../src/jobs.ts'); finder.open = async () => {};
 const { prepare, scan } = await import('../src/stages/prepare.ts');
 const db = openDb(), log = new Log('test', true);
 
@@ -50,4 +52,14 @@ test('folder: a previews catalog set up before is used where it is, until it is 
   mkdirSync(old, { recursive: true }); assert.equal(where(), now);
   writeFileSync(join(old, 'Album film previews.lrcat'), ''); assert.equal(where(), old);
   mkdirSync(join(now, '..')); renameSync(old, now); assert.equal(where(), now);
+});
+
+test('folder: the page makes a trip folder, and naming an outing still works beside it', async (t) => {
+  const s = await serve(db, log, 0); t.after(() => { s.closeAllConnections(); s.close(); });
+  const post = async (what: string, body: object) => { const r = await fetch(`http://127.0.0.1:${(s.address() as { port: number }).port}/api/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { status: r.status, ...(await r.json() as any) }; };
+  assert.equal((await post('trip-folder', { name: 'Bergen' })).folder, join(config.folder, 'Bergen', 'Originals')); assert.ok(existsSync(join(config.folder, 'Bergen', 'Originals')));
+  assert.notEqual((await post('trip-folder', { name: ' ' })).status, 200);
+  const trip = getRun(db, 'Oslo').id, { start_shot } = db.prepare('SELECT start_shot FROM outing WHERE run_id = ?').get(trip) as { start_shot: number };
+  assert.equal((await post('place', { trip, edit: { do: 'name', start: start_shot, name: 'By the water' } })).status, 200);
+  assert.deepEqual(db.prepare('SELECT name FROM outing WHERE run_id = ?').all(trip), [{ name: 'By the water' }]);
 });

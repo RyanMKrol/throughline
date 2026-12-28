@@ -299,7 +299,7 @@ test('early: a film you shortlist goes on the whole album by itself, ahead of ot
   start(); const T = theme(shots.slice(8, 12)), C = theme(shots.slice(4, 8)); act(db, { do: 'pick', proposal: C }, rev(db)); for (const shot of shots.slice(4, 8)) act(db, { do: 'add', album: album(C).id, shot }, rev(db)); act(db, { do: 'narrowed', album: album(C).id }, rev(db));
   const film = (id: number, name: string) => db.prepare('UPDATE album SET film = ? WHERE proposal_id = ?').run(name, id); film(C, 'Some film'); // nothing in the background for this one
   const { jobs, post } = await open(), more = ['W2', 'W3', 'W4', 'W5']; more.forEach((id, i) => db.prepare('INSERT INTO look (id, name, grp, position) VALUES (?,?,?,?)').run(id, `Film ${id}`, 'RNI Test', 50 + i));
-  const was = { ...config.lightroom }; Object.assign(config.lightroom, { settleMs: 0, keepMs: 0 });
+  const { settleMs, keepMs } = config.lightroom, was = { settleMs, keepMs }; Object.assign(config.lightroom, { settleMs: 0, keepMs: 0 });
   const keepOn = (id: number, look: string, on = true) => post('film-keep', { proposal: id, look, keep: on }), keep = (look: string, on = true) => keepOn(A, look, on), show = () => post('film-open', { proposal: A, whole: true }), ask = (id: number) => post('film-open', { proposal: id }), now = () => jobs.current!, at = () => [now().album, now().kind], items = async () => (await post('film-queue', {})).queue.items.map((q: any) => [q.album, q.kind]);
   const done = (looks: string[], of = album(A).shots) => { for (const s of of) for (const l of looks) db.prepare('INSERT OR IGNORE INTO film_render (photo_id, look_id) SELECT lead_id, ? FROM shot WHERE id = ?').run(l, s); };
   try {
@@ -339,7 +339,7 @@ test('early: a film you shortlist goes on the whole album by itself, ahead of ot
 test('queue: whole albums are made in the order you started them, and a later one never goes ahead by itself', async () => {
   start(); const film = (id: number, name: string) => db.prepare('UPDATE album SET film = ? WHERE proposal_id = ?').run(name, id), C = theme(shots.slice(4, 8)); act(db, { do: 'pick', proposal: C }, rev(db)); for (const shot of shots.slice(4, 8)) act(db, { do: 'add', album: album(C).id, shot }, rev(db));
   for (const id of [A, B, C]) act(db, { do: 'narrowed', album: album(id).id }, rev(db)); const more = ['W2', 'W3', 'W4', 'W5', 'W6']; more.forEach((id, i) => db.prepare('INSERT INTO look (id, name, grp, position) VALUES (?,?,?,?)').run(id, `Film ${id}`, 'RNI Test', 50 + i));
-  const was = { ...config.lightroom }; Object.assign(config.lightroom, { settleMs: 0, keepMs: 0 });
+  const { settleMs, keepMs } = config.lightroom, was = { settleMs, keepMs }; Object.assign(config.lightroom, { settleMs: 0, keepMs: 0 });
   let on = await open(); const now = () => on.jobs.current!, at = () => [now().album, now().kind], keep = (id: number, look: string, yes = true) => on.post('film-keep', { proposal: id, look, keep: yes }), show = (id: number) => on.post('film-open', { proposal: id, whole: true }), items = async () => (await on.post('film-queue', {})).queue.items.map((q: any) => [q.album, q.kind]);
   const done = (looks: string[], id: number) => { for (const s of album(id).shots) for (const l of looks) db.prepare('INSERT OR IGNORE INTO film_render (photo_id, look_id) SELECT lead_id, ? FROM shot WHERE id = ?').run(l, s); };
   try {

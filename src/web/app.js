@@ -327,7 +327,7 @@ function newTrip(stopped) {
   const check = async (folder) => { const p = await post('folder', { folder }); if (p) { fresh = p; draw(); } };
   const path = h('input', { type: 'text', id: 'folder', value: f.folder, placeholder: '~/Pictures/Lisbon', spellcheck: false, autocomplete: 'off', onkeydown: (e) => { if (e.key === 'Enter') check(path.value); }, oninput: () => { if (fresh?.lines) { fresh = { folder: path.value }; document.querySelector('.found')?.remove(); } } });
   const name = f.lines && h('input', { type: 'text', id: 'name', value: f.name, maxLength: 80, oninput: () => { fresh.name = name.value; }, onkeydown: (e) => { if (e.key === 'Enter') create(f.folder, name.value); } });
-  const make = async () => { const r = await post('place', { name: called.value }); if (r) { fresh = { folder: r.folder, made: true }; draw(); } };
+  const make = async () => { const r = await post('trip-folder', { name: called.value }); if (r) { fresh = { folder: r.folder, made: true }; draw(); } };
   const called = h('input', { type: 'text', id: 'called', placeholder: 'Lisbon', maxLength: 80, autocomplete: 'off', onkeydown: (e) => { if (e.key === 'Enter') make(); } });
   return h('section', { className: 'new' }, h('h2', {}, 'New trip'), h('p', { className: 'quiet' }, 'Pick a folder of photos. Nothing in it gets changed.'),
     h('div', { className: 'row' }, T.canChoose && h('button', { className: f.lines || looks ? '' : 'main', onclick: async (e) => { e.target.disabled = true; const r = await post('choose', {}); e.target.disabled = false; if (r?.folder) check(r.folder); } }, 'Choose a folder…'),

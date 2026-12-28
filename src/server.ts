@@ -135,7 +135,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         const p = await planPrepare(typed), same = db.prepare('SELECT id, name FROM run WHERE folder = ?').get(p.folder);
         return send(200, { ...p, same: same ?? null });
       }
-      if (what === 'place') { // a folder for a new trip's photos, opened in Finder so you can drop them in
+      if (what === 'trip-folder') { // a folder for a new trip's photos, opened in Finder so you can drop them in
         const folder = await makePlace(String(b.name ?? '').slice(0, 80)); log.event('change', { what });
         if (finder.can) await finder.open(folder);
         return send(200, { folder });
