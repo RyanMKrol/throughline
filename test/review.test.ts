@@ -52,7 +52,7 @@ const pretend = (over: Record<string, unknown> = {}) => new Claude(log, async (a
 test('what is held next to an album: places it does not have come first, then other scenes', () => {
   const s = (id: number, scene: string, more = {}) => ({ id, scene, mark: null, note: null, width: 3, height: 2, ...more }) as any;
   const all = [s(1, 'a'), s(2, 'a'), s(3, 'b'), s(4, 'c'), s(5, 'd'), s(6, 'e'), s(7, 'f'), s(8, 'g', { mark: 'no' }), s(9, 'h', { width: 2, height: 3 }), s(10, 'i', { note: { clear_failure: true } })];
-  assert.deepEqual(leftOut(all, [1], 'landscape').map((x) => x.id), [2, 3, 4, 5, 6, 7]); assert.ok(leftOut(all, [1], 'portrait').some((x) => x.id === 9));
+  assert.deepEqual(leftOut(all, { shots: [1], cut: [], shape: 'landscape' }).map((x) => x.id), [2, 3, 4, 5, 6, 7]); assert.ok(leftOut(all, { shots: [1], cut: [4], shape: 'portrait' }).some((x) => x.id === 9));
   const place = new Map([[1, 'Here'], [2, 'Here'], [3, 'Here'], [4, 'There'], [5, 'There'], [6, 'There'], [7, 'There']]);
   assert.deepEqual(beside([all[0]], all.slice(1, 7), place).map((x) => x.id), [4, 5, 6, 3, 7]); // three from the place it lacks, then the best of the rest, and no more of a scene it has
   assert.deepEqual(beside([all[0]], [s(2, 'a', { mark: 'yes' }), ...all.slice(2, 7)], place).map((x) => x.id), [4, 5, 6, 2, 3, 7]); // one you marked yes could be better than the one you have
@@ -91,6 +91,15 @@ test('taking an idea or leaving it: one press, one undo, and a no is remembered'
   const { key } = idea('add')!; turnDown(db, run, key, false); assert.equal(idea('add'), undefined); turnDown(db, run, key, true); assert.ok(idea('add')); turnDown(db, run, key, false);
   act(db, { do: 'crop', album: a.album, shot: ids[0], at: 0.2 }, rev(db)); act(db, { do: 'order', album: a.album, shots: [ids[2], ids[0], ids[1]] }, rev(db)); assert.equal(idea('cover')!.state, 'taken');
   asked = []; await review(db, log, pretend(), run); assert.match(asked.find((x) => x.name === 'album' && x.text.includes('"Roofs"'))!.text, new RegExp(`said no to: add ${code(4)}\\.`)); assert.equal(idea('add'), undefined); assert.ok(!asked.some((x) => x.text.includes('The album: "Doors"'))); // an album that didn't change costs nothing
+});
+
+test('a photo you cut from an album is never brought back to it, by either look', async () => {
+  db.exec('DELETE FROM review'); act(db, { do: 'add', album: b.album, shot: ids[5] }, rev(db)); act(db, { do: 'cut', album: b.album, shot: ids[5] }, rev(db));
+  asked = []; await review(db, log, pretend(), run); assert.deepEqual(now().result!.albums.find((x) => x.album === b.p)!.ideas, []);
+  const doors = asked.find((x) => x.name === 'album' && x.text.includes('The album: "Doors"'))!; assert.ok(!doors.codes.includes(code(5))); assert.match(doors.text, /had these in this album and cut them/); assert.match(asked.find((x) => x.name === 'together')!.text, new RegExp(`stay out: ${code(5)}\\.`));
+  // The same for one it suggested before you cut it.
+  act(db, { do: 'undo' }, rev(db)); act(db, { do: 'undo' }, rev(db)); db.exec('DELETE FROM review'); await review(db, log, pretend(), run); const open = () => now().result!.albums.find((x) => x.album === b.p)!.ideas.length; assert.equal(open(), 1);
+  act(db, { do: 'add', album: b.album, shot: ids[5] }, rev(db)); act(db, { do: 'cut', album: b.album, shot: ids[5] }, rev(db)); assert.equal(open(), 0); act(db, { do: 'undo' }, rev(db)); act(db, { do: 'undo' }, rev(db));
 });
 
 test('an answer about a photo that is not there is asked again, and nothing is saved from it', async () => {

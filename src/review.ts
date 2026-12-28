@@ -72,8 +72,8 @@ export function turnDown(db: Db, run: number, key: string, back: boolean): void 
 export const closeReview = (db: Db, run: number): void => { db.prepare('UPDATE review SET done = 1 WHERE run_id = ?').run(run); };
 
 /** Where an idea stands, worked out from the album as it is now: taken up already, still open, or null when it makes no sense any more. */
-function ideaState(i: Idea, shots: number[]): 'open' | 'taken' | null {
-  const has = shots.includes(i.shot);
+function ideaState(i: Idea, { shots, cut }: { shots: number[]; cut: number[] }): 'open' | 'taken' | null {
+  const has = shots.includes(i.shot); if ((i.what === 'add' || i.what === 'swap') && !has && cut.includes(i.shot)) return null; // you had it in and cut it
   switch (i.what) {
     case 'add': return has ? 'taken' : 'open';
     case 'cut': return has ? 'open' : 'taken';
@@ -88,7 +88,7 @@ export function reviewState(db: Db, run: Run, themes: Theme[]) {
   if (!row) return { result: null, final, open: 0, changed: false, done: false };
   const r = JSON.parse(row.result) as Review, off = new Set(JSON.parse(row.off) as string[]);
   const albums = r.albums.filter((a) => by.has(a.album)).map((a) => ({ ...a, ideas: a.ideas.flatMap((i) => {
-    const key = ideaKey(a.album, i), state = ideaState(i, by.get(a.album)!.shots); return state && !off.has(key) ? [{ ...i, key, state }] : [];
+    const key = ideaKey(a.album, i), state = ideaState(i, by.get(a.album)!); return state && !off.has(key) ? [{ ...i, key, state }] : [];
   }) }));
   return { result: { say: r.say, order: r.order.filter((id) => by.has(id)), albums, notes: r.notes.filter((x) => x.albums.every((id) => by.has(id))) }, final, open: albums.reduce((n, a) => n + a.ideas.filter((i) => i.state === 'open').length, 0), changed: changed(db, run.id, row), done: !!row.done };
 }
@@ -98,7 +98,7 @@ export type ReviewState = ReturnType<typeof reviewState>;
 export const placesOf = (db: Db, run: number): Map<number, string> => new Map(readOutings(db, run).flatMap((o) => o.shots.map((s) => [s, o.name] as const)));
 
 /** Photos that could still go in an album: not in it, not marked no, nothing that failed, and the right way round. */
-export const leftOut = (shots: Shot[], chosen: number[], shape: string): Shot[] => shots.filter((s) => !chosen.includes(s.id) && s.mark !== 'no' && !s.note?.clear_failure && (shape !== 'landscape' || s.width > s.height));
+export const leftOut = (shots: Shot[], { shots: chosen, cut, shape }: { shots: number[]; cut: number[]; shape: string }): Shot[] => shots.filter((s) => !chosen.includes(s.id) && !cut.includes(s.id) && s.mark !== 'no' && !s.note?.clear_failure && (shape !== 'landscape' || s.width > s.height));
 
 /**
  * The photos left out of an album that Claude always gets to see beside it: first the best fits from every place that isn't in the album,
