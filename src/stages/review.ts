@@ -10,8 +10,8 @@ import { getRun, runShots, type Db, type Shot } from '../db.ts';
 import { codeFor, previewPath, strip, STRIP, writeAtomic } from '../images.ts';
 import { pool as each, type Log } from '../log.ts';
 import { pickerState, pool } from '../picker.ts';
-import { filmPath, isSetUp, lookNamed, untried } from '../previews.ts';
-import { beside, leftOut, placesOf, saveReview, setTrying, standingNow, trying, turnedDown, type FilmWant, type Idea, type Review } from '../review.ts';
+import { filmPath, isSetUp, lookNamed, untried, untriedFrames } from '../previews.ts';
+import { beside, leftOut, placesOf, saveAlbum, saveReview, setTrying, standingNow, trying, turnedDown, versions, type FilmWant, type Idea, type Review } from '../review.ts';
 import { crop, SHAPES } from '../shape.ts';
 import { NO_NAMES } from './look.ts';
 import { fit, nameCodes } from './suggest.ts';
@@ -34,8 +34,8 @@ async function single(s: Shot, a: Album, look: string | undefined, key: string):
 }
 const inIts = (s: Shot, look: string | undefined) => !!look && existsSync(filmPath(s.lead, look));
 /** Photos that aren't in the album, in its film all the same, and whole: where a crop would sit is up to them. */
-async function loose(shots: Shot[], a: Album, look: string | undefined, key: string, room: number): Promise<Picture[]> {
-  const whole = { ...a, album: { ...a.album, shape: '' as const } }, make = (px: number) => Promise.all(shots.map(async (s) => { const { data, w, h } = await posted(s, whole, look, { width: px, height: px }), code = codeFor(s.id); return save(key, code, sharp(data).extend({ bottom: STRIP, background: '#000' }).composite([{ input: strip(w, STRIP, code), top: h, left: 0 }])); }));
+async function loose(shots: Shot[], a: Album, look: string | undefined, key: string, room: number, codes = shots.map((s) => codeFor(s.id))): Promise<Picture[]> {
+  const whole = { ...a, album: { ...a.album, shape: '' as const } }, make = (px: number) => Promise.all(shots.map(async (s, i) => { const { data, w, h } = await posted(s, whole, look, { width: px, height: px }), code = codes[i]; return save(key, code, sharp(data).extend({ bottom: STRIP, background: '#000' }).composite([{ input: strip(w, STRIP, code), top: h, left: 0 }])); }));
   const pics = await make(512); return bytes(pics) <= room ? pics : make(360);
 }
 const bytes = (ps: Picture[]) => ps.reduce((n, p) => n + statSync(p.file).size, 0);
@@ -59,22 +59,25 @@ const WORTH = 'worth: from 0 to 10. 9 or 10: they would be sorry to post without
  * Claude's last look at a trip, once albums are finalized. For each album it reads about every photo of the trip and asks to see the ones that might belong,
  * and it sees all albums together, as they would sit on a profile, for the gaps that only show there. Then it judges each album beside those photos and the best fits
  * from places it doesn't have, every one of them in the album's film, because a photo can shine without it and fall flat in it. When nothing it saw holds up, it may ask for a few others.
+ * It also holds each photo they picked against its near-identical frames and others of the same thing, for a better version.
+ * only is the theme of one album, to go over that one again: what it said about the others stays.
  * Only Lightroom can put a film on, so while pictures are missing this writes down which (`setTrying`) and ends. It is run again once they are there, and its finished calls are kept.
  */
-export async function review(db: Db, log: Log, claude: Claude, runId: number): Promise<void> {
+export async function review(db: Db, log: Log, claude: Claude, runId: number, only = 0): Promise<void> {
   const seen = standingNow(db, runId), all = runShots(db, runId), by = new Map(all.map((s) => [s.id, s])), at = new Map(all.map((s) => [codeFor(s.id), s])), place = placesOf(db, runId);
-  const albums = pickerState(db, runId).proposals.filter((p): p is Album => !!p.album?.final).sort((a, b) => a.album.id - b.album.id), off = turnedDown(db, runId);
+  const albums = pickerState(db, runId).proposals.filter((p): p is Album => !!p.album?.final && (!only || p.id === only)).sort((a, b) => a.album.id - b.album.id), off = turnedDown(db, runId);
   if (!albums.length) return;
   const key = (a: Album | null) => createHash('sha256').update(JSON.stringify([runId, a?.id ?? 'all', seen])).digest('hex').slice(0, 12), made: string[] = [], keep = (ps: Picture[]) => { made.push(...ps.map((p) => p.file)); return ps; };
   const named = new Map(all.map((s) => [codeFor(s.id), { name: s.note?.subject ?? 'a photo' }])), words = (s: string) => tidy(nameCodes(s, named));
   const about = (s: Shot) => `${codeFor(s.id)}: ${s.note ? `${s.note.subject}. ${s.note.description} Light: ${s.note.light}.` : 'no note'}${place.get(s.id) ? ` At ${place.get(s.id)}.` : ''} ${s.width > s.height ? 'Wide' : 'Upright'}.${s.mark ? ` They marked it ${s.mark}.` : ''}`;
   const cuts = (a: Album) => { const xs = a.album.cut.flatMap((id) => by.get(id) ?? []); return xs.length ? `\nThey had these in this album and cut them, so don't bring in one that is much like them:\n${xs.map(about).join('\n')}` : ''; };
   const idea = (a: Album) => (a.own ? `Their idea for it, in their own words: ${quoted(a.detail.same)}` : `What holds it together: ${a.detail.same}`);
-  const before = trying(getRun(db, String(runId))), had = before?.go ? before.wants : [], wants: FilmWant[] = [], results: Review['albums'] = [];
+  const before = trying(getRun(db, String(runId))), had = before?.go && (before.only ?? 0) === only ? before.wants : [], wants: FilmWant[] = [], results: Review['albums'] = [];
   /** Whether these are all in the film, or as good as it gets. If not, they are asked for. */
-  const filmed = (a: Album, look: string | undefined, shots: Shot[]) => {
+  const filmed = (a: Album, look: string | undefined, shots: Shot[], frames: string[] = []) => {
     const tried = new Set(had.flatMap((w) => (w.album === a.id && w.look === look ? w.shots : []))), left = look && isSetUp() ? shots.map((s) => s.id).filter((s) => !tried.has(s) && untried(db, [s], [look])) : [];
-    if (left.length) wants.push({ album: a.id, look: look!, shots: left }); return !left.length;
+    const gone = new Set(had.flatMap((w) => (w.album === a.id && w.look === look ? w.frames ?? [] : []))), more = look && isSetUp() ? untriedFrames(db, frames.filter((f) => !gone.has(f)), look) : [];
+    if (left.length || more.length) wants.push({ album: a.id, look: look!, shots: left, frames: more }); return !left.length && !more.length;
   };
   const seenOf = new Map<number, { intro: string; chosen: Shot[]; shown: Shot[]; look: string | undefined; k: string; pictures: Picture[]; free: Shot[]; can: Set<number>; scores: Map<number, number>; wanted: Shot[] }>();
   try {
@@ -105,7 +108,7 @@ see: their codes, up to ${config.review.ask}, most useful first. An empty list i
         seenOf.set(a.id, { intro, chosen, shown, look, k, pictures, free, can, scores, wanted: see.flatMap((c) => at.get(c) ?? []).filter((s) => can.has(s.id)).slice(0, config.review.ask) });
       }, (d) => progress(d, albums.length));
     });
-    const spotted = new Map<number, { shot: Shot; why: string }[]>(), together = await log.stage('look at them together', async () => {
+    const spotted = new Map<number, { shot: Shot; why: string }[]>(), together = only ? null : await log.stage('look at them together', async () => {
       const k = key(null), taken = new Set(at.keys()); let next = 9_260; const code = () => { while (taken.has(codeFor(next))) next--; return codeFor(next--); };
       const sheets: Picture[] = [], lines: string[] = [], first = new Map<number, Shot[]>();
       for (const a of albums) {
@@ -114,7 +117,7 @@ see: their codes, up to ${config.review.ask}, most useful first. An empty list i
       }
       const inAny = new Set(albums.flatMap((a) => a.album.shots)), likes = { YES: 0, 'LIKELY YES': 1 } as Record<string, number>;
       const unused = all.filter((s) => !inAny.has(s.id) && s.tier in likes && !s.note?.clear_failure).sort((x, y) => likes[x.tier] - likes[y.tier] || (y.predicted ?? 50) - (x.predicted ?? 50)).slice(0, config.review.unused);
-      const ids = new Set(albums.map((a) => a.id)), told = off.flatMap((x) => { const [what, id, s] = x.split(':'); return what !== 'cut' && what !== 'cover' && by.has(Number(s)) ? [`${codeFor(Number(s))} for album ${id}`] : []; }).sort(), one = albums.length === 1;
+      const ids = new Set(albums.map((a) => a.id)), told = off.flatMap((x) => { const [what, id, s] = x.split(':'); return what !== 'cut' && what !== 'cover' && what !== 'frame' && by.has(Number(s)) ? [`${codeFor(Number(s))} for album ${id}`] : []; }).sort(), one = albums.length === 1;
       const got = await claude.ask<{ say: string; order: number[]; covers: { album: number; number: number; worth: number; why: string }[]; notes: { what: 'film' | 'photos' | 'mix'; albums: number[]; worth: number; why: string }[]; adds: { album: number; photo: string; worth: number; why: string }[] }>({
         name: 'last-look-together', model: config.claude.strong, effort: 'medium', system: SYSTEM, pictures: [...sheets, ...await fit(unused, 384)],
         schema: obj({ say: str, order: list(int(0, 1e9)), covers: list(obj({ album: int(0, 1e9), number: int(1, 100), worth: int(0, 10), why: str })), notes: list(obj({ what: oneOf('film', 'photos', 'mix'), albums: list(int(0, 1e9)), worth: int(0, 10), why: str })), adds: list(obj({ album: int(0, 1e9), photo: str, worth: int(0, 10), why: str })) }),
@@ -145,7 +148,7 @@ why: 8 to 25 words, saying what you see. Empty lists are fine answers.`,
     await log.stage('look at each album', async (progress) => {
       await each(albums, config.claude.parallel, async (a) => {
         const { intro, chosen, shown, look, k, pictures, free, can, scores, wanted } = seenOf.get(a.id)!, fits = pool(db, a.id, by), extra = spotted.get(a.id) ?? [], auto = beside(chosen, [...fits.strong, ...fits.loose].flatMap((id) => (can.has(id) ? by.get(id)! : [])), place);
-        const others = [...new Set([...extra.map((x) => x.shot), ...wanted, ...auto])], nos = off.filter((x) => x.split(':')[1] === String(a.id)).flatMap((x) => { const [what, , s, o] = x.split(':'), one = by.get(Number(s)), two = o && by.get(Number(o)); return one ? [`${what} ${codeFor(one.id)}${two ? ` for ${codeFor(two.id)}` : ''}`] : []; });
+        const others = [...new Set([...extra.map((x) => x.shot), ...wanted, ...auto])], nos = off.filter((x) => x.split(':')[1] === String(a.id) && !x.startsWith('frame:')).flatMap((x) => { const [what, , s, o] = x.split(':'), one = by.get(Number(s)), two = o && by.get(Number(o)); return one ? [`${what} ${codeFor(one.id)}${two ? ` for ${codeFor(two.id)}` : ''}`] : []; });
         const mine = new Set(shown.map((s) => codeFor(s.id)));
         type Said = { say: string; ideas: { what: 'add' | 'swap' | 'cut'; photo: string; instead_of: string; worth: number; why: string }[]; more?: string[] };
         /** more is what else it could ask for in the film. first is what it said before it had seen those. */
@@ -169,25 +172,52 @@ more: usually empty. Only when the album is missing something and none of the ph
 ${more.map((s) => `${about(s)}${scores.has(s.id) ? ` Fits the idea ${scores.get(s.id)} of 10.` : ''}`).join('\n')}` : ''}`,
           check: (x) => { const bad = x.ideas.find((i) => (i.what === 'cut' ? !mine.has(i.photo) : !theirs.has(i.photo)) || ((i.what === 'swap' || (i.what === 'add' && i.instead_of)) && !mine.has(i.instead_of))); return bad ? `it suggested to ${bad.what} a photo that isn't there to ${bad.what}` : x.more?.some((c) => !at.has(c)) ? 'it asked for a photo that is not there' : undefined; },
         }); };
-        if (!filmed(a, look, others)) return;
+        // Another version of a photo they picked: the frames taken with it, and other photos of the same thing.
+        const sets = versions(db, all, a.id, shown, free, off), taken = new Set(at.keys()); let next_ = 9_200; const code = () => { while (taken.has(codeFor(next_))) next_--; return codeFor(next_--); };
+        const rows = sets.map((x) => ({ of: x.shot, frames: x.frames.map((f) => ({ frame: f, code: code(), s: { ...x.shot, lead: f } })), others: x.others.map((id) => by.get(id)!) }));
+        const ready = [filmed(a, look, others), filmed(a, look, sets.flatMap((x) => [x.shot, ...x.others.map((id) => by.get(id)!)]), sets.flatMap((x) => x.frames))]; if (ready.includes(false)) return;
+        const better = rows.length ? await (async () => {
+          const every = rows.flatMap((r) => [{ code: codeFor(r.of.id), s: r.of }, ...r.frames, ...r.others.map((s) => ({ code: codeFor(s.id), s }))]).filter((x, i, xs) => xs.findIndex((y) => y.code === x.code) === i), bare = every.filter((x) => !inIts(x.s, look));
+          const { better } = await claude.ask<{ better: { photo: string; by: string; worth: number; why: string }[] }>({
+            name: `last-look-${a.id}-versions`, model: config.claude.strong, effort: 'medium', system: SYSTEM, pictures: keep(await loose(every.map((x) => x.s), a, look, createHash('sha256').update(`${k} versions`).digest('hex').slice(0, 12), config.claude.maxImageBytes, every.map((x) => x.code))),
+            schema: obj({ better: list(obj({ photo: str, by: str, worth: int(0, 10), why: str })) }),
+            text: `The album: ${quoted(a.title)}. ${idea(a)}
+They picked every photo in it by hand. Here are some of those, each with other versions they took: frames from the same moment, which are nearly the same picture, and other photos of the same thing.
+${rows.map((r) => `${codeFor(r.of.id)}, which they picked. ${about(r.of)}${r.frames.length ? `\n  Frames from the same moment: ${r.frames.map((f) => f.code).join(', ')}.` : ''}${r.others.length ? `\n  Others of the same thing:\n${r.others.map((s) => `  ${about(s)}`).join('\n')}` : ''}`).join('\n')}
+
+All of them are uncropped${a.album.shape ? `, and the album is cropped to ${SHAPES[a.album.shape].name}, which has to work too` : ''}.${bare.length === every.length ? ' They are shown without the film, so go by the picture and not by its colours.' : ` They are in the album's film.${bare.length ? ` Only these have no picture in it, so don't hold their colours against them: ${bare.map((x) => x.code).join(', ')}.` : ''}`}
+
+Go through them photo by photo. Is one of the others clearly a better version of the one they picked? Look at what decides it: the composition and the edges, people in the way, faces, the moment, sharpness where it matters, and the light as it comes out here.
+Between frames of the same moment a small thing can decide it, such as a cleaner corner or a better placed person, but it has to be one you can point at. Another photo of the same thing has to do the same job in this album.
+Mostly the one they picked is the best one, or it is a matter of taste. Then leave it out. An empty list is a fine answer.
+better: at most one for each photo they picked. photo is the one they picked, by the better one from its own list.
+${WORTH}
+why: in 8 to 22 words, what you see in the better one that the picked one lacks.`,
+            check: (x) => (x.better.some((b) => !rows.some((r) => codeFor(r.of.id) === b.photo && [...r.frames.map((f) => f.code), ...r.others.map((s) => codeFor(s.id))].includes(b.by))) ? 'it named a photo that is not a version of the one it is for' : undefined),
+          });
+          return good(better).slice(0, config.review.better).map((b) => { const r = rows.find((x) => codeFor(x.of.id) === b.photo)!, f = r.frames.find((x) => x.code === b.by); return { worth: b.worth, idea: { ...(f ? { what: 'frame' as const, shot: r.of.id, frame: f.frame } : { what: 'swap' as const, shot: at.get(b.by)!.id, out: r.of.id }), why: words(b.why) } as Idea }; });
+        })() : [];
         const rest = others.some((s) => inIts(s, look)) ? free.filter((s) => !others.includes(s)).sort((x, y) => (scores.get(y.id) ?? 0) - (scores.get(x.id) ?? 0) || (y.predicted ?? 50) - (x.predicted ?? 50)).slice(0, config.review.words) : [];
         let got = await judge(rest);
         const next = [...new Set(got.more?.flatMap((c) => at.get(c) ?? []) ?? [])].filter((s) => rest.includes(s)).slice(0, config.review.more);
         if (next.length) { if (!filmed(a, look, next)) return; others.push(...next); got = await judge([], { ...got, more: next.map((s) => codeFor(s.id)) }); }
-        const ideas: Idea[] = [], used = new Set<number>();
+        const ideas: Idea[] = [], used = new Set<number>(), worths = new Map<Idea, number>();
+        for (const { idea, worth } of better) { if (used.has(idea.shot) || (idea.out && used.has(idea.out))) continue; used.add(idea.shot); if (idea.out) used.add(idea.out); ideas.push(idea); worths.set(idea, worth); }
+        const most = ideas.length + config.review.ideas;
         for (const i of [...got.ideas].sort((x, y) => y.worth - x.worth)) {
           const shot = at.get(i.photo)!.id, out = i.what === 'swap' ? at.get(i.instead_of)!.id : undefined;
-          if (i.worth < config.review.gate || used.has(shot) || (out && used.has(out)) || ideas.length >= config.review.ideas) continue;
-          used.add(shot); if (out) used.add(out); ideas.push({ what: i.what, shot, ...(out && { out }), ...(i.what === 'add' && i.instead_of && { rather: at.get(i.instead_of)!.id }), why: words(i.why) });
+          if (i.worth < config.review.gate || used.has(shot) || (out && used.has(out)) || ideas.length >= most) continue;
+          used.add(shot); if (out) used.add(out); ideas.push({ what: i.what, shot, ...(out && { out }), ...(i.what === 'add' && i.instead_of && { rather: at.get(i.instead_of)!.id }), why: words(i.why) }); worths.set(ideas.at(-1)!, i.worth);
         }
-        results.push({ album: a.id, say: words(got.say), ideas });
-        log.event('last-look', { album: a.title, left: free.length, wanted: wanted.length, seen: others.length, inFilm: others.filter((s) => inIts(s, look)).length, more: next.length, ideas: ideas.length });
+        results.push({ album: a.id, say: words(got.say), ideas: ideas.sort((x, y) => worths.get(y)! - worths.get(x)!), better: true });
+        log.event('last-look', { album: a.title, left: free.length, wanted: wanted.length, seen: others.length, inFilm: others.filter((s) => inIts(s, look)).length, more: next.length, ideas: ideas.length, versions: rows.reduce((n, r) => n + r.frames.length + r.others.length, 0), better: better.length });
       }, (d) => progress(d, albums.length));
     });
     if (wants.length) { // Lightroom's turn. What was asked for before stays in, so nothing is asked for twice
-      setTrying(db, runId, { early: before?.early ?? true, go: false, wants: [...had, ...wants] });
-      return void log.event('last-look-waits', { albums: wants.length, photos: wants.reduce((x, w) => x + w.shots.length, 0) }, 'The last look carries on once Lightroom has put the photos in your films.');
+      setTrying(db, runId, { ...(only && { only }), early: before?.early ?? true, go: false, wants: [...had, ...wants] });
+      return void log.event('last-look-waits', { albums: wants.length, photos: wants.reduce((x, w) => x + w.shots.length + (w.frames?.length ?? 0), 0) }, 'The last look carries on once Lightroom has put the photos in your films.');
     }
+    if (!together) return saveAlbum(db, runId, seen, results[0]);
     for (const c of good(together.covers)) { const r = results.find((x) => x.album === c.album)!, shot = together.first.get(c.album)![c.number - 1].id; if (c.number > 1 && !r.ideas.some((i) => i.what === 'cover' || (i.shot === shot && i.what === 'cut') || i.out === shot)) r.ideas.push({ what: 'cover', shot, why: words(c.why) }); }
     const order = [...new Set([...together.order, ...albums.map((a) => a.id)])];
     saveReview(db, runId, seen, {

@@ -150,9 +150,9 @@ export function setVerdict(db: Db, proposal: number, verdict: string, note: stri
 }
 
 /** Uses another of the near-identical frames for this shot, everywhere. */
-export function setFrame(db: Db, shot: number, photo: string): void {
+export function setFrame(db: Db, shot: number, photo: string, back = false): void {
   if (!db.prepare('SELECT 1 FROM shot_photo WHERE shot_id = ? AND photo_id = ?').get(shot, photo)) throw new Refused('That frame does not belong to this photo.');
-  db.prepare("UPDATE shot SET lead_id = ?, lead_by = 'you' WHERE id = ?").run(photo, shot);
+  db.prepare("UPDATE shot SET lead_id = ?, lead_by = ? WHERE id = ?").run(photo, back ? 'claude' : 'you', shot); // back is Undo: then it is no choice of yours
 }
 
 /** Themes Claude has not looked for photos for yet: the ones you picked, and the ones you wrote. */

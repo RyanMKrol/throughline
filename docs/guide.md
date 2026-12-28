@@ -142,6 +142,8 @@ With every album finalized, Claude goes over each of them next to the photos you
 
 What you marked is its guide to your taste.
 
+It also looks for better versions of the photos you picked: the near-identical frames taken in the same moment, which you may never have seen, and other photos of the same thing. A frame you chose yourself is left alone. When one is clearly better, you see the two side by side. Using another frame changes that photo in every album that has it.
+
 It judges every photo in the film of the album it would join, because one that looks strong by itself can fall flat in a film. Lightroom puts the film on in the background, and Claude carries on once that is done. When a photo doesn't hold up, it looks for another that does the same job. You see the ideas in that film too. If you change an album's film later, they are made again in the new one. Without Lightroom, or after you quit it, Claude goes on with the photos as they are.
 
 The page starts with your feed: your covers the way a profile shows them, and what Claude makes of them together. The row along the top takes you to each album, and says how many ideas are left there.
@@ -154,7 +156,7 @@ Under the pile is the album in order. Drag a photo there to move it, or press th
 
 It also says in which order it would post them, and which covers or films don't sit well together. An album that is good as it is gets no ideas.
 
-The look starts in the background once the last album is finalized and in its film, and you can skip it. It never suggests new albums.
+The look starts in the background once the last album is finalized and in its film, and you can skip it. After that it only runs when you ask. When you change an album, its page says so and offers **Look again**, which goes over that album alone and leaves the ideas for the others as they are. **Look again** on the feed goes over all the albums you changed, and the feed itself. It never suggests new albums.
 
 ### 12. Lets you choose what to upload
 
@@ -256,7 +258,7 @@ Each command shows its plan and changes nothing until you add `--go`. If one sto
 | `npm run albums -- films --album <name> --go` | Lightroom makes the film previews. No Claude. |
 | `npm run albums -- films --album <name> --whole --go` | The same for the whole album, in the films on your shortlist and the one you chose. |
 | `npm run albums -- advise --go` | Claude looks at the film previews of albums that are narrowed down, for films you might have missed. One call an album. |
-| `npm run albums -- review --go` | Claude's last look at your finalized albums. Two calls an album and one for all of them, and one more for an album where nothing holds up in its film. Lightroom makes the pictures in between. The page does this by itself, once a trip. |
+| `npm run albums -- review --go` | Claude's last look at your finalized albums. Two or three calls an album and one for all of them, and one more for an album where nothing holds up in its film. Add `--album <name>` to go over one album again. Lightroom makes the pictures in between. The page does this by itself, once a trip. |
 | `npm run albums -- export --go` | Makes a folder per album in `~/Pictures/Photo albums`. Add `--album <name>` for only one. |
 | `npm run albums -- finish --go --sure` | Moves the trip's originals to the Bin. |
 | `npm run albums -- reset --trip <name> --go` | Forgets a trip, so you can start it again. The originals stay. Stop anything running for it first: only the page does that for you. |
