@@ -298,6 +298,11 @@ dialog .fitted { container-type: size; min-height: 0; display: grid; place-items
 .edit img { width: 100%; aspect-ratio: 4/3; object-fit: contain; border-radius: 4px; }
 .edit .ph { width: 100%; } .edit.one-shape img { aspect-ratio: var(--r); object-fit: cover; object-position: var(--at); }
 .edit p { font-size: .875rem; margin: 6px 0; }
+/* Putting an album in order: you drag the photo itself, and the place it would take stays open. */
+.order .ph { cursor: grab; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; } .order li { scroll-margin: calc(var(--top) + 12px) 0 90px; }
+.order .gap .ph { outline: 2px dashed var(--red); outline-offset: -2px; } .order .gap img { opacity: .18; }
+.lifted { position: fixed; inset: 0 auto auto 0; z-index: 8; pointer-events: none; box-shadow: 0 14px 36px rgb(0 0 0 / .45); outline: 3px solid var(--red); } .lifted img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: var(--at); border-radius: 4px; }
+.sorting, .sorting * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 .edit button:not(.ph) { min-height: 34px; padding: 3px 10px; font-size: .875rem; }
 .edit select { min-height: 34px; padding: 3px 8px; font-size: .875rem; }
 .scores { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: .875rem; color: var(--soft); margin: 0 0 10px; font-variant-numeric: tabular-nums; }
