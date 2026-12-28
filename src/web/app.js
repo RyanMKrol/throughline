@@ -542,7 +542,7 @@ function ideaBox(under) {
   const box = h('textarea', { id: 'idea', value: idea, rows: 2, maxLength: 500, placeholder: S.gate.hidden ? 'Something you keep noticing in these photos' : 'For example: quiet corners with nobody in them', 'aria-labelledby': 'idea-label', oninput: () => { idea = box.value; },
     onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send('theme'); } } });
   const send = async (what) => { const was = S.gate.hidden, s = await post(what, { text: box.value }); if (!s) return; idea = ''; S = s; job = s.job; queue = s.queue; follow(); draw(); if (was && !S.gate.hidden) return toast(`That's ${S.gate.need}. Here are Claude's themes too.`); const q = waitsHere(what === 'theme' ? 'gather' : 'steer'); toast(q ? `Added. ${waitingWords(q)}` : 'Added. Claude is looking now.'); };
-  return h('section', { className: `idea ${under ? 'later' : ''}` }, h('h1', { id: 'idea-label' }, 'Got an idea?'),
+  return h('section', { className: `askbox ${under ? 'later' : ''}` }, h('h1', { id: 'idea-label' }, 'Got an idea?'),
     h('p', { className: 'quiet' }, 'A subject, a colour, a mood, a place.'), box,
     h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => send('theme') }, 'Find photos for this'), !S.gate.hidden && h('button', { onclick: () => send('direction') }, 'Ask Claude for themes like this')),
     h('p', { className: 'small quiet' }, !S.gate.hidden ? '"Find photos" keeps your words and gives them a short title. "Ask Claude" suggests up to three new themes.' : 'Claude keeps your words, gives them a short title and finds photos to match. You choose from them.'));

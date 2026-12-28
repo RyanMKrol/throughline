@@ -582,6 +582,10 @@ test('the way on: Themes opens once your own ideas are written, and only the nex
   act(db, { do: 'add', album: pickerState(db, run).proposals.find((p) => p.id === one)!.album!.id, shot: shots[0].id }, rev(db));
   db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?, 'Made-up circles', 'colour', 1, 1, ?)").run(run, JSON.stringify({ strangerSaid: [], same: 'Circles', different: 'Sizes', scores: {}, weakest: '' })); await new Promise((r) => setTimeout(r, 20)); finishStage(db, run, 'suggest', { earn: true });
   await page.goto(`${at}#album/${run}/${one}`); await page.reload(); await is('Themes'); await look('arrived');
+  // The box for an idea of your own reads from top to bottom, whatever other pages look like.
+  await page.goto(`${at}#themes/${run}`); await page.reload(); await page.locator('.askbox').waitFor();
+  for (const width of [390, 1000, 1530, 2200]) { await page.setViewportSize({ width, height: 1210 }); const tops: number[] = await page.locator('.askbox > *').evaluateAll((x: any[]) => x.map((e) => e.getBoundingClientRect().top)); assert.equal(tops.length, 5); assert.deepEqual(tops, [...new Set(tops)].sort((a, b) => a - b), `the idea box at ${width}`); }
+  await look('ideabox');
   // Less motion keeps the ring, and it stays still.
   await page.emulateMedia({ reducedMotion: 'reduce' }); assert.equal(await next.locator('.num').evaluate((e: any) => e.ownerDocument.defaultView.getComputedStyle(e, '::after').animationName), 'none');
   assert.equal(wrong.join('\n'), ''); assert.ok(two);
