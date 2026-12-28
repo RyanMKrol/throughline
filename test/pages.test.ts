@@ -1,6 +1,6 @@
 import { home, photo } from './helpers.ts';
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -8,6 +8,7 @@ import { after, test } from 'node:test';
 import sharp from 'sharp';
 const { finishStage, openDb, runShots } = await import('../src/db.ts');
 const { Log } = await import('../src/log.ts');
+const { previewPath } = await import('../src/images.ts');
 const { act, pickerState, rev } = await import('../src/picker.ts');
 const { Jobs } = await import('../src/jobs.ts'); const { addTheme, placeTitle } = await import('../src/ideas.ts');
 const { filmPath, keepFilm } = await import('../src/previews.ts');
@@ -491,6 +492,10 @@ test('albums in the side panel: the most left to do first, your turn before what
     await page.waitForTimeout(600); { const pair = top.locator('.ph'), [x, y] = [(await pair.nth(0).boundingBox())!, (await pair.nth(1).boundingBox())!]; assert.equal(await pair.count(), 2); assert.ok(Math.abs(x.height - y.height) < 2 && Math.abs(x.y - y.y) < 30 && y.x > x.x + x.width - 5); assert.equal((await top.locator('figcaption').allInnerTexts()).join(), 'Goes out,Comes in'); assert.equal(await page.locator('.prints .hot').getAttribute('data-shot'), String(all[0])); }
     assert.deepEqual(of(up).shots, all.slice(0, 2)); await press(/^Swap them/).click(); await left(4).waitFor(); assert.deepEqual(of(up).shots, [all[2], all[1]]); await undo.click(); await left(6).waitFor(); assert.deepEqual(of(up).shots, all.slice(0, 2));
     await other.click(); await swap.locator(`[data-out="${all[1]}"]`).click(); await page.locator(`.prints .hot[data-shot="${all[1]}"]`).waitFor();
+    // More like it: photos of the same thing, and the one you press goes on the print first.
+    { const note = (s: number, subject: string) => db.prepare('UPDATE shot SET note = ? WHERE id = ?').run(JSON.stringify({ subject, description: subject, light: 'soft' }), s), extra = { id: 9_000 }, row = db.prepare('SELECT p.* FROM photo p JOIN shot s ON s.lead_id = p.id WHERE s.id = ?').get(all[0]) as Record<string, unknown>;
+      copyFileSync(previewPath(String(row.id)), previewPath('like')); row.id = 'like'; db.prepare(`INSERT INTO photo (${Object.keys(row)}) VALUES (${Object.keys(row).map(() => '?')})`).run(...Object.values(row)); db.exec("INSERT INTO shot (id, lead_id) VALUES (9000, 'like'); INSERT INTO shot_photo (shot_id, photo_id) VALUES (9000, 'like')"); db.prepare('INSERT INTO run_shot (run_id, shot_id, position) VALUES (?, 9000, 99)').run(run); note(all[2], 'Old lighthouse'); note(extra.id, 'Old lighthouse'); await page.reload(); await deal(); await press(/^Find more like/).click(); await swap.locator('[data-like]').nth(1).waitFor(); for (const width of [390, 1000, 1530]) { await page.setViewportSize({ width, height: 1210 }); await page.waitForTimeout(200); assert.equal(await swap.evaluate((d: any) => d.scrollWidth > d.clientWidth), false); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/alike-${width}.png` }); }
+      await swap.locator(`[data-like="${extra.id}"]`).click(); await top.getByText("You picked this one in place of Claude's.").waitFor(); assert.deepEqual(of(up).shots, all.slice(0, 2)); await press(/^Swap them/).click(); await until(() => of(up).shots.includes(extra.id)); await left(4).waitFor(); await undo.click(); await left(6).waitFor(); await press(/^Find more like/).click(); await swap.locator(`[data-like="${all[2]}"]`).click(); await top.getByText(why).waitFor(); for (const x of ['run_shot WHERE shot_id', 'shot_photo WHERE shot_id', 'shot WHERE id']) db.exec(`DELETE FROM ${x} = 9000`); db.exec("DELETE FROM photo WHERE id = 'like'"); await page.reload(); await deal(); await press(/^No thanks/).waitFor(); }
     // The cross on a small print takes it out. A swap for it asks to add its photo instead, and Undo puts everything back. The last photo has no cross.
     { const off = page.locator('.prints .off'); assert.equal(await off.count(), 2); await off.nth(1).click(); await page.getByRole('heading', { name: 'Room for one more?' }).waitFor(); assert.deepEqual(of(up).shots, [all[0]]); assert.deepEqual(of(up).cut, [all[1]]); assert.equal(of(up).final, true); assert.equal(await off.count(), 0); await undo.click(); await page.getByRole('heading', { name: 'Trade these two?' }).waitFor(); assert.deepEqual(of(up).shots, all.slice(0, 2)); await left(6).waitFor(); }
     // Dragging the print does the same: a little puts it back, far to the left is no, and far to the right is yes. So do the arrow keys.

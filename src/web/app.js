@@ -158,7 +158,7 @@ function follow() {
 /** Says how a step ended. */
 function ended(over) {
   if (over.half) return; // Claude is waiting for Lightroom, and goes on after
-  if (over.kind === 'ideas') { if (over.state === 'stopped') toast(`${over.title}: Claude's picks couldn't be put in its film. ${over.error}`); return; }
+  if (over.kind === 'ideas') { if (over.state === 'stopped') toast(`${over.title}: some photos couldn't be put in its film. ${over.error}`); return; }
   if (over.step === 'advise') return; // you find out on the way to your whole album
   if (over.step === 'export') { if (over.state === 'done') toast(`${over.title ?? over.name}: ${over.title ? 'copied to its folder' : 'your albums are copied to folders'}.`); return; }
   if (over.step === 'films' && over.state === 'stopped') toast(`${over.title}: ${over.kind === 'whole' ? 'the whole album stopped. Its "Pick the film" step' : 'the film previews stopped. Its "Compare films" step'} says why.`);
@@ -839,10 +839,10 @@ const pressWords = (mine) => (where().page === 'narrow' ? mine ? 'Cut' : 'Bring 
 function repaint() { const p = album_(), ways = $('wayssay'); if (ways) ways.textContent = waysSay(p.album); document.querySelectorAll('.cell').forEach((b) => paintCell(b, p)); bar(p); frameUp(); }
 /** One change at a time, in the order you made them, so a quick press right after a drag isn't refused as out of date. */
 let changing = Promise.resolve();
-function change(action) {
+function change(action, more) {
   if (cropping && action.do !== 'crop') cropping.go();
   if (aiming && action.do !== 'target') aiming.go();
-  return changing = changing.then(async () => { const was = album_()?.album.shape, s = await post('album', { action, rev: S.rev }); if (!s) return; S = s; job = s.job; filming = s.filming; queue = s.queue; follow(); album_()?.album.shape !== was ? draw() : where().page === 'album' ? repaint() : where().page === 'narrow' ? narrowAgain() : where().page === 'review' && saves ? null : draw(); return s; });
+  return changing = changing.then(async () => { const was = album_()?.album.shape, s = await post('album', { action, rev: S.rev, ...more }); if (!s) return; S = s; job = s.job; filming = s.filming; queue = s.queue; follow(); album_()?.album.shape !== was ? draw() : where().page === 'album' ? repaint() : where().page === 'narrow' ? narrowAgain() : where().page === 'review' && saves ? null : draw(); return s; });
 }
 const choose = (s) => { const a = album_().album; return change({ do: !a.shots.includes(s) ? 'add' : where().page === 'narrow' ? 'cut' : 'remove', album: a.id, shot: s }); };
 async function frame(shot, id) { const s = await post('frame', { shot, photo: id }); if (s) { S = s; where().page === 'album' ? repaint() : draw(); } }
@@ -1083,11 +1083,16 @@ function profile(order) {
 const IDEAS = { add: ['Room for one more?', 'Add it'], swap: ['Trade these two?', 'Swap them'], cut: ['One too many?', 'Cut it'], cover: ['Open with this one?', 'Make it the cover'] };
 /** A swap whose photo has already left the album is one to add. */
 const kindOf = (p, i) => (i.what === 'swap' && !p.album.shots.includes(i.out) ? 'add' : i.what);
-/** The photo you want out for an idea, by the idea's key. You see the two side by side before anything changes. */
-const outs = new Map(), outKey = (i) => `${S.trip.id} ${i.key}`;
-const asPicked = (p, i) => { const out = outs.get(outKey(i)); return out && p.album.shots.includes(out) ? { ...i, what: 'swap', out, was: i.what } : i; };
+/** What you want different about an idea, by its key: out is the photo to make room, shot the one to bring in. You see it on the print before anything changes. */
+const yours = new Map(), yourKey = (i) => `${S.trip.id} ${i.key}`, want = (i, x) => yours.set(yourKey(i), { ...yours.get(yourKey(i)), ...x });
+function asPicked(p, i) {
+  const { out, shot } = yours.get(yourKey(i)) ?? {}, { shots } = p.album;
+  if (shot && shot !== i.shot && !shots.includes(shot)) i = { ...i, shot, mine: true, have: false, why: "You picked this one in place of Claude's." };
+  return out && shots.includes(out) ? { ...i, what: 'swap', out, was: i.what } : i;
+}
 let begunDeck = new Set();            // the albums whose ideas you had dealt
 let lastPrint = '';                       // the print on top. It only drops in when it is another one
+const printKey = (i) => `${i.key} ${i.shot} ${i.out ?? ''}`;
 let undoing = null;                       // how to take back what you did last here, and the album it was in
 const canUndo = () => undoing && undoing.trip === S.trip.id && (undoing.rev === undefined || undoing.rev === S.rev);
 const undoButton = () => canUndo() && h('button', { onclick: async (e) => { e.currentTarget.disabled = true; const u = undoing; undoing = null; if (await u.go()) { if (location.hash !== deckLink(u.album)) location.hash = deckLink(u.album); } else undoing = u; draw(); } }, 'Undo');
@@ -1113,7 +1118,7 @@ function albumDeck(x, list, over) {
   const top = printCard(p, i, true), what = kindOf(p, i), press = IDEAS[what][1], name = `${info(i.shot).name}, ${p.title}`;
   return [h('div', { className: 'table' }, ideas.slice(1, 3).map((y, n) => { const c = printCard(p, y); c.style.setProperty('--turn', `${[4, -5][n]}deg`); c.style.setProperty('--sum', top.style.getPropertyValue('--sum')); return c; }).reverse(), top),
     h('div', { className: 'below' }, h('div', { className: 'row acts' }, h('button', { 'aria-label': `No thanks: ${name}`, onclick: () => toss(top, p, i, false) }, 'No thanks'), h('button', { className: 'main', 'aria-label': `${press}: ${name}`, onclick: () => toss(top, p, i, true) }, press),
-      ['add', 'swap'].includes(what) && h('button', { onclick: () => pickSwap(p, i), 'aria-label': `Pick a photo to swap for ${name}` }, what === 'swap' ? 'Swap another' : 'Swap'), i.was === 'add' && h('button', { 'aria-label': `Just add it: ${name}`, onclick: () => { outs.delete(outKey(i)); toss(top, p, { ...i, what: 'add' }, true); } }, 'Just add it'), undoButton()), prints(p, i, over), tools)];
+      ['add', 'swap'].includes(what) && h('button', { onclick: () => pickSwap(p, i), 'aria-label': `Pick a photo to swap for ${name}` }, what === 'swap' ? 'Swap another' : 'Swap'), ['add', 'swap'].includes(what) && h('button', { 'aria-label': `Find more like ${name}`, onclick: () => moreLike(p, i) }, 'More like this'), i.was === 'add' && h('button', { 'aria-label': `Just add it: ${name}`, onclick: () => { want(i, { out: 0 }); toss(top, p, { ...i, what: 'add' }, true); } }, 'Just add it'), undoButton()), prints(p, i, over), tools)];
 }
 /** An idea as a print on the pile. Drag it right to take it, and left to leave it. */
 function printCard(p, i, top) {
@@ -1121,10 +1126,10 @@ function printCard(p, i, top) {
   const one = (s, cls, say) => h('figure', {}, shaped(h('div', { className: `ph ${cls}` }, picOf(p, s, 1620, top ? `${say || IDEAS[what][0]} ${info(s).name}` : '')), p, s), say && h('figcaption', { className: 'small' }, say));
   // What is there now and what would take its place, side by side, so there is nothing to press to compare them.
   const pics = other ? [one(other, '', what === 'cover' ? 'The cover now' : 'Goes out'), one(i.shot, 'coming', what === 'cover' ? 'The new cover' : 'Comes in')] : [one(i.shot, 'coming')], sum = (other ? sits(p, other).r : 0) + sits(p, i.shot).r;
-  const c = h('article', { className: `print ${top ? 'top' : ''} ${other ? 'pair' : ''} ${sum > 2 ? 'flat' : ''} ${top && lastPrint !== i.key + (i.out ?? '') ? 'arrive' : ''}`, 'data-idea': i.key, inert: !top, style: `--sum: ${sum}; --cols: ${other ? `${sits(p, other).r}fr ${sits(p, i.shot).r}fr` : '1fr'}` }, top && [h('span', { className: 'stamp yes', 'aria-hidden': 'true' }, 'Yes!'), h('span', { className: 'stamp no', 'aria-hidden': 'true' }, 'Nope')], h('div', { className: 'pics' }, pics),
-    h('div', { className: 'cap' }, h('h2', {}, IDEAS[what][0]), h('p', {}, i.why), (place || plain) && h('p', { className: 'from' }, [place, plain && `shown without ${a.film} for now`].filter(Boolean).join(', '))));
+  const c = h('article', { className: `print ${top ? 'top' : ''} ${other ? 'pair' : ''} ${sum > 2 ? 'flat' : ''} ${top && lastPrint !== printKey(i) ? 'arrive' : ''}`, 'data-idea': i.key, inert: !top, style: `--sum: ${sum}; --cols: ${other ? `${sits(p, other).r}fr ${sits(p, i.shot).r}fr` : '1fr'}` }, top && [h('span', { className: 'stamp yes', 'aria-hidden': 'true' }, 'Yes!'), h('span', { className: 'stamp no', 'aria-hidden': 'true' }, 'Nope')], h('div', { className: 'pics' }, pics),
+    h('div', { className: 'cap' }, h('h2', {}, IDEAS[what][0]), h('p', {}, i.why), i.have && h('p', { className: 'have' }, 'You already have one much like it in here.'), (place || plain) && h('p', { className: 'from' }, [place, plain && `shown without ${a.film} for now`].filter(Boolean).join(', '))));
   if (!top) return c;
-  lastPrint = i.key + (i.out ?? '');
+  lastPrint = printKey(i);
   let from = null, by = 0;
   const move = (v) => { by = v; c.style.setProperty('--x', `${v}px`); c.style.setProperty('--turn', `${v / 26}deg`); c.querySelector('.yes').style.opacity = Math.max(0, v / 110); c.querySelector('.no').style.opacity = Math.max(0, -v / 110); };
   const end = (keep) => { if (from === null) return; from = null; c.classList.remove('held'); const again = sorting?.again; sorting = null; if (keep && Math.abs(by) > 120) return toss(c, p, i, by > 0); move(0); if (again) draw(); };
@@ -1138,7 +1143,7 @@ let tossing = false; // a print is on its way off the pile
 async function toss(c, p, i, yes) {
   if (tossing) return; tossing = true; const a = p.album, what = kindOf(p, i), stays = yes && what !== 'cut', at = c.querySelector('.ph.coming').getBoundingClientRect(), keys = document.activeElement === document.body || !!document.activeElement?.closest('.deck'), still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (!stays && !still) { c.classList.remove('arrive'); c.classList.add('gone'); c.style.setProperty('--x', `${yes ? 700 : -700}px`); c.style.setProperty('--turn', `${yes ? 25 : -25}deg`); await new Promise((r) => setTimeout(r, 260)); }
-  const s = yes ? await dealt(p, () => change(what === 'add' ? { do: 'add', album: a.id, shot: i.shot } : what === 'swap' ? { do: 'swap', album: a.id, shot: i.shot, out: i.out } : what === 'cut' ? { do: 'cut', album: a.id, shot: i.shot } : { do: 'order', album: a.id, shots: [i.shot, ...a.shots.filter((x) => x !== i.shot)] }), () => change({ do: 'undo' }))
+  const s = yes ? await dealt(p, () => change(what === 'add' ? { do: 'add', album: a.id, shot: i.shot } : what === 'swap' ? { do: 'swap', album: a.id, shot: i.shot, out: i.out } : what === 'cut' ? { do: 'cut', album: a.id, shot: i.shot } : { do: 'order', album: a.id, shots: [i.shot, ...a.shots.filter((x) => x !== i.shot)] }, i.mine && { for: i.key }), () => change({ do: 'undo' }))
     : await dealt(p, () => sayNo(i.key, false), () => sayNo(i.key, true), false);
   tossing = false; if (!s) { lastPrint = ''; return where().page === 'review' && draw(); }
   if (where().page !== 'review') return; if (stays) flyIn(at, p, i.shot); if (keys) document.querySelector('.deck .main')?.focus({ preventScroll: true });
@@ -1172,11 +1177,28 @@ addEventListener('keydown', (e) => {
 /** You choose which photo makes room, so an album doesn't have to grow. The one Claude would take out is marked, when it has one. The print then shows the two side by side, and nothing has changed yet. */
 function pickSwap(p, i) {
   const box = $('swap'), a = p.album, hint = i.out ?? i.rather, close = () => box.close();
-  const take = (out) => { outs.set(outKey(i), out); close(); draw(); document.querySelector('.deck .main')?.focus({ preventScroll: true }); };
+  const take = (out) => { want(i, { out }); close(); draw(); document.querySelector('.deck .main')?.focus({ preventScroll: true }); };
   const shown = shaped(h('span', { className: 'ph' }), p, i.shot), fig = h('figure', {}, shown); shown.append(h('img', { src: inFilm(p, i.shot, 900) || src(i.shot, 900), alt: '' }));
   box.replaceChildren(h('header', {}, fig, h('div', {}, h('h2', { id: 'swaphead' }, 'Which one makes room?'), h('p', { className: 'quiet' }, `Press a photo of ${p.title}, and you see the two side by side.`)), h('button', { onclick: close }, 'Never mind')),
     h('div', { className: 'outs' }, a.shots.map((s, n) => { const b = shaped(h('button', { className: `ph ${s === hint ? 'rather' : ''}`, 'data-out': s, 'aria-label': `Take out ${info(s).name}${s === hint ? ', as Claude would' : ''}`, onclick: () => take(s) }, h('img', { src: inFilm(p, s, 900) || src(s, 900), alt: '' })), p, s); return h('div', {}, b, h('p', { className: 'small' }, s === hint ? h('strong', {}, "Claude's pick") : n ? n + 1 : '1, cover')); })));
   box.showModal(); box.scrollTop = 0;
+}
+/** Other photos of the trip that show the same thing, in the album's film as Lightroom gets to them. The one you press goes on the print, and nothing has changed yet. */
+let likeTimer;
+async function moreLike(p, i) {
+  const box = $('swap'), a = p.album, claudes = S.review.result.albums.find((x) => x.album === p.id).ideas.find((x) => x.key === i.key).shot, close = () => box.close(), ask = { trip: S.trip.id, album: p.id, shot: claudes };
+  const take = (shot) => { want(i, { shot: shot === claudes ? 0 : shot }); close(); draw(); document.querySelector('.deck .acts .main')?.focus({ preventScroll: true }); };
+  const say = h('p', { className: 'quiet' }, 'Looking through the trip…'), grid = h('div', { className: 'outs alikes' });
+  const tile = (s) => { const b = shaped(h('button', { className: `ph ${s === i.shot ? 'rather' : ''}`, 'data-like': s, 'aria-label': `Use ${info(s).name}${s === claudes ? ", Claude's pick" : ''}`, onclick: () => take(s) }, h('img', { src: inFilm(p, s, 900) || src(s, 900), alt: '' })), p, s); return h('div', {}, b, h('p', { className: 'small' }, s === claudes ? h('strong', {}, "Claude's pick") : placeOf(s))); };
+  box.replaceChildren(h('header', {}, h('div', {}, h('h2', { id: 'swaphead' }, 'More like this'), say), h('button', { onclick: close }, 'Never mind')), grid); box.showModal(); box.scrollTop = 0;
+  const heard = (r) => { // the pictures in the film come in one by one, and nothing moves for it
+    const films = S.review.result?.albums.find((x) => x.album === p.id)?.films, bare = r.list.filter((x) => !x.photo).length; if (!films) return;
+    for (const { shot, photo } of r.list) if (photo) { films[shot] = photo; const img = grid.querySelector(`[data-like="${shot}"] img`), now = inFilm(p, shot, 900); if (img && now && img.getAttribute('src') !== now) img.src = now; }
+    say.textContent = !r.list.length ? "Nothing else on this trip looks like it. You can still pick any photo under Change photos." : `Press one to see it on the print.${bare && r.coming ? ` Lightroom is putting ${bare === r.list.length ? 'them' : `the last ${bare}`} in ${a.film}.` : bare ? ` ${bare === r.list.length ? 'They are' : `${bare} ${bare === 1 ? 'is' : 'are'}`} shown without ${a.film}.` : ''}`;
+    clearTimeout(likeTimer); if (bare && r.coming) likeTimer = setTimeout(async () => { if (!grid.isConnected || !box.open) return; try { const x = await fetch(`/api/alike?${new URLSearchParams(ask)}`); if (x.ok) heard(await x.json()); } catch { /* the page says so elsewhere */ } }, 1200);
+  };
+  const r = await post('alike', ask); if (!grid.isConnected || !box.open) return; if (!r) return close();
+  grid.replaceChildren(tile(claudes), ...r.list.map((x) => tile(x.shot))); heard(r);
 }
 $('swap').addEventListener('click', (e) => { if (e.target === $('swap')) $('swap').close(); }); // beside it
 
@@ -1232,11 +1254,13 @@ function paintPost(fresh) {
 $('post').addEventListener('keydown', (e) => e.stopPropagation()); // letters and spaces are not shortcuts of the page below
 $('post').addEventListener('click', (e) => { if (e.target === $('post')) $('post').close(); });
 
+/** One you were shown as more like an idea's is there in the film too. */
+const likeIn = (p, s) => { const photo = S.review.result?.albums.find((y) => y.album === p.id)?.films?.[s]; return photo && { photo }; };
 /** This photo in the album's own film, once that picture is made. */
 function inFilm(p, s, size) {
   const look = p.album.film && S.looks.find((l) => lookName(l) === p.album.film), x = look && p.album.whole.photos.find((y) => y.shot === s);
   // A photo Claude would bring in isn't in the album yet, but is there in its film all the same.
-  const pick = look && !x && S.review.result?.albums.find((y) => y.album === p.id)?.ideas.find((i) => i.shot === s && i.photo);
+  const pick = look && !x && (S.review.result?.albums.find((y) => y.album === p.id)?.ideas.find((i) => i.shot === s && i.photo) ?? likeIn(p, s));
   return x?.done.includes(look.id) ? filmSrc(x.photo, look.id, size) : pick ? filmSrc(pick.photo, look.id, size) : null;
 }
 /** Narrowing down from the upload page shows the photos the way they will be posted: in the album's film. */

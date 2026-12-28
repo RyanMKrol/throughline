@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import sharp from 'sharp';
 process.env.ALBUMS_PACK_FOLDERS = join(home, 'no pack'); process.env.ALBUMS_LIGHTROOM = join(home, 'lightroom');
+const { alike, likeness } = await import('../src/alike.ts');
 const { Claude } = await import('../src/claude.ts');
 const { paths } = await import('../src/config.ts');
 const { finishStage, getRun, openDb, runShots } = await import('../src/db.ts');
@@ -16,7 +17,7 @@ const { config } = await import('../src/config.ts');
 const { act, pickerState, rev } = await import('../src/picker.ts');
 const { planReview } = await import('../src/plans.ts');
 const { catalogPath, filmPath } = await import('../src/previews.ts');
-const { beside, filmWants, leftOut, reviewDue, reviewState, setTrying, trying, turnDown } = await import('../src/review.ts');
+const { beside, filmWants, leftOut, moreLike, pickedFor, reviewDue, reviewState, setTrying, trying, turnDown } = await import('../src/review.ts');
 const { serve } = await import('../src/server.ts');
 const { prepare } = await import('../src/stages/prepare.ts');
 const { review } = await import('../src/stages/review.ts');
@@ -60,6 +61,14 @@ test('what is held next to an album: places it does not have come first, then ot
   assert.deepEqual(beside([all[0]], all.slice(1, 7), place, 2).map((x) => x.id), [4, 5]);
 });
 
+test('more like this: photos of the same thing, by what their notes say, and never one you cut', () => {
+  const s = (id: number, subject: string, more = {}) => ({ id, scene: `s${id}`, mark: null, tier: 'UNKNOWN', width: 3, height: 2, note: { subject, description: subject, scene_label: subject, place_guess: '' }, ...more }) as any;
+  const all = [s(1, 'Harbour lighthouse at dusk'), s(2, 'Lighthouse behind two boats in the harbour'), s(3, 'A lighthouses lamp'), s(4, 'Street with a bakery'), s(5, 'Two cats on a wall'), s(6, 'Harbour cranes')], like = likeness(all), of = (among = all) => alike(all, 1, among, { least: .1, most: 9 });
+  assert.ok(like(1, 1) > .999); assert.ok(like(1, 2) > like(1, 6)); assert.equal(like(1, 5), 0); assert.deepEqual(of().slice(0, 1), [2]); assert.ok(of().includes(3) && !of().includes(4) && !of().includes(1)); // a plural is the same word
+  assert.deepEqual(of([all[1]]), [2]); assert.ok(alike([...all, s(7, 'Fog', { scene: 's1' })], 1, [s(7, 'Fog', { scene: 's1' })], { least: .1, most: 9 }).includes(7)); // the same scene will do
+  assert.deepEqual(moreLike(db, run, { shots: ids.slice(0, 7), cut: [ids[7]], shape: '' }, ids[0]), []);
+});
+
 test('it starts by itself once every album is finalized and in its film, once a trip', async () => {
   assert.match(planReview(db, trip()).problem!, /Finalize an album first/); final(a); assert.equal(planReview(db, trip()).problem, undefined); assert.equal(reviewDue(db, trip()), false);
   final(b); assert.equal(reviewDue(db, trip()), false); finishStage(db, run, 'suggest'); await new Promise((r) => setTimeout(r, 5)); finishStage(db, run, 'themes'); assert.equal(reviewDue(db, trip()), false); // its film pictures aren't there yet
@@ -88,6 +97,10 @@ test('taking an idea or leaving it: one press, one undo, and a no is remembered'
   assert.throws(() => act(db, { do: 'swap', album: a.album, shot: ids[6], out: ids[0] }, rev(db)), /already in/); assert.throws(() => act(db, { do: 'swap', album: a.album, shot: ids[4], out: ids[1] }, rev(db)), /not in this album/);
   act(db, { do: 'undo' }, rev(db)); assert.deepEqual(of(a).shots, was); assert.deepEqual(of(a).cut, []); assert.equal(idea('swap')!.state, 'open'); assert.equal(now().changed, false);
   act(db, { do: 'cut', album: a.album, shot: ids[1] }, rev(db)); assert.equal(idea('swap')!.state, 'open'); act(db, { do: 'undo' }, rev(db)); // the photo it was to replace left, but another could make room
+  // Another photo than Claude's answers the idea too, for as long as it is in the album.
+  { const { key } = idea('add')!; act(db, { do: 'add', album: a.album, shot: ids[5] }, rev(db)); assert.equal(idea('add')!.state, 'open'); pickedFor(db, run, key, ids[5]); assert.equal(idea('add')!.state, 'taken'); act(db, { do: 'undo' }, rev(db)); assert.equal(idea('add')!.state, 'open'); }
+  // One like it in the album already is pointed out, and the idea stays.
+  { const note = (i: number, subject: string) => db.prepare("UPDATE shot SET note = json_set(note, '$.subject', ?) WHERE id = ?").run(subject, ids[i]); assert.ok(!('have' in idea('add')!)); note(4, 'Old lighthouse'); note(0, 'Old lighthouse'); assert.equal((idea('add') as any).have, true); assert.equal(idea('add')!.state, 'open'); note(4, 'Roof 4'); note(0, 'Roof 0'); }
   db.prepare("INSERT INTO taste (shot_id, mark) VALUES (?, 'yes')").run(ids[4]); assert.equal(now().changed, true); db.exec('DELETE FROM taste'); assert.equal(now().changed, false); // marks count too
   const { key } = idea('add')!; turnDown(db, run, key, false); assert.equal(idea('add'), undefined); turnDown(db, run, key, true); assert.ok(idea('add')); turnDown(db, run, key, false);
   act(db, { do: 'crop', album: a.album, shot: ids[0], at: 0.2 }, rev(db)); act(db, { do: 'order', album: a.album, shots: [ids[2], ids[0], ids[1]] }, rev(db)); assert.equal(idea('cover')!.state, 'taken');
@@ -165,4 +178,9 @@ test('the pages: Lightroom puts the photos in the film, then the last look carri
   // With Lightroom quit it goes on straight away, and leaves Lightroom closed.
   await post('run', { step: 'review' }); await until(3); setTrying(db, run, { early: false, go: false, wants: [{ album: b.p, look: 'L', shots: [ids[4], ids[0]] }] }); db.prepare("DELETE FROM film_render WHERE look_id = 'L' AND photo_id = ?").run(runShots(db, run)[4].lead); jobs.end('done'); await settle();
   assert.equal(lightroom.busy, true); Object.assign(lightroom.current!, { error: 'Adobe Lightroom Classic was closed.' }); lightroom.end('stopped'); await until(4); assert.equal(jobs.started[3].step, 'review'); assert.equal(lightroom.started.length, 2); jobs.end('stopped'); setTrying(db, run, null);
+  // Photos you are shown as more like one go in the film, once Lightroom may open again. The answer says which are there.
+  for (const i of [4, 5]) db.prepare("UPDATE shot SET note = json_set(note, '$.subject', 'Old lighthouse') WHERE id = ?").run(ids[i]);
+  const look = () => post('alike', { album: a.p, shot: ids[4] }); db.prepare("DELETE FROM film_render WHERE look_id = 'L' AND photo_id = ?").run(runShots(db, run)[5].lead); assert.deepEqual(await look(), { list: [{ shot: ids[5], photo: null }], coming: false });
+  await post('early', {}); await settle(); if (lightroom.busy) lightroom.end('interrupted'); assert.equal((await look()).coming, true); await settle(); assert.deepEqual([lightroom.current!.kind, lightroom.current!.album, lightroom.current!.shots], ['ideas', a.p, [ids[5]]]);
+  await film(5); lightroom.end('done'); const seen = await (await fetch(`${at}/api/alike?trip=${run}&album=${a.p}&shot=${ids[4]}`)).json() as any; assert.deepEqual(seen, { list: [{ shot: ids[5], photo: runShots(db, run)[5].lead }], coming: false });
 });
