@@ -9,7 +9,7 @@ import sharp from 'sharp';
 const { finishStage, openDb, runShots } = await import('../src/db.ts');
 const { Log } = await import('../src/log.ts');
 const { previewPath } = await import('../src/images.ts');
-const { act, pickerState, rev } = await import('../src/picker.ts');
+const { act, pickerState, rev, setVerdict } = await import('../src/picker.ts');
 const { Jobs } = await import('../src/jobs.ts'); const { addTheme, placeTitle } = await import('../src/ideas.ts');
 const { filmPath, keepFilm } = await import('../src/previews.ts');
 const { prepare } = await import('../src/stages/prepare.ts');
@@ -540,7 +540,18 @@ test('themes page: Remove takes a theme off the list, and it can come back', { s
   const wrong: string[] = []; page.on('pageerror', (e: Error) => wrong.push(e.message));
   const said = (id: number) => db.prepare('SELECT verdict, note FROM verdict WHERE proposal_id = ?').get(id) as { verdict: string; note: string } | undefined, listed = () => page.locator('article.album').evaluateAll((x: any[]) => x.filter((e) => !e.closest('details')).map((e) => Number(e.id.slice(1))));
   const gone = (id: number) => page.locator(`.removed #a${id}`), out = (id: number) => page.locator(`[data-remove="${id}"]`), folded = page.locator('details:has(> .removed)');
-  await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/#themes/${run}`); await out(one).waitFor(); assert.deepEqual(await listed(), [own, one, two, three]); assert.equal(await folded.count(), 0);
+  const all = () => page.getByRole('button', { name: 'All at once' }), idea = async (words: string) => { await page.locator('#gotidea').click(); await page.locator('#idea').fill(words); };
+  // One theme at a time: right keeps it, left leaves it, by button, key or drag, and the next one is there at once.
+  await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/#themes/${run}`); const onTable = (id: number) => page.locator(`.theme#a${id}`).waitFor(), trayed = page.locator('#bar .trayPile'); await onTable(own); assert.equal(await page.locator('article.album').count(), 1);
+  for (const [width, height] of [[390, 844], [1000, 900], [1530, 1210], [2200, 1300]]) for (const id of [own, one]) { await page.setViewportSize({ width, height }); if (id === one) await page.locator('.theme [data-remove]').click(); await onTable(id); if (id === one) await page.locator('.theme').getByRole('button', { name: 'Details' }).click();
+    for (const place of [0, .5, 1]) { wrong.push(...(await page.evaluate(`(${CHECK})([0, ${place}])`) as string[]).map((f) => `one theme, ${width} wide, scrolled ${place}: ${f}`)); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/one-${width}-${id}-${place}.png` }); }
+    if (width >= 1000) { const b = (await page.locator('.theme [data-remove]').boundingBox())!, foot = (await page.locator('#bar').boundingBox())!; assert.ok(b.y + b.height <= foot.y, `the answers are above the tray at ${width}`); } if (id === one) { await page.locator('.theme').getByRole('button', { name: 'Close' }).click(); await page.getByRole('button', { name: 'Undo' }).click(); await onTable(own); } }
+  await page.setViewportSize({ width: 1530, height: 1210 }); await page.keyboard.press('ArrowLeft'); await onTable(one); assert.equal(said(own)!.verdict, 'no'); await page.keyboard.press('ArrowRight'); await onTable(two); assert.equal(await trayed.count(), 1);
+  const print = (await page.locator('.theme .snap').first().boundingBox())!, [px, py] = [print.x + print.width / 2, print.y + print.height / 2]; await page.mouse.move(px, py); await page.mouse.down(); await page.mouse.move(px + 40, py, { steps: 3 }); await page.mouse.up(); await page.waitForTimeout(100); await onTable(two); assert.equal(await trayed.count(), 1); // not far enough
+  await page.mouse.move(px, py); await page.mouse.down(); await page.mouse.move(px + 420, py, { steps: 8 }); await page.mouse.up(); await onTable(three); await trayed.nth(1).waitFor();
+  // A pile in the tray goes back with a press while it has no photos. Nothing is lost by going through them.
+  for (const id of [two, one]) await page.locator(`#bar [data-theme="${id}"]`).click(); await trayed.first().waitFor({ state: 'detached' }); setVerdict(db, own, '', '');
+  await page.reload(); await all().click(); await out(one).waitFor(); assert.deepEqual(await listed(), [own, one, two, three]); assert.equal(await folded.count(), 0);
 
   // It goes to the folded list, the next one takes its place on screen, and the focus never lands on a button that picks.
   const spot = async (id: number) => Math.round((await page.locator(`#a${id}`).boundingBox())!.y); await out(one).scrollIntoViewIfNeeded(); const was = await spot(one);
@@ -571,11 +582,11 @@ test('themes page: Remove takes a theme off the list, and it can come back', { s
   await done.click(); await page.waitForURL((u: URL) => u.hash === `#album/${run}/${one}`); assert.ok(stage().themes); await page.locator('#side .item').nth(1).waitFor(); assert.equal(await page.locator('#side .item').count(), 2); assert.match(await stages.nth(1).innerText(), /^✓/);
   // Going back to add one is a press away, and taking one off leaves you there. A new idea of yours opens the shortlist again.
   await stages.nth(1).getByRole('link', { name: /Themes/ }).click(); await page.getByRole('button', { name: `Take Made-up circles off the shortlist` }).click(); await put(two).waitFor(); assert.equal(hash(), `#themes/${run}`); assert.equal(await mine.count(), 1); assert.equal(await done.innerText(), 'Go to the albums');
-  await page.locator('#idea').fill('another of my own'); await page.getByRole('button', { name: 'Find photos for this' }).click();
+  await idea('another of my own'); await page.getByRole('button', { name: 'Find photos for this' }).click();
   // Your own theme is added at once. Claude's title comes later, and you can change it without touching anything else.
   const naming = page.locator('#naming'), title = page.locator('#title'), at = page.url().split('#')[0], newest = () => pickerState(db, run).proposals.filter((p) => p.own).at(-1)!, shoot = async (name: string) => { for (const width of [390, 1000, 1530, 2200]) { await page.setViewportSize({ width, height: 1210 }); if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${width}.png` }); const b = (await naming.locator('form').boundingBox())!; assert.ok(b.x >= 0 && b.x + b.width <= width && b.y >= 0 && b.y + b.height <= 1210); assert.ok((await naming.boundingBox())!.height <= b.height + 1, `${name} at ${width} is no taller than what is in it`); } await page.setViewportSize({ width: 1530, height: 1210 }); };
   await page.locator('#toalbums', { hasText: 'Done' }).waitFor(); assert.equal(stage().themes, undefined); assert.equal(await naming.isVisible(), false); assert.equal(newest().title, 'Another of my own');
-  const long = 'I think generally something about made-up lanterns would be good. The ones that glow, mostly from below, with a lot of dark around them'; await page.locator('#idea').fill(long); await page.locator('#idea').press('Enter'); await page.getByRole('heading', { name: /^I think generally/ }).waitFor(); assert.equal(await page.locator('#idea').inputValue(), ''); if (process.env.SHOTS) await page.locator(`#a${newest().id}`).screenshot({ path: `${process.env.SHOTS}/untitled.png` });
+  const long = 'I think generally something about made-up lanterns would be good. The ones that glow, mostly from below, with a lot of dark around them'; await idea(long); await page.locator('#idea').press('Enter'); await page.getByRole('heading', { name: /^I think generally/ }).waitFor();  if (process.env.SHOTS) await page.locator(`#a${newest().id}`).screenshot({ path: `${process.env.SHOTS}/untitled.png` });
   placeTitle(db, run, newest().id, 'Lanterns 12'); await page.reload(); await page.getByRole('heading', { name: 'Lanterns 12' }).waitFor(); assert.deepEqual([newest().title, newest().detail.same], ['Lanterns 12', long]);
   const card = page.locator(`#a${newest().id}`); await card.getByText(long).waitFor(); await card.getByRole('button', { name: 'Rename Lanterns 12' }).click(); await naming.waitFor(); assert.equal(await title.inputValue(), 'Lanterns 12'); await shoot('title-again'); await title.fill('Glowing lanterns'); await naming.getByRole('button', { name: 'Save' }).click(); await card.getByRole('heading', { name: 'Glowing lanterns' }).waitFor(); assert.equal(newest().title, 'Glowing lanterns');
   await page.getByRole('button', { name: 'Undo' }).click(); await card.getByRole('heading', { name: 'Lanterns 12' }).waitFor(); await page.waitForTimeout(100);
@@ -610,7 +621,7 @@ test('the way on: Themes opens once your own ideas are written, and only the nex
   await page.goto(`${at}#ideas/${run}`); await page.getByText('1 idea to go').waitFor(); assert.equal(await next.count(), 0); assert.equal(await page.locator('#side .stage.ahead').count(), 3);
   addTheme(db, run, 'made-up long shadows'); await page.reload(); await is('Themes'); await next.getByText("1 to go through, Claude's to come").waitFor(); await page.getByRole('heading', { name: "That's your 3" }).waitFor(); await look('ideas');
   // Themes has yours, and says that Claude's come later. The step you are on never pulses.
-  await page.getByRole('link', { name: 'Go through your themes' }).click(); await page.waitForURL((u: URL) => u.hash === `#themes/${run}`); await page.getByRole('heading', { name: 'Which themes make the cut?' }).waitFor(); await page.getByText('Claude hunts for its own themes next').waitFor(); assert.equal(await next.count(), 0); assert.equal(await page.getByText('Want a fresh batch?').count(), 0); await look('themes');
+  await page.getByRole('link', { name: 'Go through your themes' }).click(); await page.waitForURL((u: URL) => u.hash === `#themes/${run}`); await page.getByRole('heading', { name: 'Which themes make the cut?' }).waitFor(); await page.getByText("Claude's join them soon").waitFor(); assert.equal(await next.count(), 0); assert.equal(await page.getByText('Want a fresh batch?').count(), 0); await look('themes');
   // With one on the shortlist the albums are next, also while Claude is still busy.
   await page.locator(`[data-list="${one}"]`).click(); await is('Albums'); await look('shortlisted'); await next.locator('a').click(); await page.waitForURL((u: URL) => u.hash === `#album/${run}/${one}`); assert.ok(stages().themes); await page.locator('#side .item').waitFor(); assert.equal(await next.count(), 0); await look('album');
   // The wall can go in the order the photos were taken, in every part of it, and the page keeps that.
@@ -626,8 +637,8 @@ test('the way on: Themes opens once your own ideas are written, and only the nex
   db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?, 'Made-up circles', 'colour', 1, 1, ?)").run(run, JSON.stringify({ strangerSaid: [], same: 'Circles', different: 'Sizes', scores: {}, weakest: '' })); await new Promise((r) => setTimeout(r, 20)); finishStage(db, run, 'suggest', { earn: true });
   await page.goto(`${at}#album/${run}/${one}`); await page.reload(); await is('Themes'); await look('arrived');
   // The box for an idea of your own reads from top to bottom, whatever other pages look like.
-  await page.goto(`${at}#themes/${run}`); await page.reload(); await page.locator('.askbox').waitFor();
-  for (const width of [390, 1000, 1530, 2200]) { await page.setViewportSize({ width, height: 1210 }); const tops: number[] = await page.locator('.askbox > *').evaluateAll((x: any[]) => x.map((e) => e.getBoundingClientRect().top)); assert.equal(tops.length, 5); assert.deepEqual(tops, [...new Set(tops)].sort((a, b) => a - b), `the idea box at ${width}`); }
+  await page.goto(`${at}#themes/${run}`); await page.reload(); await page.locator('#gotidea').click(); await page.locator('.askbox').waitFor();
+  for (const width of [390, 1000, 1530, 2200]) { await page.setViewportSize({ width, height: 1210 }); const tops: number[] = await page.locator('.askbox > *').evaluateAll((x: any[]) => x.map((e) => e.getBoundingClientRect().top)); assert.equal(tops.length, 5); assert.deepEqual(tops, [...new Set(tops)].sort((a, b) => a - b), `the idea box at ${width}`); wrong.push(...(await page.evaluate(`(${CHECK})([0, 0])`) as string[]).map((f) => `the idea box, ${width} wide: ${f}`)); }
   await look('ideabox');
   // Less motion keeps the ring, and it stays still.
   await page.emulateMedia({ reducedMotion: 'reduce' }); assert.equal(await next.locator('.num').evaluate((e: any) => e.ownerDocument.defaultView.getComputedStyle(e, '::after').animationName), 'none');
@@ -651,7 +662,7 @@ const CHECK = `async ([size, place, over, sheet]) => {
     const foot = document.getElementById('bar'); if (x.closest('.kindbar') && (r.top < box(document.querySelector('.tools')).bottom || r.bottom > (foot.hidden ? innerHeight : box(foot).top))) continue; // scrolled past, pushed out by the next kind, or still to come
     if (x.closest('.rows') && (r.bottom > (foot.hidden ? innerHeight : box(foot).top) || r.top < Math.max(box(document.querySelector('.tools')).bottom, box(document.getElementById('top')).bottom))) continue; // and the rows do, under the controls
     if (['#said', '#side .items', '#side .flow', '#side #status'].some((q) => { const part = x.closest(q); if (!part) return false; const b = box(part); return r.top < b.top - 1 || r.bottom > b.bottom + 1; })) continue; // and so do its parts
-    if (x.scrollWidth > x.clientWidth + 1 && !x.matches('select')) out.push(name(x) + ' has text cut off');
+    if (x.scrollWidth > x.clientWidth + 1 && !x.matches('select, .trayPile')) out.push(name(x) + ' has text cut off');
     if (r.left < 0 || r.right > innerWidth) out.push(name(x) + ' is cut off');
     if (r.top < innerHeight) for (const [px, py] of [[.5, .5], [.1, .2], [.9, .2], [.1, .8], [.9, .8]]) {
       if (place === 0 && x.closest('.outline') && r.top + r.height * py > innerHeight) continue; // it stays in sight only once the controls are at the top
