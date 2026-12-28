@@ -71,6 +71,8 @@ export class Jobs {
 export const finder = {
   can: process.platform === 'darwin',
   open: (dir: string) => new Promise<void>((ok, no) => execFile('open', [dir], (e) => (e ? no(new Refused('Finder could not open that folder. It may have been moved.')) : ok()))),
+  /** The Lightroom that syncs to an iPad, not Classic. */
+  lightroom: () => new Promise<void>((ok, no) => execFile('open', ['-b', 'com.adobe.lightroomCC'], (e) => (e ? no(new Refused("Lightroom isn't on this Mac. It comes with your Adobe plan, in the Creative Cloud app.")) : ok()))),
 };
 
 let choosing = false;

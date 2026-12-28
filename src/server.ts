@@ -156,6 +156,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         log.event('change', { what, do: b.do }); return send(200, chat.state(run.id)); // the words stay out of the log
       }
       if (what === 'open') { // an album's folder in Finder, or the one they are all in. The page never says which path
+        if (b.lightroom) { await finder.lightroom(); return send(200, { ok: true }); }
         const album = b.album ? albumOf(run.id, Number(b.album)) : null, at = [...(await copies(db, run, homeOf(run))).entries()], dir = album ? at.find(([id, c]) => id === album.id && c.state !== 'none')?.[1].dir : at.some(([, c]) => c.state !== 'none') ? homeOf(run) : undefined;
         if (!dir) throw new Refused(album ? 'That album has no folder yet.' : 'Nothing is copied to a folder yet.');
         await finder.open(dir); return send(200, { ok: true });

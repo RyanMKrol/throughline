@@ -91,10 +91,10 @@ test('post: every finalized album gets a draft by itself, once, and one that fai
 });
 
 test('the last page opens a folder in Finder, but only one the tool made', async () => {
-  const was = finder.open, opened: string[] = [], out = join(home, 'out'); finder.open = async (d) => { opened.push(d); };
+  const was = finder.open, opened: string[] = [], out = join(home, 'out'); finder.open = async (d) => { opened.push(d); }; const app = finder.lightroom; let started = 0; finder.lightroom = async () => { started++; };
   const s = await serve(db, log, 0, undefined, undefined, undefined, undefined, pretend()), open = async (b: object) => { const r = await fetch(`http://127.0.0.1:${(s.address() as AddressInfo).port}/api/open`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trip, ...b }) }); return r.status; };
-  after(() => { finder.open = was; s.closeAllConnections(); s.close(); });
+  after(() => { finder.open = was; finder.lightroom = app; s.closeAllConnections(); s.close(); });
   finishStage(db, trip, 'export', { home: out }); assert.deepEqual([await open({ album: id }), await open({})], [400, 400]);
   for (const p of await planExport(db, run(), out)) await exportAlbum(log, run(), p);
-  assert.deepEqual([await open({ album: id, dir: '/etc' }), await open({})], [200, 200]); assert.deepEqual(opened, [join(out, 'Rain'), out]);
+  assert.deepEqual([await open({ album: id, dir: '/etc' }), await open({})], [200, 200]); assert.deepEqual(opened, [join(out, 'Rain'), out]); assert.deepEqual([await open({ lightroom: true }), started, opened.length], [200, 1, 2]);
 });

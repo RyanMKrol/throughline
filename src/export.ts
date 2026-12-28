@@ -171,7 +171,7 @@ export function recipe(p: AlbumPlan, set: Ready = new Map()): string {
   const left = (what: 'film' | 'crop') => p.items.flatMap((i, n) => ((what === 'film' ? p.film : crop(i.ratio, p.shape)) && !set.get(i.shot)?.[what] ? [String(n + 1).padStart(2, '0')] : []));
   const films = left('film'), crops = left('crop'), all = (l: string[]) => l.length === p.items.length, aspect = p.shape && SHAPES[p.shape].name.replace(':', ' x ');
   const steps = [
-    `In Lightroom on your computer, make an album and open it. Choose File > Add Photos and pick this folder. It then syncs to your iPad.${set.size ? ' The .xmp files are the film and crop, so keep them beside the photos.' : ''}`,
+    `In Lightroom on your computer, make an album and click it. Choose File > Add Photos, pick this folder, and press Review for Import and then Add Photos. It then syncs to your iPad.${set.size ? ' The .xmp files are the film and crop, so keep them beside the photos.' : ''}`,
     ...(!p.film || all(films) ? ['Apply the film to the first photo. Copy its settings to all the others, so they look like one roll.'] : films.length ? [`The film is already on, except on ${films.join(', ')}. Put it on those by hand.`] : ['The film is already on.']),
     'Make the small fixes below, so the photos match. The film doesn\'t move these sliders.',
     'If the film looks too strong, lower its Amount. Use the same Amount on every photo.',
