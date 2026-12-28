@@ -1,4 +1,4 @@
-import { home, photo } from './helpers.ts';
+import { cr3, home, photo } from './helpers.ts';
 import assert from 'node:assert/strict';
 import { renameSync } from 'node:fs';
 import { join } from 'node:path';
@@ -35,11 +35,7 @@ test('a photo with no time stays unknown, and a renamed file is the same photo',
 });
 
 test('reads the parts of a CR3 it needs', async () => {
-  const entry = (tag: number, type: number, count: number, value: number) => { const b = Buffer.alloc(12); b.writeUInt16LE(tag, 0); b.writeUInt16LE(type, 2); b.writeUInt32LE(count, 4); b.writeUInt32LE(value, 8); return b; };
-  const tiff = (entries: Buffer[], data = Buffer.alloc(0)) => { const n = Buffer.alloc(2); n.writeUInt16LE(entries.length); return Buffer.concat([Buffer.from('II*\0\x08\0\0\0', 'latin1'), n, ...entries, Buffer.alloc(4), data]); };
-  const box = (name: string, body: Buffer) => { const s = Buffer.alloc(4); s.writeUInt32BE(body.length + 8); return Buffer.concat([s, Buffer.from(name), body]); };
-  const jpeg = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } }).jpeg().toBuffer(), size = Buffer.alloc(16); size.writeUInt32BE(jpeg.length, 12);
-  const b = Buffer.concat([box('CMT1', tiff([entry(0x112, 3, 1, 8)])), box('CMT2', tiff([entry(0x9003, 2, 20, 26)], Buffer.from('2020:06:01 07:35:30\0'))), box('CMT4', tiff([])), box('PRVW', Buffer.concat([size, jpeg]))]);
+  const jpeg = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } }).jpeg().toBuffer(), b = cr3(jpeg, 8, '2020:06:01 07:35:30');
   const r = parseCr3(b);
   assert.equal(r.exif.orientation, 8); assert.equal(r.exif.lat, undefined);
   assert.equal(clockSeconds(r.exif), Date.UTC(2020, 5, 1, 7, 35, 30) / 1000);

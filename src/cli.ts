@@ -5,6 +5,7 @@ import { bool, Claude, obj, PlanLimit } from './claude.ts';
 import { config, paths } from './config.ts';
 import { finishStage, getRun, openDb, runShots, stagesDone } from './db.ts';
 import { exportAlbum } from './export.ts';
+import { findLooks } from './looks.ts';
 import { finishTrip, planFinish } from './finish.ts';
 import { importAnswers, readAnswers } from './import.ts';
 import { Jobs } from './jobs.ts';
@@ -163,9 +164,9 @@ async function main(): Promise<void> {
     if (problem) return say(problem);
     if (!o.go) return plan(...lines);
     return logged('export', async (log) => {
-      const failed: string[] = [];
+      const failed: string[] = [], looks = await findLooks();
       // One album's missing photo shouldn't hold up the others.
-      for (const a of albums) await log.stage(`export ${a.title}`, () => exportAlbum(log, r, a)).catch((e) => { failed.push(`${a.title}: ${e.message}`); });
+      for (const a of albums) await log.stage(`export ${a.title}`, () => exportAlbum(log, r, a, looks)).catch((e) => { failed.push(`${a.title}: ${e.message}`); });
       if (failed.length) throw new Error(`${failed.length} of ${albums.length} albums were not exported. ${failed.join(' ')}`);
       finishStage(db, r.id, 'export', { albums: albums.length, home });
       say('', `Your albums are in ${home}`);
