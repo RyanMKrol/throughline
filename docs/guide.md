@@ -138,7 +138,7 @@ With every album finalized, Claude goes over each of them next to the photos you
 
 What you marked is its guide to your taste.
 
-You see each idea beside your album, side by side when it is a swap, with a button to take it and one to say no. Nothing changes until you press one.
+You see each idea beside your album, side by side when it is a swap, with a button to take it and one to say no. If you don't want an album to grow, press **Swap** on any photo it suggests and pick which one makes room. **Change photos**, **Change order** and **Change film** open that album's own pages and lead back here. Nothing changes until you press something.
 
 It also says in which order it would post them, and which covers or films don't sit well together. An album that is good as it is gets no ideas.
 
