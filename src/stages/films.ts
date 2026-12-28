@@ -69,14 +69,14 @@ export async function roomFor(bytes: number): Promise<string | undefined> {
   return free !== null && free < need ? `This Mac has ${(free / 1e9).toFixed(1)} GB free, and making previews needs about ${(need / 1e9).toFixed(1)} GB. Free some space first.` : undefined;
 }
 
-/** Every film on the album's three photos or, when some films are named, just those on all of its photos, or on `named` ones, which needn't be in it. Photos standing in wait for its own, unless it is `early`. */
-export async function planFilms(db: Db, runId: number, proposal: number, only?: string[], early = false, named?: number[]): Promise<FilmPlan> {
+/** Every film on the album's three photos or, when some films are named, just those on all of its photos, or on `named` ones, which needn't be in it. `frames` are near-identical photos that aren't in use, and go under a number below 0. Photos standing in wait for its own, unless it is `early`. */
+export async function planFilms(db: Db, runId: number, proposal: number, only?: string[], early = false, named?: number[], frames: string[] = []): Promise<FilmPlan> {
   const a = db.prepare('SELECT a.id, p.title FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.id = ? AND p.run_id = ?').get(proposal, runId) as { id: number; title: string } | undefined;
   if (!a) throw new Refused('That album is no longer picked.');
   const all = await findLooks(), found = only ? all.filter((l) => only.includes(l.id)) : all;
   if (all.length) saveLooks(db, all);
   const chosen = (db.prepare('SELECT shot_id FROM album_shot WHERE album_id = ? ORDER BY position').all(a.id) as { shot_id: number }[]).map((r) => r.shot_id);
-  const shots = new Map(runShots(db, runId).map((s) => [s.id, s])), all_ = named ? named.filter((s) => shots.has(s)) : chosen, plan: FilmPlan = { proposal, title: a.title, looks: found, photos: [] };
+  const shots = new Map(runShots(db, runId).map((s) => [s.id, s])), other = frames.flatMap((f) => { const x = db.prepare('SELECT f.shot_id id, p.name FROM shot_photo f JOIN photo p ON p.id = f.photo_id WHERE f.photo_id = ?').get(f) as { id: number; name: string } | undefined, s = x && shots.get(x.id); return s ? [{ ...s, name: x.name, lead: f }] : []; }), all_ = [...(named ? named.filter((s) => shots.has(s)) : chosen), ...other.map((s, i) => (shots.set(-i - 1, s), -i - 1))], plan: FilmPlan = { proposal, title: a.title, looks: found, photos: [] };
   if (!(only ? all_ : showing(db, proposal, chosen, shots)).length) return { ...plan, problem: 'Choose some photos for this album first.' };
   if (all.length && !found.length) return { ...plan, problem: only!.length ? 'Those films are no longer in your pack.' : 'Shortlist some films first.' };
   if (!found.length) return { ...plan, problem: `No RNI film profiles were found on this Mac. Looked in ${config.lightroom.packFolders.join(', ')}.` };
@@ -142,8 +142,8 @@ export async function withLightroom(log: Log, lr: Lightroom, work: (send: Send) 
 }
 
 /** Has Lightroom put every film in the pack on the album's three photos, or the films named on all of them. Claude is not used. */
-export async function films(db: Db, log: Log, runId: number, proposal: number, lr: Lightroom = classic, only?: string[], early = false, named?: number[]): Promise<void> {
-  const plan = await log.stage('read the film pack', () => planFilms(db, runId, proposal, only, early, named));
+export async function films(db: Db, log: Log, runId: number, proposal: number, lr: Lightroom = classic, only?: string[], early = false, named?: number[], frames?: string[]): Promise<void> {
+  const plan = await log.stage('read the film pack', () => planFilms(db, runId, proposal, only, early, named, frames));
   if (plan.problem) throw new Error(plan.problem);
   const total = toMake(plan);
   log.event('films-found', { films: plan.looks.length, photos: plan.photos.map((p) => p.name), toMake: total, notReady: plan.photos.filter((p) => !p.ready).length });

@@ -126,6 +126,9 @@ test('films: the whole album in the films you are considering, a few photos at a
   // Photos the last look brings up needn't be in the album. The album's own are left alone.
   act(db, { do: 'remove', album, shot: last }, rev(db)); const out = runShots(db, run).find((x) => x.id === last)!, one = () => planFilms(db, run, proposal, [A], true, [out.id]); assert.deepEqual((await one()).photos.map((p) => p.photo), [out.lead]); db.prepare('DELETE FROM film_render WHERE photo_id = ?').run(out.lead);
   await films(db, log, run, proposal, lightroom(), [A], true, [out.id]); assert.ok(existsSync(filmPath(out.lead, A))); assert.equal(toMake(await one()), 0); assert.ok(!chosen().includes(out.id)); act(db, { do: 'add', album, shot: last }, rev(db));
+  // The same for a near-identical frame that isn't in use, named by itself.
+  db.prepare('DELETE FROM film_render WHERE photo_id = ?').run(out.lead); const framed = () => planFilms(db, run, proposal, [A], true, [], [out.lead]); assert.deepEqual((await framed()).photos.map((p) => p.photo), [out.lead]);
+  await films(db, log, run, proposal, lightroom(), [A], true, [], [out.lead]); assert.equal(toMake(await framed()), 0); assert.ok(existsSync(filmPath(out.lead, A)));
   keepFilm(db, proposal, A, false); act(db, { do: 'film', album, film: '' }, rev(db));
 });
 

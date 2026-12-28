@@ -102,6 +102,11 @@ export const config = {
     words: 150, // and how many it can pick those from, in words
     alike: { least: 0.18, most: 24 }, // photos shown under "More like this", and how alike they have to be
     same: 0.6, // from here on two photos are of the same thing
+    frames: 4, // other frames of one photo that are held against it
+    others: 3, // and other photos of the same thing, by how alike their notes are
+    akin: 0.45,
+    versions: 40, // all of those for one album
+    better: 4, // how many better versions it may suggest
     unused: 90, // liked photos in no album, shown with all the albums together
     gate: 7, // how much an idea has to be worth, out of 10
   },

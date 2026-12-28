@@ -169,9 +169,10 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           return send(200, { job: jobs.current, ...films(run.id) });
         }
         if (what === 'run' && WAITS.includes(step as Waits)) {
-          const p = step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'review' ? planReview(db, run) : null;
+          const one = step === 'review' && b.album ? Number(b.album) : 0; if (one) albumOf(run.id, one);
+          const p = step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'review' ? planReview(db, run, one) : null;
           if (p?.problem) throw new Refused(p.problem);
-          await asked.ask(step as Waits, run.id, run.name, step === 'prepare' ? run.folder : '');
+          await asked.ask(step as Waits, run.id, run.name, step === 'prepare' ? run.folder : '', one);
           log.event('change', { what: 'asked', step, trip: run.id });
           return send(200, { job: jobs.current, ...films(run.id) });
         }
@@ -194,7 +195,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           } finally { asked.hold = false; if (!jobs.busy) wake(); }
         }
         if (what === 'run') throw new Refused('Unknown step.');
-        const p = step === 'prepare' ? await planPrepare(run.folder) : step === 'look' ? planLook(db, run) : step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'advise' ? planAdvise(db, run) : step === 'review' ? planReview(db, run) : step === 'films' ? await planFilmPreviews(db, run, Number(b.album)) : step === 'ready' ? planReady(db, run) : step === 'finish' ? await planFinish(db, run) : step === 'reset' ? await planReset(db, run) : await planCopies(db, run, undefined, b.album ? Number(b.album) : undefined);
+        const p = step === 'prepare' ? await planPrepare(run.folder) : step === 'look' ? planLook(db, run) : step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'advise' ? planAdvise(db, run) : step === 'review' ? planReview(db, run, Number(b.album ?? 0)) : step === 'films' ? await planFilmPreviews(db, run, Number(b.album)) : step === 'ready' ? planReady(db, run) : step === 'finish' ? await planFinish(db, run) : step === 'reset' ? await planReset(db, run) : await planCopies(db, run, undefined, b.album ? Number(b.album) : undefined);
         return send(200, { lines: p.lines, problem: p.problem ?? null, again: (p as { again?: boolean }).again ?? false, albums: (p as { albums?: unknown[] }).albums?.length ?? 0 });
       }
       if (what === 'mark') {
@@ -209,7 +210,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       else if (what === 'shortlisted') settle(db, run.id);
       else if (what === 'direction') { if (gate(db, run.id).hidden) throw new Refused('Write your own themes first. Then you can ask Claude for more.'); addDirection(db, run.id, b.text); reopen(db, run.id); await also('steer', run); }
       else if (what === 'review') { if (b.done) closeReview(db, run.id); else turnDown(db, run.id, String(b.off ?? ''), b.back === true); }
-      else if (what === 'frame') setFrame(db, Number(b.shot), String(b.photo));
+      else if (what === 'frame') setFrame(db, Number(b.shot), String(b.photo), !!b.back);
       else if (what === 'verdict') setVerdict(db, Number(b.proposal), String(b.verdict ?? ''), String(b.note ?? ''));
       else if (what === 'film-photos' || what === 'film-keep') {
         const album = albumOf(run.id, Number(b.proposal));

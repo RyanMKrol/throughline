@@ -80,7 +80,7 @@ async function logged(command: string, work: (log: Log) => Promise<void>): Promi
 const spent = (log: Log, c: Claude) => log.event('claude-total', c.used, `${n(c.used.calls, 'call')}, ${n(c.used.cached, 'answer')} reused, ${c.used.tokensIn.toLocaleString('en-GB')} tokens in, ${c.used.tokensOut.toLocaleString('en-GB')} out`);
 
 async function main(): Promise<void> {
-  const { values: o, positionals: [command, target] } = parseArgs({ allowPositionals: true, options: { go: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, trip: { type: 'string' }, album: { type: 'string' }, name: { type: 'string' }, to: { type: 'string' }, sure: { type: 'boolean' }, whole: { type: 'boolean' }, films: { type: 'string' }, shots: { type: 'string' }, early: { type: 'boolean' }, 'albums-too': { type: 'boolean' } } });
+  const { values: o, positionals: [command, target] } = parseArgs({ allowPositionals: true, options: { go: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, trip: { type: 'string' }, album: { type: 'string' }, name: { type: 'string' }, to: { type: 'string' }, sure: { type: 'boolean' }, whole: { type: 'boolean' }, films: { type: 'string' }, shots: { type: 'string' }, frames: { type: 'string' }, early: { type: 'boolean' }, 'albums-too': { type: 'boolean' } } });
   if (!command || o.help) return say(HELP);
   if (command === 'serve' && !process.env.ALBUMS_SERVING) return supervise();
   const needs = (what: string) => { if (!target) throw new Error(`Say which ${what}: npm run albums -- ${command} <${what}>`); return target; };
@@ -139,7 +139,7 @@ async function main(): Promise<void> {
   if (command === 'films') {
     const a = albumNamed(), only = o.whole ? o.films?.split(',') ?? wholeLooks(db, a.id, a.film) : undefined;
     if (!o.go) { const p = await planFilmPreviews(db, r, a.id, only); return plan(...p.lines, ...(p.problem ? [p.problem] : [])); }
-    return logged('films', (log) => films(db, log, r.id, a.id, undefined, only, o.early, o.shots?.split(',').map(Number))); // shots: photos the last look brings up. early: the pages started it before the owner asked
+    return logged('films', (log) => films(db, log, r.id, a.id, undefined, only, o.early, o.shots?.split(',').map(Number), o.frames?.split(','))); // shots: photos the last look brings up. early: the pages started it before the owner asked
   }
   if (command === 'ready') {
     const p = planReady(db, r);
@@ -174,14 +174,14 @@ async function main(): Promise<void> {
   const adviseAll: typeof look = async (db, log, claude, run) => { const only = o.album ? albumNamed().id : 0; for (const { album } of adviseDue(db, r)) if (!only || album === only) await advise(db, log, claude, run, album); };
   // The pages give the photos to Lightroom's own lane, and start this again after. In Terminal it does that itself.
   const lastLook: typeof look = async (db, log, claude, run) => {
-    await review(db, log, claude, run);
+    const only = o.album ? albumNamed().id : 0; await review(db, log, claude, run, only);
     for (let t = trying(getRun(db, String(run))); t && !process.env.ALBUMS_FROM_PAGE; t = trying(getRun(db, String(run)))) {
-      for (const w of t.wants) await films(db, log, run, w.album, undefined, [w.look], true, w.shots).catch((e: Error) => log.event('not-in-film', { why: e.message }));
-      setTrying(db, run, { ...t, go: true }); await review(db, log, claude, run);
+      for (const w of t.wants) await films(db, log, run, w.album, undefined, [w.look], true, w.shots, w.frames).catch((e: Error) => log.event('not-in-film', { why: e.message }));
+      setTrying(db, run, { ...t, go: true }); await review(db, log, claude, run, only);
     }
   };
   type Asks = 'look' | 'suggest' | 'gather' | 'steer' | 'advise' | 'review';
-  const work = { look, suggest, gather, steer, advise: adviseAll, review: lastLook }[command as Asks], p = { look: planLook, suggest: planSuggest, gather: planGather, steer: planSteer, advise: planAdvise, review: planReview }[command as Asks](db, r);
+  const work = { look, suggest, gather, steer, advise: adviseAll, review: lastLook }[command as Asks], p = { look: planLook, suggest: planSuggest, gather: planGather, steer: planSteer, advise: planAdvise, review: (d: typeof db, x: typeof r) => planReview(d, x, o.album ? albumNamed().id : 0) }[command as Asks](db, r);
   if (p.problem) return say(p.problem);
   if (!o.go) return plan(`Trip: ${r.name}`, ...p.lines);
   await logged(command, async (log) => { const c = new Claude(log); try { await work(db, log, c, r.id); } finally { spent(log, c); } });

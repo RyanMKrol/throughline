@@ -14,7 +14,7 @@ const { codeFor } = await import('../src/images.ts');
 const { Jobs } = await import('../src/jobs.ts');
 const { Log } = await import('../src/log.ts');
 const { config } = await import('../src/config.ts');
-const { act, pickerState, rev } = await import('../src/picker.ts');
+const { act, pickerState, rev, setFrame } = await import('../src/picker.ts');
 const { planReview } = await import('../src/plans.ts');
 const { catalogPath, filmPath } = await import('../src/previews.ts');
 const { beside, filmWants, leftOut, moreLike, pickedFor, reviewDue, reviewState, setTrying, trying, turnDown } = await import('../src/review.ts');
@@ -44,8 +44,8 @@ const film = async (i: number) => { const { lead } = runShots(db, run)[i]; mkdir
 let asked: { name: string; text: string; codes: string[] }[] = [];
 const pretend = (over: Record<string, unknown> = {}) => new Claude(log, async (args, message) => {
   const c = JSON.parse(message).message.content, text: string = c[0].text, schema = JSON.parse(args[args.indexOf('--json-schema') + 1]).properties, files = new Map(readdirSync(paths.copies()).map((f) => [readFileSync(join(paths.copies(), f)).toString('base64'), f.match(/-([A-Z]{3})(-|\.)/)?.[1] ?? '?']));
-  const codes = c.slice(1).map((x: any) => files.get(x.source.data)), name = schema.see ? 'scout' : schema.ideas ? 'album' : 'together', roofs = text.includes('"Roofs"'); asked.push({ name, text, codes });
-  const all: Record<string, unknown> = { scout: { see: roofs ? [code(6)] : [] },
+  const codes = c.slice(1).map((x: any) => files.get(x.source.data)), name = schema.better ? 'versions' : schema.see ? 'scout' : schema.ideas ? 'album' : 'together', roofs = text.includes('"Roofs"'); asked.push({ name, text, codes });
+  const all: Record<string, unknown> = { versions: { better: [] }, scout: { see: roofs ? [code(6)] : [] },
     album: roofs ? { say: `Calm, and ${code(0)} opens it well.`, ideas: [{ what: 'add', photo: code(4), instead_of: code(2), worth: 9, why: 'Stop 3 has a roof too' }, { what: 'swap', photo: code(6), instead_of: code(1), worth: 8, why: 'Stronger  shape' }, { what: 'cut', photo: code(2), instead_of: '', worth: 5, why: 'A bit soft' }] } : { say: 'Good to go.', ideas: codes.includes(code(5)) ? [{ what: 'add', photo: code(5), instead_of: '', worth: 8, why: 'No other door like it' }] : [] },
     together: { say: 'Warm.', order: [b.p], covers: [{ album: a.p, number: 3, worth: 8, why: 'Reads small' }, { album: b.p, number: 1, worth: 9, why: 'It is the cover' }], notes: [{ what: 'film', albums: [a.p, b.p], worth: 8, why: 'One warm, one cold' }, { what: 'mix', albums: [a.p], worth: 3, why: 'x' }], adds: [{ album: b.p, photo: code(5), worth: 8, why: 'No other door like it' }, { album: a.p, photo: code(4), worth: 8, why: 'Said already' }, { album: a.p, photo: code(0), worth: 9, why: 'It is in there' }, { album: b.p, photo: code(3), worth: 5, why: 'A bit more' }] } };
   return { stdout: reply({ codes_seen: codes, ...(over[name] ?? all[name]) as object }), stderr: '', code: 0 };
@@ -72,12 +72,12 @@ test('more like this: photos of the same thing, by what their notes say, and nev
 test('it starts by itself once every album is finalized and in its film, once a trip', async () => {
   assert.match(planReview(db, trip()).problem!, /Finalize an album first/); final(a); assert.equal(planReview(db, trip()).problem, undefined); assert.equal(reviewDue(db, trip()), false);
   final(b); assert.equal(reviewDue(db, trip()), false); finishStage(db, run, 'suggest'); await new Promise((r) => setTimeout(r, 5)); finishStage(db, run, 'themes'); assert.equal(reviewDue(db, trip()), false); // its film pictures aren't there yet
-  for (const i of [0, 1, 2, 6, 7]) await film(i); assert.equal(reviewDue(db, trip()), true); assert.equal(planReview(db, trip()).calls, 5);
+  for (const i of [0, 1, 2, 6, 7]) await film(i); assert.equal(reviewDue(db, trip()), true); assert.equal(planReview(db, trip()).calls, 7); assert.match(planReview(db, trip(), a.p).problem!, /all your albums first/);
 });
 
 test('Claude reads about every photo, sees the ones that count, and only suggests', async () => {
   const was = JSON.stringify([of(a).shots, of(b).shots, rev(db)]); await review(db, log, pretend(), run);
-  const [scout, album] = ['scout', 'album'].map((n) => asked.find((x) => x.name === n && x.text.includes('The album: "Roofs"'))!), together = asked.find((x) => x.name === 'together')!; assert.equal(asked.length, 5);
+  const [scout, album] = ['scout', 'album'].map((n) => asked.find((x) => x.name === n && x.text.includes('The album: "Roofs"'))!), together = asked.find((x) => x.name === 'together')!; assert.equal(asked.filter((x) => x.name !== 'versions').length, 5);
   assert.deepEqual(scout.codes, [0, 1, 2].map(code)); for (let i = 0; i < 8; i++) assert.match(scout.text, new RegExp(`${code(i)}: Roof ${i}`)); assert.match(scout.text, /Stop 3, Farhaven \(0\)/);
   assert.deepEqual(album.codes.slice(0, 3), [0, 1, 2].map(code)); assert.ok([4, 5, 6].map(code).every((c) => album.codes.includes(c))); // the place it lacks, and what Claude asked for
   assert.equal(together.codes.length, 2); for (const { text } of asked) assert.doesNotMatch(text, /F\d\.jpg|2020|\d\d:\d\d/); // no file names, dates or times
@@ -116,6 +116,32 @@ test('a photo you cut from an album is never brought back to it, by either look'
   act(db, { do: 'add', album: b.album, shot: ids[5] }, rev(db)); act(db, { do: 'cut', album: b.album, shot: ids[5] }, rev(db)); assert.equal(open(), 0); act(db, { do: 'undo' }, rev(db)); act(db, { do: 'undo' }, rev(db));
 });
 
+test('better versions: other frames and other photos of the same thing, one album at a time', async () => {
+  const roofs = () => now().result!.albums.find((x) => x.album === a.p)!, doors = () => JSON.stringify(now().result!.albums.find((x) => x.album === b.p)), about = (i: number, subject: string) => db.prepare("UPDATE shot SET note = json_set(note, '$.subject', ?) WHERE id = ?").run(subject, ids[i]);
+  await review(db, log, pretend(), run); assert.equal(roofs().again, ''); assert.match(planReview(db, trip(), a.p).problem!, /nothing has changed/);
+  // Photo 0 gets a second frame, and photo 5 shows the same thing as photo 1.
+  const { lead } = runShots(db, run)[0], cols = (db.prepare("SELECT name FROM pragma_table_info('photo')").all() as { name: string }[]).map((c) => c.name).filter((c) => c !== 'id').join();
+  db.exec(`INSERT INTO photo (id, ${cols}) SELECT 'other', ${cols} FROM photo WHERE id = '${lead}'`); db.prepare("INSERT INTO shot_photo (shot_id, photo_id) VALUES (?, 'other')").run(ids[0]); writeFileSync(join(paths.previews(), 'other.jpg'), readFileSync(join(paths.previews(), `${lead}.jpg`)));
+  about(1, 'Old lighthouse'); about(5, 'Old lighthouse'); act(db, { do: 'crop', album: a.album, shot: ids[1], at: 0.7 }, rev(db));
+  assert.equal(roofs().again, 'changed'); assert.deepEqual([planReview(db, trip(), a.p).problem, planReview(db, trip(), a.p).calls], [undefined, 3]); assert.match(planReview(db, trip(), b.p).problem!, /nothing has changed/);
+  const was = doors(), frames = (text: string) => text.match(/Frames from the same moment: ([A-Z]{3})\./)![1]; let picked = '';
+  const plain = pretend(), claude = { ask: async (q: any) => { if (!q.name.endsWith('-versions')) return plain.ask(q); asked.push({ name: 'versions', text: q.text, codes: q.pictures.map((p: any) => p.code) }); picked = frames(q.text); assert.equal(q.check({ better: [{ photo: code(0), by: code(5), worth: 9, why: '' }] }) !== undefined, true); // 5 is no version of 0
+    return { better: [{ photo: code(0), by: picked, worth: 9, why: 'Nobody in the way' }, { photo: code(1), by: code(5), worth: 8, why: 'Cleaner edges' }, { photo: code(2), by: code(5), worth: 4, why: 'Hardly' }] }; } } as any;
+  asked = []; await review(db, log, claude, run, a.p); assert.ok(!asked.some((x) => x.name === 'together' || x.text.includes('The album: "Doors"')));
+  const one = asked.find((x) => x.name === 'versions')!; assert.ok([code(0), code(1), code(5), picked].every((c) => one.codes.includes(c))); assert.doesNotMatch(one.text, /F\d\.jpg|2020|\d\d:\d\d/);
+  const frame = () => roofs().ideas.find((i) => i.what === 'frame')!; assert.deepEqual([frame().shot, frame().frame, frame().why, frame().state], [ids[0], 'other', 'Nobody in the way', 'open']);
+  assert.ok(roofs().ideas.some((i) => i.what === 'swap' && i.shot === ids[5] && i.out === ids[1])); assert.equal(doors(), was); assert.equal(roofs().again, ''); assert.equal(runShots(db, run)[0].lead, lead); // the other album stays, and nothing changed by itself
+  assert.ok(filmWants(db, trip()).some((w) => w.album === a.p && w.frames?.includes('other')));
+  setFrame(db, ids[0], 'other'); assert.equal(frame().state, 'taken'); assert.equal(roofs().again, 'changed'); setFrame(db, ids[0], lead, true); assert.equal(frame().state, 'open'); assert.equal(roofs().again, '');
+  // Looked at before Claude did this: it says so, and may look again.
+  const row = JSON.parse((db.prepare('SELECT result FROM review').get() as { result: string }).result); delete row.albums.find((x: any) => x.album === b.p).better; db.prepare('UPDATE review SET result = ?').run(JSON.stringify(row));
+  assert.equal(now().result!.albums.find((x) => x.album === b.p)!.again, 'better'); assert.equal(planReview(db, trip(), b.p).problem, undefined); assert.equal(planReview(db, trip()).problem, undefined);
+  // A no is remembered, and then it isn't shown to Claude again.
+  turnDown(db, run, frame().key, false); assert.ok(!roofs().ideas.some((i) => i.what === 'frame')); act(db, { do: 'crop', album: a.album, shot: ids[1], at: 0.6 }, rev(db)); picked = ''; asked = [];
+  await review(db, log, { ask: async (q: any) => { if (!q.name.endsWith('-versions')) return plain.ask(q); assert.doesNotMatch(q.text, /Frames from the same moment: /); return { better: [] }; } } as any, run, a.p);
+  db.exec("DELETE FROM shot_photo WHERE photo_id = 'other'; DELETE FROM photo WHERE id = 'other'"); about(1, 'Roof 1'); about(5, 'Roof 5'); db.exec('DELETE FROM review'); await review(db, log, pretend(), run);
+});
+
 test('an answer about a photo that is not there is asked again, and nothing is saved from it', async () => {
   const before = JSON.stringify(now().result); act(db, { do: 'order', album: a.album, shots: [ids[1], ids[0], ids[2]] }, rev(db));
   await assert.rejects(review(db, log, pretend({ album: { say: 'x', ideas: [{ what: 'add', photo: code(0), instead_of: '', worth: 9, why: 'x' }] } }), run), /isn't there to add/); assert.equal(now().result!.say, JSON.parse(before).say); assert.deepEqual(readdirSync(paths.copies()).filter((f) => f.startsWith('strip-last-')), []);
@@ -136,6 +162,12 @@ test('the pages: it runs in the background, a stop leaves it alone, and pressing
   await post('stop', {}); await settle(); assert.equal(jobs.started.length, 1);
   assert.equal((await post('run', { step: 'review' })).ok, true); await settle(); assert.deepEqual([jobs.started.length, jobs.started[1].step, !!jobs.started[1].early], [2, 'review', false]); assert.equal((await post('run', { step: 'review' })).ok, true); assert.equal(jobs.started.length, 2);
   await review(db, log, pretend(), run); jobs.end('done'); await settle(); assert.equal(jobs.started.length, 2); assert.equal((await post('run', { step: 'review' })).ok, false);
+  // One album again, by itself: it waits its turn, and asking for all of them covers it.
+  act(db, { do: 'crop', album: a.album, shot: ids[2], at: 0.3 }, rev(db)); assert.equal((await post('run', { step: 'review', album: b.p })).ok, false); jobs.on = true; Object.assign(jobs.current!, { step: 'gather', state: 'running' });
+  await post('run', { step: 'review', album: a.p }); const waiting = () => db.prepare('SELECT step, album FROM asked').all().map((x: any) => [x.step, x.album]); assert.deepEqual(waiting(), [['review', a.p]]); await post('run', { step: 'review', album: a.p }); assert.equal(waiting().length, 1);
+  jobs.end('done'); await settle(); assert.deepEqual([jobs.started.at(-1).step, jobs.started.at(-1).album, jobs.started.at(-1).title], ['review', a.p, 'Roofs']); await post('run', { step: 'review', album: a.p }); assert.equal(waiting().length, 0);
+  jobs.end('done'); await settle(); const n = jobs.started.length; act(db, { do: 'undo' }, rev(db));
+  setTrying(db, run, { early: false, go: true, wants: [], only: a.p }); await post('early', {}); await settle(); assert.deepEqual([jobs.started.length, jobs.started.at(-1).album], [n + 1, a.p]); jobs.end('stopped'); await settle(); setTrying(db, run, null);
   const s = await post('review', { off: 'nothing:1' }); assert.equal(s.review.done, false); assert.equal((await post('review', { done: true })).review.done, true);
 });
 
@@ -145,7 +177,7 @@ test('with Lightroom: Claude judges a photo only once it has it in the film, and
   // Nothing it sees at first holds up, so it asks for one more.
   const plain = pretend(), claude = { ask: async (q: any) => { const r: any = await plain.ask(q); return q.name === `last-look-${a.p}-ideas` ? { ...r, ideas: [], more: [code(3)] } : q.name === `last-look-${a.p}-again` ? { ...r, ideas: [{ what: 'add', photo: code(3), instead_of: '', worth: 9, why: 'It holds up' }] } : r; } } as any;
   try {
-    await review(db, log, claude, run); assert.equal(now().result, null); assert.deepEqual(now().trying, { early: true }); assert.ok(!asked.some((x) => x.name === 'album' && x.text.includes('The album: "Roofs"')));
+    await review(db, log, claude, run); assert.equal(now().result, null); assert.deepEqual(now().trying, { early: true, only: 0 }); assert.ok(!asked.some((x) => x.name === 'album' && x.text.includes('The album: "Roofs"')));
     const [first] = wants(); assert.ok(first.includes(ids[4])); assert.ok(![0, 1, 2, 3, 6].some((i) => first.includes(ids[i]))); // what is in the album, out of sight, or made already
     // Only one of them could be made, so Claude is told about the other.
     const doors = trying(trip())!.wants.find((w) => w.album === b.p)!.shots; assert.deepEqual(doors, [ids[5]]); await film(5); await go();
