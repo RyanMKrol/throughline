@@ -1026,10 +1026,10 @@ function reviewPage() {
   }
   const by = new Map(all.map((p) => [p.id, p])), order = r.order.map((id) => by.get(id)).filter(Boolean), said = new Map(r.albums.map((x) => [x.album, x]));
   const list = [...order, ...r.albums.map((x) => by.get(x.album)).filter((p) => p && !order.includes(p))].filter((p) => said.has(p.id)).map((p) => ({ p, ...said.get(p.id) }));
-  const x = list.find((y) => y.p.id === where().id), look = x && S.looks.find((l) => lookName(l) === x.p.album.film), words = (y) => (over || !toSort(y).length ? 'nothing left' : `${count(toSort(y).length, 'idea')} left`);
-  const door = (id, title, share, label) => h('a', { href: deckLink(id), ariaCurrent: (x?.p.id ?? 0) === id ? 'true' : null, 'aria-label': label, title }, h('i', { style: `--part: ${share}` }), h('span', {}, title));
+  const x = list.find((y) => y.p.id === where().id), look = x && S.looks.find((l) => lookName(l) === x.p.album.film), words = (y) => (over ? '' : toSort(y).length ? count(toSort(y).length, 'idea') : y.ideas.length || y.no ? '✓ All sorted' : 'Good as it is');
+  const door = (id, title, say, todo) => h('a', { href: deckLink(id), ariaCurrent: (x?.p.id ?? 0) === id ? 'true' : null, title }, h('strong', {}, title), say && h('span', { className: `small ${todo ? '' : 'quiet'}` }, say));
   const deck = h('section', { className: 'deck', style: `--ground: ${look ? groundOf(look.grp) : 'var(--sink)'}`, 'aria-label': 'One last look' },
-    h('nav', { className: 'bars', 'aria-label': 'Your albums' }, door(0, 'The feed', 1, 'The feed'), list.map((y) => door(y.p.id, y.p.title, over ? 1 : sortedPart(y), `${y.p.title}, ${words(y)}`))),
+    h('nav', { className: 'doors', 'aria-label': 'Your albums' }, door(0, 'The feed', 'All together'), list.map((y) => door(y.p.id, y.p.title, words(y), !over && toSort(y).length > 0))),
     x ? albumDeck(x, list, over) : h('div', { className: 'table' }, h('div', { className: 'feedroom' }, order.length > 1 && profile(order), h('div', { className: 'feedtell' }, h('h1', {}, over ? 'How it landed' : open ? "Here's how it lands" : "That's a feed"), h('p', { className: 'lead' }, r.say),
       order.length > 1 && h('p', { className: 'small quiet' }, 'The covers, in the order Claude would post them. Number 1 goes up first.'),
       r.notes.length > 0 && h('ul', { className: 'notes' }, r.notes.map((n) => h('li', {}, h('p', {}, n.why), !over && h('p', { className: 'small links' }, n.albums.map((id) => by.get(id)).filter(Boolean).map((p) => h('a', { href: n.what === 'film' ? otherFilms(p) : `#narrow/${S.trip.id}/${p.id}/review`, 'aria-label': `Change the ${n.what === 'film' ? 'film' : 'photos'} of ${p.title}` }, `${p.title}: ${n.what === 'film' ? 'change film' : 'change photos'}`)))))),
@@ -1040,8 +1040,6 @@ function reviewPage() {
 }
 const deckLink = (id) => `${link('review')}${id ? `/${id}` : ''}`;
 const toSort = (x) => x.ideas.filter((i) => i.state === 'open');
-/** How much of what Claude said about an album you have been through, from 0 to 1. */
-const sortedPart = (x) => { const all = x.ideas.length + x.no; return all ? 1 - toSort(x).length / all : 1; };
 const picOf = (p, s, size = 900, alt = '') => h('img', { src: inFilm(p, s, size) || src(s, size), alt, draggable: false });
 /** Your covers the way Instagram shows them: three wide, 3:4, the newest first. What you posted before shows as empty ones. */
 function profile(order) {
@@ -1068,7 +1066,7 @@ const sayNo = async (key, back) => { const s = await post('review', { off: key, 
 function albumDeck(x, list, over) {
   const { p } = x, a = p.album, ideas = over ? [] : toSort(x), i = ideas[0], few = a.shots.slice(0, 7), mid = (few.length - 1) / 2, dealtKey = `${S.trip.id}-${p.id}`;
   const fan = () => h('div', { className: 'fan', 'aria-hidden': 'true', style: `--few: ${few.length}; --r: ${Math.max(...few.map((s) => sits(p, s).r))}` }, few.map((s, n) => { const e = picOf(p, s); shaped(e, p, s); e.style.setProperty('--tilt', `${(n - mid) * 5}deg`); e.style.setProperty('--drop', `${(n - mid) ** 2 * 3}px`); e.style.setProperty('--wait', `${n * 45}ms`); return e; }));
-  if (i && !begunDeck.has(dealtKey) && sortedPart(x) === 0) return h('div', { className: 'table' }, h('div', { className: 'intro' }, fan(), h('h1', {}, p.title), h('p', { className: 'lead' }, x.say),
+  if (i && !begunDeck.has(dealtKey)) return h('div', { className: 'table' }, h('div', { className: 'intro' }, fan(), h('h1', {}, p.title), h('p', { className: 'lead' }, x.say),
     h('button', { className: 'main big', onclick: () => { begunDeck.add(dealtKey); draw(); document.querySelector('.deck .acts .main')?.focus({ preventScroll: true }); } }, ideas.length > 1 ? `Deal me ${ideas.length} ideas` : 'Show me the idea'), h('p', { className: 'small quiet' }, 'Drag a print right for yes, left for no. Or use the buttons.')));
   const tools = !over && h('p', { className: 'small links' }, h('a', { href: `#narrow/${S.trip.id}/${p.id}/review`, 'aria-label': `Change the photos of ${p.title}`, onclick: () => { lastAlbum = p.id; looking = 'photos'; openMore = openRest = openTall = openCut = false; } }, 'Change photos'), h('a', { href: otherFilms(p), 'aria-label': `Change the film of ${p.title}` }, 'Change film'));
   if (!i) {
