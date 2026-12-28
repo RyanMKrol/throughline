@@ -98,7 +98,7 @@ Press a photo to cut it. Cut photos stay on the cutting room floor at the bottom
 
 The aim is a guide: you can stop below it, or keep more after a quick "Are you sure?". That also tells you when there are more than the 20 photos an Instagram post holds.
 
-You also put the album in order here: under **Put in order**, drag a photo to where you want it, or move it with its arrows. The page scrolls along near its edges, Esc puts the photo back, and Undo takes back a whole drag.
+You also put the album in order here. The tray along the bottom holds the album's photos, small and in order: drag one to where you want it, or use the arrow keys on it. The first is the cover. The tray scrolls along near its ends, Esc puts the photo back, and Undo takes back a whole drag. Press a small photo to see it large and go through the album from there.
 
 When you say you're done, the album moves on to its films. Film previews are made in the background meanwhile, and none are lost: a photo you cut keeps its previews, and stays among the three you compare until you're done.
 

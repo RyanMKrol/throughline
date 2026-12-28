@@ -204,7 +204,6 @@ progress { width: min(420px, 100%); height: 8px; accent-color: var(--gold); }
 .removed { list-style: none; margin: 0; padding: 0; } .removed li { display: grid; grid-template-columns: 172px minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); scroll-margin-top: 60px; } .removed .thumbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; } .removed .thumbs img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; } .removed .what strong { font-size: 1rem; }
 
 /* An album as it would look posted: a 4:5 frame, one photo at a time. */
-.spread { display: grid; grid-template-columns: minmax(0, 540px) minmax(0, 1fr); gap: 32px; align-items: start; }
 .about h2 { font-size: 1.5rem; margin-bottom: 8px; }
 .frame { position: relative; }
 .reel { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; aspect-ratio: var(--post, 4/5); background: #0d0c0b; border-radius: 6px; overscroll-behavior-x: contain; }
@@ -331,18 +330,12 @@ dialog .fitted { container-type: size; min-height: 0; display: grid; place-items
 .films { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
 .films button { flex-direction: column; align-items: flex-start; text-align: left; height: 100%; padding: 12px 14px; }
 .films span { font-weight: 400; font-size: .875rem; color: var(--soft); }
-.edit { list-style: none; padding: 0; margin: 12px 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 22px 16px; }
-.spread .edit { margin-top: 0; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
-.edit img { width: 100%; aspect-ratio: 4/3; object-fit: contain; border-radius: 4px; }
-.edit .ph { width: 100%; } .edit.one-shape img { aspect-ratio: var(--r); object-fit: cover; object-position: var(--at); }
-.edit p { font-size: .875rem; margin: 6px 0; }
-/* Putting an album in order: you drag the photo itself, and the place it would take stays open. */
+ol.tray { list-style: none; margin: 0; padding: 0; } .tray.order li { flex: none; } .tray.order .ph { display: block; } #bar > .tray.order { order: -1; flex: 1 1 100%; } .tray.order img { height: 64px; } /* a row of its own, so as much of the album as fits is there to put in order */
+/* Putting an album in order, in the tray or under the last look: you drag the photo itself, and the place it would take stays open. */
 .order .ph { cursor: grab; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; } .order li { scroll-margin: calc(var(--top) + 12px) 0 90px; }
 .order .gap .ph { outline: 2px dashed var(--red); outline-offset: -2px; } .order .gap img { opacity: .18; }
 .lifted { position: fixed; inset: 0 auto auto 0; z-index: 8; pointer-events: none; box-shadow: 0 14px 36px rgb(0 0 0 / .45); outline: 3px solid var(--red); } .lifted img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: var(--at); border-radius: 4px; }
 .sorting, .sorting * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
-.edit button:not(.ph) { min-height: 34px; padding: 3px 10px; font-size: .875rem; }
-.edit select { min-height: 34px; padding: 3px 8px; font-size: .875rem; }
 .scores { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: .875rem; color: var(--soft); margin: 0 0 10px; font-variant-numeric: tabular-nums; }
 details > summary { cursor: pointer; padding: 8px 0; width: fit-content; }
 .section { margin-top: 36px; border-top: 1px solid var(--line); padding-top: 10px; }
@@ -439,7 +432,7 @@ main:has(> .deck) { max-width: none; padding: 0 0 var(--foot); --foot: 104px; }
 @container page (max-width: 760px) { .hero { grid-template-columns: minmax(0, 1fr); min-height: 0; } .pile { width: min(300px, 80%); margin: 8px auto; } }
 @container page (max-width: 760px) { .missed.missed figure { grid-template-columns: minmax(0, var(--wide)); gap: 10px; } }
 @container page (max-width: 560px) { .removed li { grid-template-columns: minmax(0, 1fr) auto; } .removed .thumbs { grid-column: 1 / -1; max-width: 240px; } }
-@container page (max-width: 860px) { .one { grid-template-columns: minmax(0, 1fr); } .spread { grid-template-columns: minmax(0, 1fr); gap: 12px; } .post { max-width: 540px; } }
+@container page (max-width: 860px) { .one { grid-template-columns: minmax(0, 1fr); } .post { max-width: 540px; } }
 /* In a narrow window the panel lies over the page. */
 @media (max-width: 900px) { #side { width: min(360px, 100vw); box-shadow: 0 0 40px #0008; } .panelled { --panel: 0px; }
   .chatting { --chat: 0px; --under: 52dvh; } .chatting #page { padding-bottom: var(--under); } .chatting .outline { display: none; } #chat { inset: auto 0 0; width: auto; height: 52dvh; border-left: 0; border-top: 1px solid var(--line); box-shadow: 0 -8px 40px #0004; } #chat > .head { padding-block: 10px 8px; } #chat form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; padding-block: 10px; } #chat form .quiet { display: none; } #chat textarea { min-height: 44px; } }
@@ -450,7 +443,6 @@ main:has(> .deck) { max-width: none; padding: 0 0 var(--foot); --foot: 104px; }
   .rows, .whole.one { margin-inline: -16px; } .family, .whole.one { padding-inline: 16px; } .rows :is(.kindname, .head) { left: 16px; }
   .one .post { margin-inline: 0; } .filmtabs kbd { display: none; } main:has(.whole) .tools { position: static; margin-inline: -16px; padding-inline: 16px; }
   main:has(> :is(.scene, .theme)) { min-height: 860px; } main:has(> .mark) { min-height: 560px; } #bar progress { width: 100%; } .chatting #bar { display: none; } .cell { flex-basis: 100%; max-width: none; } .tools label[for=size], #size { display: none; } .filmwall figure, .kindbar > div { width: 100%; } .kind { margin-inline: -16px; padding-inline: 16px; } .kindbar { margin-inline: -16px; padding-inline: 16px; } .outline { display: none; } main:has(.filmwall) .tools { margin-inline: -16px; padding-inline: 16px; } .tools #short { margin-left: 0; } #bar { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 8px; } #bar > :is(.row, .tray, .say) { flex: none; } #bar > .row { margin-left: 0; } dialog .shots { flex-direction: column; justify-content: flex-start; overflow-y: auto; } dialog .shots .pic { width: 100%; height: auto; flex: none; } .offswitch kbd { display: none; }
-  .edit { grid-template-columns: 1fr 1fr; gap: 14px 10px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   button, .btn { transition: background .12s, scale .12s; } :is(button:not(.ph, .pick, .slide, .shots, :disabled), .btn):active { scale: .96; }
