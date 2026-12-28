@@ -4,7 +4,7 @@ Finds the Instagram albums hiding in a folder of holiday photos.
 
 You come home with 600 photos. Somewhere in there are eight that belong together because they're all lit by the same evening sun, or all circles, or all one long wet walk. Throughline finds those sets, then hands the choosing back to you.
 
-It runs on your Mac and uses your own Claude plan.
+It's free, and it runs on your own Mac with your own Claude plan. There's no website to visit and no Throughline account to make.
 
 ## How it works
 
@@ -16,9 +16,19 @@ It runs on your Mac and uses your own Claude plan.
 
 Claude suggests, and you decide. It never fills an album, picks a film, edits a photo or posts anything.
 
-## Get started
+## What you need
 
-You need a Mac, [Node](https://nodejs.org) 22 or newer, and [Claude Code](https://code.claude.com/docs/en/overview), installed and signed in.
+- **A Mac.** Windows isn't supported. Reading photos, moving them to the Bin and working with Lightroom all rely on macOS.
+- **A paid Claude plan**, with [Claude Code](https://code.claude.com/docs/en/overview) installed and signed in. Throughline uses that sign-in, so the work counts towards your plan's allowance.
+- **[Node](https://nodejs.org) 22 or newer.**
+- **A little Terminal.** You type a few commands to install and start it. After that you work in your browser.
+
+Two extras are optional:
+
+- **To see your photos in film looks:** Lightroom Classic 14.3 or newer, and [RNI All Films 5 Pro](https://reallyniceimages.com/products/rni-all-films-5-pro-for-adobe-lightroom.html), a film pack that RNI sells separately. There's a [one-time setup](docs/guide.md#film-previews-in-lightroom) of three steps. Without them, Claude suggests films in words instead.
+- **To finish your albums on an iPad:** Lightroom, the version that syncs between devices, not Lightroom Classic. The last page shows how to bring your albums in.
+
+## Get started
 
 ```sh
 git clone https://github.com/RyanMKrol/throughline
@@ -31,10 +41,6 @@ Open http://localhost:4850, choose your folder, and follow the steps.
 
 To update it later, run `git pull` and then `npm install`.
 
-### Film looks (optional)
-
-For these you also need Lightroom Classic 14.3 or newer, and [RNI All Films 5 Pro](https://reallyniceimages.com/products/rni-all-films-5-pro-for-adobe-lightroom.html), which RNI sells separately. There's a [one-time setup](docs/guide.md#film-previews-in-lightroom) of three steps. Without them, Claude suggests films in words instead.
-
 ## Your photos
 
 - **Your originals are only read.** The one exception is the very last step, which moves them to the Bin, and only if you press it.
@@ -46,7 +52,7 @@ There's [more on what is sent and when](docs/guide.md#what-happens-to-your-photo
 ## Good to know
 
 - A trip of 600 photos used about 2 million tokens, a noticeable part of a Claude plan's allowance. There's no separate bill. Some of Claude's work starts by itself in the background, and you can stop it.
-- It has been tuned on one trip by one person, so your results may differ.
+- It has only been used on one real trip, by one person. Expect a few rough edges, and your results may differ.
 - It's tested with Canon CR3 and JPEG. PNG, HEIC and other RAW files should work, but haven't been tried. Photos that are only in iCloud are skipped.
 
 ## More
