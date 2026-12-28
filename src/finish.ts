@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
+import { backupsOf, backupStage } from './backup.ts';
 import { config, paths } from './config.ts';
 import { finishStage, getRun, stagesDone, type Db, type Run } from './db.ts';
 import { copiedOut, homeOf, planExport, upToDate } from './export.ts';
@@ -66,6 +67,7 @@ export async function planFinish(db: Db, run: Run): Promise<Plan & { files: File
       ...(never.length ? [`Not finalized, so never copied to a folder: ${never.map((p) => p.title).join(', ')}. ${never.length === 1 ? 'Its' : 'Their'} photos, order and film stay listed here, but the originals go with the rest.`] : []),
       `Is kept here: your marks, themes, notes, albums and film choices, Claude's answers, a ${config.prepare.previewPx} pixel picture of ${n(k.previews, 'photo')}${k.films ? ` and ${n(k.films, 'film preview')}` : ''}. That is about ${gb(k.bytes)}. New trips go on learning from it, and you can still open this one.`,
       ...(files.length && ['Desktop', 'Documents'].some((d) => run.folder.startsWith(join(homedir(), d) + sep)) ? ['If your Desktop and Documents are in iCloud Drive, they go from there and from your other devices too. Photos is separate.'] : []),
+      `First, a backup goes in ${backupsOf(run)}: one text file with everything decided, by photo name. With it and the photos, the trip can be made again from nothing.`,
       'After this, the trip can\'t make new film previews or album copies, because those need the originals.',
     ],
     problem: stagesDone(run).finish ? 'This trip is already finished.'
@@ -80,6 +82,7 @@ export async function planFinish(db: Db, run: Run): Promise<Plan & { files: File
 export async function finishTrip(db: Db, log: Log, runId: number, albumsToo: boolean): Promise<void> {
   const run = getRun(db, String(runId)), p = await log.stage('check', () => planFinish(db, run));
   if (p.problem) throw new Refused(p.problem);
+  await backupStage(db, log, run); // nothing moves without one
   // Look inside every file once more: only what was read, and has a picture here, may go. A post can still be drafted afterwards, so its lens is kept.
   const keepLens = async (f: File, head: Buffer) => { if (db.prepare('SELECT 1 FROM photo p JOIN photo_file f ON f.photo_id = p.id WHERE f.fingerprint = ? AND COALESCE(p.lens, \'\') = \'\'').get(f.fingerprint)) db.prepare('UPDATE photo SET lens = ? WHERE id = (SELECT photo_id FROM photo_file WHERE fingerprint = ?)').run(await lensOf(f.path, head), f.fingerprint); };
   const sure: File[] = [];

@@ -7,7 +7,7 @@ import type { Send } from '../src/claude.ts';
 
 /** Every test file gets its own data folder, set before the app's settings are read. */
 export const home = mkdtempSync(join(tmpdir(), 'albums-test-'));
-process.env.ALBUMS_HOME = join(home, 'data');
+process.env.ALBUMS_HOME = join(home, 'data'); process.env.ALBUMS_FOLDER = join(home, 'Throughline'); process.env.ALBUMS_OLD_ALBUMS = join(home, 'Photo albums'); // never the real ones
 after(() => rmSync(home, { recursive: true, force: true }));
 
 const two = (n: number) => String(n).padStart(2, '0');

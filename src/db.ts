@@ -22,6 +22,7 @@ export function openDb(file = paths.db()): Db {
   if (!db.prepare("SELECT 1 FROM pragma_table_info('album') WHERE name = 'narrowed'").get()) carryOver(db);
   if (!db.prepare("SELECT 1 FROM pragma_table_info('album') WHERE name = 'final'").get()) db.exec('ALTER TABLE album ADD COLUMN final INTEGER NOT NULL DEFAULT 0; UPDATE album SET final = upload'); // from before you finalized albums. One with a film waits for that, unless you chose it to upload
   if (!db.prepare("SELECT 1 FROM pragma_table_info('asked') WHERE name = 'album'").get()) db.exec('ALTER TABLE asked ADD COLUMN album INTEGER NOT NULL DEFAULT 0'); // from before Claude could look at one album again
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('asked') WHERE name = 'file'").get()) db.exec("ALTER TABLE asked ADD COLUMN file TEXT NOT NULL DEFAULT ''; ALTER TABLE asked ADD COLUMN less INTEGER NOT NULL DEFAULT 0"); // from before a trip could be brought back
   if (!db.prepare("SELECT 1 FROM pragma_table_info('review') WHERE name = 'picks'").get()) db.exec("ALTER TABLE review ADD COLUMN picks TEXT NOT NULL DEFAULT '{}'"); // from before an idea could be answered with another photo
   if (!db.prepare("SELECT 1 FROM pragma_table_info('photo') WHERE name = 'lens'").get()) db.exec('ALTER TABLE photo ADD COLUMN lens TEXT'); // from before posts listed the lenses. Read from the originals when a post is drafted
   db.exec('DROP TABLE IF EXISTS album_removed'); // from before albums started empty; it would block putting an album back

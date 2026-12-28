@@ -6,6 +6,7 @@ What every step does, and what happens in the background. The [README](../README
 - [Where everything is](#where-everything-is)
 - [The steps of a trip](#the-steps-of-a-trip)
 - [Ask Claude](#ask-claude)
+- [Backups](#backups)
 - [Resetting a trip](#resetting-a-trip)
 - [Film previews in Lightroom](#film-previews-in-lightroom)
 - [Updating itself](#updating-itself)
@@ -49,6 +50,7 @@ Pictures/Throughline
   Lisbon
     Originals             your photos
     Albums                a folder for each album you copy
+    Backups               everything you decided, as text
   Album film previews     Lightroom's catalog for the previews
 ```
 
@@ -210,7 +212,7 @@ If you save edits in one of those `.xmp` files yourself, a new copy never replac
 
 **Changes.** If two albums look too alike, "Change film" shows that album in the other films you considered, and brings you back when you have picked one. Its photos, crops and order stay as they are. "Change photos" does the same for the photos: you see them in the album's film, cut some, bring others in or put them in a new order, and go back. A photo you add gets the film by itself, and shows without it until then. The page says which albums changed since they were copied, and the button copies those again.
 
-**Clean up?** This is at the bottom of the page, and there's no rush. Once your albums are in Lightroom, it moves the trip's originals to the Bin, where you can still put them back. It needs you to have them somewhere else, such as Photos. "See what goes" shows the list first, and nothing moves until you tick that they are safe and press the button below it. It checks that every finalized album was copied, and leaves any file it didn't read.
+**Clean up?** This is at the bottom of the page, and there's no rush. Once your albums are in Lightroom, it moves the trip's originals to the Bin, where you can still put them back. It needs you to have them somewhere else, such as Photos. "See what goes" shows the list first, and nothing moves until you tick that they are safe and press the button below it. It checks that every finalized album was copied, saves a [backup](#backups), and leaves any file it didn't read.
 
 Your marks, themes, notes and film previews stay, with a 1620 pixel picture of every photo, so new trips go on learning from this one.
 
@@ -222,13 +224,35 @@ Every question goes with a fresh summary of the trip: your themes and albums, ho
 
 It answers while other work goes on, usually in 5 to 20 seconds, and uses your Claude plan. The conversation is kept with the trip, and resetting the trip clears it.
 
+## Backups
+
+"Want a backup?" at the bottom of the last page saves everything decided about a trip in one text file. With that file and the photos, the trip comes back as it was, also when the rest of the tool's data is gone. Clean up and Reset save one first.
+
+The files are in `Throughline/<trip>/Backups`, with the date and time in the name. Each save is a new file, unless nothing changed. Keep a copy somewhere other than this Mac if you want it to survive the Mac.
+
+A backup is a JSON file you can read. Under each photo's name are its mark, its notes and its place among the lookalikes. After that come the places, the themes with their albums (photos in order, crops, shape, films, the text for the post), the chat, Claude's last look and the steps you can undo. Films are there by name only, never with their settings, so to see them again you need the same film pack in Lightroom. There are no pictures in it and no coordinates, but it does hold the names of places and your chat.
+
+**Is it complete?** Each time, before the tool saves the file, it makes the trip again from that text alone and compares every stored value. One difference and it saves nothing and says what is wrong. The same happens when a later version of the tool stores something the backup doesn't know about.
+
+**Bringing a trip back.** Put the photos in a folder, start a new trip and choose that folder. When a backup fits, the page offers it: "Bring it back". If the backup is somewhere else, choose the file yourself. Photos are found by file name. The time they were taken is checked too, so another photo with the same name isn't mistaken for the right one. If some are missing the page says so, and goes on without them only when you agree. The new trip is compared with the backup before anything is kept: if they differ, nothing is.
+
+These are not in the file, because the tool can make them again:
+
+- Small copies of the photos, and their coordinates, are read from the photos.
+- Film previews are made again by Lightroom: the shortlisted films of an album by themselves, and the rest when you open Compare films.
+- Work that was running or waiting isn't started again.
+- Claude's raw replies aren't kept. What came of them is, so nothing is asked twice, except when you search again with something changed.
+- How the pages were set in your browser, such as photo size and sorting, stays with the browser.
+
+If there are other trips already, the trip may get other numbers, and its undo steps don't come along. A photo that is in another trip can't be in this one too, so then the tool refuses.
+
 ## Resetting a trip
 
 To start a trip again, press "Reset this trip" under its name in the panel. It shows what goes before anything happens. Then it stops whatever runs or waits for that trip, and clears its marks, themes, albums, notes, pictures and chat.
 
 Your originals and your other trips are left alone, and folders of copied albums stay unless you tick a box. The first page then has the folder and name filled in, so reading the photos again is one press.
 
-A copy of what was cleared goes to the Bin. There is no Undo button, but the trip can be put back from that copy by hand.
+A copy of what was cleared goes to the Bin. There is no Undo button, but a [backup](#backups) is saved first, and the first page offers to bring the trip back from it.
 
 ## Film previews in Lightroom
 
@@ -294,6 +318,8 @@ Each command shows its plan and changes nothing until you add `--go`. If one sto
 | `npm run albums -- export --go` | Makes a folder per album in `~/Pictures/Throughline/<trip>/Albums`. Add `--album <name>` for only one. |
 | `npm run albums -- finish --go --sure` | Moves the trip's originals to the Bin. |
 | `npm run albums -- reset --trip <name> --go` | Forgets a trip, so you can start it again. The originals stay. Stop anything running for it first: only the page does that for you. |
+| `npm run albums -- backup --trip <name> --go` | Saves everything decided about a trip in one text file. |
+| `npm run albums -- restore <file> <folder> --go` | Makes a trip again from its backup and a folder with its photos. Add `--without` to go on when photos are missing. |
 | `npm run albums -- tidy --go` | Clears what a stopped job left in the previews catalog. The pages do this by themselves. |
 | `npm run albums -- status` | Says where each trip is and what to do next. |
 

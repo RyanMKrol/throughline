@@ -2,6 +2,7 @@ import { constants, existsSync } from 'node:fs';
 import { copyFile, link, mkdir, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, sep } from 'node:path';
 import Database from 'better-sqlite3';
+import { backupsOf, backupStage, decided } from './backup.ts';
 import { config, paths } from './config.ts';
 import { getRun, stagesDone, usedId, type Db, type Run } from './db.ts';
 import { copies, homeOf, safe } from './export.ts';
@@ -52,7 +53,7 @@ export async function planReset(db: Db, run: Run): Promise<Plan & { albums: stri
       ...(shared.length ? [`${n(shared.length, 'photo')} of this trip ${shared.length === 1 ? 'is' : 'are'} also in ${others.join(', ') || 'another trip'}, and ${shared.length === 1 ? 'stays' : 'stay'} there with ${shared.length === 1 ? 'its mark' : 'their marks'}.`] : []),
       'New trips no longer learn from the marks, verdicts and notes you gave here.',
       "Claude's saved answers are kept and used again where they still fit, which saves some of your plan's allowance.",
-      'There is no Undo for this. A copy of what is cleared goes to the Bin first, so it can still be put back by hand until you empty that.',
+      `There is no Undo for this.${decided(db, run.id) ? ` A backup is saved in ${backupsOf(run)} first. It is offered when you start a trip with these photos again, and brings everything back.` : ''} A copy of what is cleared goes to the Bin too.`,
     ],
   };
 }
@@ -60,6 +61,8 @@ export async function planReset(db: Db, run: Run): Promise<Plan & { albums: stri
 /** Forgets a trip, so it can start again. The originals are never touched. Until the last step but one nothing is lost, so a stop before that leaves the trip whole. */
 export async function resetTrip(db: Db, log: Log, runId: number, albumsToo: boolean, lr: Lightroom = classic): Promise<void> {
   const run = getRun(db, String(runId)), p = await log.stage('check', () => planReset(db, run)), mine = belongings(db, run), all = await pictures(mine.photos);
+  // The whole database is copied next, so a backup that can't be made is no reason to keep a trip you want gone.
+  if (decided(db, run.id)) await backupStage(db, log, run).catch((e: Error) => log.event('no-backup', { why: e.message }));
   const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '.'), folder = join(resets(), `Throughline reset, ${safe(run.name)}, ${stamp} UTC`);
   await log.stage('keep a copy', async (progress) => {
     await rm(dirname(folder), { recursive: true, force: true }); await mkdir(folder, { recursive: true }); // what a stopped one left

@@ -1,6 +1,6 @@
 import { createReadStream, existsSync, readFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import sharp from 'sharp';
 import { config, paths } from './config.ts';
 import { getRun, runShots, stagesDone, type Db, type Run } from './db.ts';
@@ -14,6 +14,7 @@ import { copies, homeOf } from './export.ts';
 import { Chat } from './chat.ts';
 import { Posts } from './post.ts';
 import { Claude } from './claude.ts';
+import { backupFor, backupsOf, planRestore, saveBackup } from './backup.ts';
 import { AskedQueue, WAITS, type Waits } from './asked.ts';
 import { Early } from './early.ts';
 import { planFinish } from './finish.ts';
@@ -82,7 +83,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
     if (['finish', 'reset'].includes(job.step) && job.state === 'done') tidier.owe();
     if (['prepare', 'finish', 'reset'].includes(job.step) && leaving === null) { preparer.hold = null; background(); }
     // As soon as a trip's photos are read, Lightroom starts on them in the background.
-    if (job.step === 'prepare' && job.state === 'done') { const run = getRun(db, job.trip === null ? job.name : String(job.trip)); if (isSetUp()) preparer.set(run.id, true); }
+    if (job.step === 'prepare' && job.state === 'done') { const run = getRun(db, job.trip === null ? job.name : String(job.trip)); if (isSetUp() && !job.file) preparer.set(run.id, true); } // one that was brought back has its own say in that
     if (job.step === 'gather') retitled(), background(); // there may be photos to stand in now
     asked.ended(job); if (job.step === 'review') background(); // it may wait for photos in a film now, or have ideas to show in one
     wake(); over(jobs);
@@ -128,12 +129,14 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       seen.change = Date.now();
       const b = await readJson(req), what = url.pathname.slice(5);
       if (what === 'login') { if (process.platform !== 'darwin') throw new Refused('This only works on a Mac.'); await setStartAtLogin(b.on === true); log.event('change', { what, on: b.on === true }); return send(200, { atLogin: startsAtLogin() }); }
-      if (what === 'choose') return send(200, { folder: await chooseFolder() });
+      if (what === 'choose') return send(200, { folder: await chooseFolder(b.backup === true) });
       if (what === 'stop') { if (!b.films) jobs.stop(); else { const now = lightroom.busy ? lightroom.current : null, mine = b.all === true ? queue.list() : []; for (const a of [...(now?.step === 'films' ? [now] : []), ...mine.filter((q) => !q.problem)]) early.leave(a.album!, a.kind ?? 'three'); if (now?.early) lightroom.stop(); else queue.stop(b.all === true); } return send(200, { ok: true }); }
       if (what === 'folder') {
         const typed = String(b.folder ?? ''); if (!typed.trim()) throw new Refused('Choose a folder first.');
         const p = await planPrepare(typed), same = db.prepare('SELECT id, name FROM run WHERE folder = ?').get(p.folder);
-        return send(200, { ...p, same: same ?? null });
+        // A trip that was here before comes back with everything, if its backup is found. One the person points at goes first.
+        const file = b.file ? String(b.file) : same ? null : await backupFor(p.folder).catch(() => null), back = file ? await planRestore(db, file, p.folder, String(b.name ?? '')) : null;
+        return send(200, { ...p, same: same ?? null, backup: back });
       }
       if (what === 'trip-folder') { // a folder for a new trip's photos, opened in Finder so you can drop them in
         const folder = await makePlace(String(b.name ?? '').slice(0, 80)); log.event('change', { what });
@@ -145,7 +148,8 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         if (!name) throw new Refused('Give the trip a name.');
         // Preparing under a name that exists would replace that trip's photos.
         if (db.prepare('SELECT 1 FROM run WHERE name = ? COLLATE NOCASE').get(name)) throw new Refused(`You already have a trip called ${name}. Choose another name.`);
-        await asked.ask('prepare', null, name, folderPath(String(b.folder ?? '')));
+        if (b.file) { const p = await planRestore(db, String(b.file), String(b.folder ?? ''), name); if (p.problem) throw new Refused(p.problem); if (p.missing && b.less !== true) throw new Refused('Some photos of this trip are missing. Say that it may go on without them.'); }
+        await asked.ask('prepare', null, name, folderPath(String(b.folder ?? '')), 0, b.file ? { file: folderPath(String(b.file)), less: b.less === true } : undefined);
         return send(200, { job: jobs.current, ...films() });
       }
       if (what === 'asked') { if (b.remove) asked.remove(Number(b.remove)); else await asked.go(Number(b.start)); return send(200, { job: jobs.current, ...films(Number(b.trip) || undefined) }); }
@@ -155,6 +159,8 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         if (b.do === 'ask') chat.ask(run, b.text, b.spot); else if (b.do === 'again') chat.again(run); else if (b.do === 'stop') await chat.stop(run.id); else if (b.do === 'clear') await chat.clear(run.id); else if (b.do === 'restore') chat.restore(run.id); else throw new Refused('Unknown action.');
         log.event('change', { what, do: b.do }); return send(200, chat.state(run.id)); // the words stay out of the log
       }
+      if (what === 'backup') { const s = await saveBackup(db, run); log.event('change', { what, ...s }); return send(200, { ...s, dir: dirname(s.file) }); }
+      if (what === 'open' && b.backups) { if (!existsSync(backupsOf(run))) throw new Refused('No backup has been saved yet.'); await finder.open(backupsOf(run)); return send(200, { ok: true }); }
       if (what === 'open') { // an album's folder in Finder, or the one they are all in. The page never says which path
         if (b.lightroom) { await finder.lightroom(); return send(200, { ok: true }); }
         const album = b.album ? albumOf(run.id, Number(b.album)) : null, at = [...(await copies(db, run, homeOf(run))).entries()], dir = album ? at.find(([id, c]) => id === album.id && c.state !== 'none')?.[1].dir : at.some(([, c]) => c.state !== 'none') ? homeOf(run) : undefined;

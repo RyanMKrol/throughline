@@ -15,7 +15,7 @@ import { lies, onSensor, sidecar, type Light } from './sidecar.ts';
 import type { Detail } from './stages/suggest.ts';
 
 /** A trip's own folder: the one its originals are in when that is in the Throughline folder, whatever you called the trip. */
-const tripFolder = (run: Run) => join(config.folder, run.folder.startsWith(config.folder + sep) ? run.folder.slice(config.folder.length + 1).split(sep)[0] : safe(run.name));
+export const tripFolder = (run: Run) => join(config.folder, run.folder.startsWith(config.folder + sep) ? run.folder.slice(config.folder.length + 1).split(sep)[0] : safe(run.name));
 /** Where a trip's albums go by default. Copies made before there was a Throughline folder are carried on with where they are, until you move them. */
 export function exportHome(run: Run): string {
   const now = join(tripFolder(run), 'Albums'), old = join(config.oldAlbums, safe(run.name));
