@@ -60,9 +60,9 @@ Claude looks for links in colour, light, shape, subject and place.
 
 You can also write a theme of your own, which it never rewrites or scores. Claude gives it a short title while it looks for the photos, and you can rename it at any time without losing anything. Or you can give it a direction to look in.
 
-On a new trip your ideas come first: Claude's themes stay hidden until you have written three rough ones of your own. The third one shows them all, and opens Themes even if Claude is still looking. You can shortlist your own and start on their albums, and Claude's join them when they are ready. Then you see where the two of you met, and what only one of you saw.
+On a new trip your ideas come first: Claude's themes stay hidden until you have written three rough ones of your own. The third one shows them all, and opens Themes even if Claude is still looking. You can shortlist your own and start on their albums, and Claude's join them when they are ready. Each theme says whose it is and where the two of you met, and "Great minds?" under "All at once" shows it side by side.
 
-Remove the themes you don't like, and they move to a folded list at the bottom of the page. Claude won't suggest those again, and you can bring any of them back.
+Leave the themes you don't like, and they move to a folded list at the bottom of "All at once". Claude won't suggest those again, and you can bring any of them back.
 
 ### 4. Tests the themes it suggests
 
@@ -70,7 +70,9 @@ A second Claude sees the photos shuffled, with no title, and says what connects 
 
 ### 5. Lets you shortlist themes
 
-Go through the themes and press Shortlist on the ones you want as albums, or Remove on the ones you don't like. You stay on the page, and Claude already looks for photos in the background.
+Themes come one at a time, with their photos thrown on the table. Shortlist the ones you want as albums and leave the rest: press a button, drag the photos to the right or the left, or use the arrow keys. What you shortlist lies in the tray along the bottom, and Claude already looks for its photos in the background. Undo beside the buttons brings back the last one.
+
+"All at once" shows every theme as a small pile, with your shortlist on top. "Got an idea?" opens a card for a theme of your own, or a direction for Claude. A pile in the tray opens its album once you have chosen photos for it. Before that, pressing it puts the theme back with the others.
 
 When you press "Done, go to the albums", you go through the albums one by one. You can come back and shortlist more at any time.
 

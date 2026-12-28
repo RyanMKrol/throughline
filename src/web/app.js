@@ -85,7 +85,7 @@ async function measure(shots) {
 }
 const groundOfTheme = (p) => { const look = p.album?.film && S.looks.find((l) => lookName(l) === p.album.film); return look ? groundOf(look.grp) : `var(--ground-${groundOfPhotos(p.id, p.examples.length ? p.examples : p.members)})`; };
 function setTable() {
-  const { page, id } = where(), p = page !== 'trips' && (ALBUM[page] || page === 'review') && S.picker.proposals.find((x) => x.id === id && x.album), one = page === 'whole' && !wholeSide && S.looks.find((l) => l.id === wholeFilm);
+  const { page, id } = where(), p = page === 'themes' ? S.picker.proposals.find((x) => x.id === themeNow) : page !== 'trips' && (ALBUM[page] || page === 'review') && S.picker.proposals.find((x) => x.id === id && x.album), one = page === 'whole' && !wholeSide && S.looks.find((l) => l.id === wholeFilm);
   document.body.style.setProperty('--table', one ? groundOf(one.grp) : p ? groundOfTheme(p) : `var(--ground-${HOUSE})`);
 }
 
@@ -101,7 +101,7 @@ function fly(from, to, src) {
 /** A print you left goes off the table by itself, to the left, or up for a maybe. What comes next is there at once, so nothing waits for it. */
 function slideOff(node, up) {
   if (!node || still()) return; const r = node.getBoundingClientRect(), g = node.cloneNode(true); g.querySelectorAll('.stamp').forEach((x) => x.remove());
-  g.className = 'snap off-table'; g.setAttribute('aria-hidden', 'true'); Object.assign(g.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px` }); g.style.removeProperty('--x'); g.style.removeProperty('--y'); g.style.removeProperty('--turn'); document.body.append(g);
+  g.className = `${node.className} off-table`; g.classList.remove('deal', 'loose', 'held'); g.setAttribute('aria-hidden', 'true'); Object.assign(g.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` }); g.style.removeProperty('--x'); g.style.removeProperty('--y'); g.style.removeProperty('--turn'); document.body.append(g);
   g.animate([{ transform: 'none', opacity: 1 }, { transform: up ? 'translateY(-420px) rotate(4deg)' : 'translateX(-620px) rotate(-16deg)', opacity: 0 }], { duration: 300, easing: 'ease-in' }).finished.finally(() => g.remove());
 }
 const stamps = (yes, no, up) => [h('span', { className: 'stamp yes', 'aria-hidden': 'true' }, yes), h('span', { className: 'stamp no', 'aria-hidden': 'true' }, no), up && h('span', { className: 'stamp up', 'aria-hidden': 'true' }, up)];
@@ -125,6 +125,8 @@ const asks_ = (title, say, ...corner) => h('header', { className: 'question' }, 
 /** The tray along the bottom: what it holds in words, the things themselves, and the way on. */
 function trayOf(say, items, ...ways) { $('bar').hidden = false; $('bar').replaceChildren(...[h('strong', { className: 'say' }, say), items, h('div', { className: 'row' }, ways)].filter(Boolean)); }
 
+// Pages that fill the window leave room for the tray, however many rows it needs.
+new ResizeObserver(([e]) => { const tall = e.target.offsetHeight; if (tall) document.documentElement.style.setProperty('--bar', `${tall}px`); }).observe(document.querySelector('#bar'));
 let toastTimer;
 function toast(text, undo) {
   ([$('jobs'), $('naming'), $('post')].find((d) => d.open) ?? document.body).append($('toast')); // over all jobs, or a title or post being typed, when those are open
@@ -588,25 +590,84 @@ addEventListener('keydown', (e) => {
 
 // ---- themes ----
 const KIND = { colour: 'Colour', light: 'Light', shape: 'Shape', subject: 'Subject', place: 'One place' };
+let themeBack = null;    // how to take back the last answer there: { trip, rev, go }
+let themeNow = null;     // the theme on the table, where they come one at a time
+let lastTheme = null;    // and the one its prints were last thrown for
+let writing = false;     // the card for an idea of your own is out
+/** One theme at a time, or all of them as small piles. */
 function themes() {
   if (!themesOpen()) return location.replace(link('ideas'));
   const all = S.picker.proposals.filter((p) => !p.cleared), no = S.picker.proposals.filter((p) => p.cleared), left = all.filter((p) => !p.album);
-  const own = left.filter((p) => p.own), asked = left.filter((p) => p.axis === 'asked'), claudes = left.filter((p) => !p.own && p.axis !== 'asked'), passed = claudes.filter((p) => p.passed), failed = claudes.filter((p) => !p.passed);
-  show(h('h1', {}, 'Which themes make the cut?'), h('p', { className: 'quiet' }, 'Shortlist the ones you love. Remove the rest.'), yourList(), compared(), ideaBox(true),
-    own.length > 0 && [h('h1', { className: 'later' }, 'From you'), own.map(ownCard)],
-    (asked.length > 0 || S.directions.some((d) => !d.found)) && [h('h1', { className: 'later' }, 'You asked for these'), S.directions.filter((d) => !d.found).map(directionLine), asked.map(card)],
-    h('h1', { className: 'later' }, 'From Claude'), !ready() ? theirs(0) : [h('p', { className: 'quiet hint' }, 'A few examples of each. Shortlist one and Claude finds the rest. Press a photo to see all of it.'),
-    passed.length ? passed.map(card) : h('p', { className: 'quiet' }, claudes.length || no.length ? 'None left here.' : 'Nothing here.')],
-    failed.length > 0 && h('details', { className: 'section', open: reveal, ontoggle: (e) => { reveal = e.target.open; } }, h('summary', {}, `Long shots (${failed.length})`), h('p', { className: 'quiet' }, 'The link was hard to see, or the photos were too alike. You might disagree.'), failed.map(card)),
-    removed(no),
-    ready() && [h('details', { className: 'section' }, h('summary', {}, `Good photos without an album (${S.picker.leftovers.length})`), h('p', { className: 'quiet' }, 'You like these, or probably would.'), h('div', { className: 'grid' }, S.picker.leftovers.map((s) => photo(s, S.picker.leftovers)))),
-    h('section', { className: 'section' }, h('h2', {}, 'Want a fresh batch?'), h('p', { className: 'quiet' }, "Claude's themes above are replaced, using your latest marks and notes. The ones you shortlisted, asked for or commented on stay."), runner('suggest', 'Get new themes', { look: '', wait: S.costs.problem, note: cost('100 to 150') }))]);
+  const own = left.filter((p) => p.own), asked = left.filter((p) => p.axis === 'asked'), claudes = left.filter((p) => !p.own && p.axis !== 'asked'), passed = claudes.filter((p) => p.passed), failed = claudes.filter((p) => !p.passed), waits = S.directions.filter((d) => !d.found), deck = [...own, ...asked, ...passed];
+  const corner = [!S.done.finish && h('button', { id: 'gotidea', 'aria-expanded': String(writing || !!idea), onclick: () => { writing = !(writing || idea); idea = ''; draw(); if (writing) $('idea')?.focus({ preventScroll: true }); } }, writing || idea ? 'Never mind' : 'Got an idea?'), oneOrAll('themes')], one = !allAtOnce('themes'), top = asks_('Which themes make the cut?', one && deck.length ? `${count(deck.length, 'theme')} left to see${ready() ? '' : ". Claude's join them soon"}` : 'Shortlist the ones you love. Remove the rest.', ...corner);
+  const batch = () => h('section', { className: 'section' }, h('h2', {}, 'Want a fresh batch?'), h('p', { className: 'quiet' }, "Claude's themes above are replaced, using your latest marks and notes. The ones you shortlisted, asked for or commented on stay."), runner('suggest', 'Get new themes', { look: '', wait: S.costs.problem, note: cost('100 to 150') }));
+  if (one) {
+    themeNow = writing || idea ? null : deck.find((p) => p.id === themeNow) ? themeNow : deck[0]?.id ?? null; setTable(); const p = deck.find((x) => x.id === themeNow), n = albumsNow().length;
+    if (p) show(top, oneTheme(p));
+    else if (writing || idea) show(top, h('section', { className: 'scene idea' }, h('div', { className: 'snap note big-note' }, ideaBox())));
+    else { lastTheme = null; show(top, h('section', { className: 'bravo' }, n > 0 && fanOf(albumsNow().map((x) => x.album.shots[0] ?? x.examples[0] ?? x.members[0]).filter(Boolean)), h('h2', {}, n ? `${count(n, 'album')} in the making` : ready() ? 'Nothing caught your eye?' : 'More on the way'), h('p', {}, n ? 'Now fill them, one by one.' : ready() ? 'Bring some back under "All at once", or write your own.' : 'Your own are all sorted.'), takeBack()), waits.map(directionLine), !ready() ? theirs(0) : batch()); }
+  } else { themeNow = null; const group = (title, list, make = heap) => list.length > 0 && [h('h2', { className: 'later' }, title), h('div', { className: 'heaps' }, list.map(make))];
+    show(top, (writing || idea) && h('div', { className: 'snap note big-note' }, ideaBox()), yourList(), group('From you', own), (asked.length > 0 || waits.length > 0) && [h('h2', { className: 'later' }, 'You asked for these'), waits.map(directionLine), h('div', { className: 'heaps' }, asked.map(heap))],
+      ready() ? group('From Claude', passed) || h('p', { className: 'quiet later' }, "None of Claude's left here.") : [h('h2', { className: 'later' }, 'From Claude'), theirs(0)],
+      failed.length > 0 && h('details', { className: 'section', open: reveal, ontoggle: (e) => { reveal = e.target.open; } }, h('summary', {}, `Long shots (${failed.length})`), h('p', { className: 'quiet' }, 'The link was hard to see, or the photos were too alike. You might disagree.'), h('div', { className: 'heaps' }, failed.map(heap))),
+      removed(no), compared(),
+      ready() && [h('details', { className: 'section' }, h('summary', {}, `Good photos without an album (${S.picker.leftovers.length})`), h('p', { className: 'quiet' }, 'You like these, or probably would.'), h('div', { className: 'contact' }, S.picker.leftovers.map((s) => shaped(photo(s, S.picker.leftovers), null, s)))), batch()]); }
   if (S.done.finish) return;
-  const n = albumsNow().length, open = left.filter((p) => p.passed || p.own || p.axis === 'asked').length;
-  foot(n ? `${count(n, 'theme')} shortlisted${open ? `, ${open} to go` : ''}` : 'Nothing shortlisted yet', h('button', { className: 'main', id: 'toalbums', disabled: !n, onclick: toAlbums }, S.shortlisted ? 'Go to the albums' : 'Done, go to the albums'));
+  const picked = albumsNow(), open = left.filter((p) => p.passed || p.own || p.axis === 'asked').length;
+  trayOf(picked.length ? `${count(picked.length, 'theme')} shortlisted${open && !one ? `, ${open} to go` : ''}` : 'Nothing shortlisted yet', picked.length > 0 && h('div', { className: 'tray piles', 'data-keep': 'themes' }, picked.map(trayPile)), h('button', { className: `${one && themeNow ? '' : 'main'}`, id: 'toalbums', disabled: !picked.length, onclick: toAlbums }, S.shortlisted ? 'Go to the albums' : 'Done, go to the albums'));
 }
-/** The themes you want as albums, out of the list below but always in sight above it. */
-const yourList = () => { const list = albumsNow(); return list.length > 0 && h('section', { className: 'later', 'aria-labelledby': 'listed' }, h('h2', { id: 'listed' }, `Your shortlist (${list.length})`), h('ul', { className: 'listed' }, list.map((p) => { const cover = p.album.shots[0] ?? p.examples[0] ?? p.members[0]; return h('li', { id: `a${p.id}` }, cover ? img(cover, 360, '') : h('span', { className: 'nocover' }), h('div', {}, h('strong', {}, p.title), p.album.shots.length > 0 && h('span', { className: 'small quiet' }, `${count(p.album.shots.length, 'photo')} chosen`), renameButton(p)), !S.done.finish && h('button', { className: 'small', 'aria-label': `Take ${p.title} off the shortlist`, onclick: () => unpick(p) }, 'Take off')); }))); };
+/** A shortlisted theme in the tray. Pressing it puts it back, or opens the album once it holds photos, so none are lost by a slip. */
+function trayPile(p) {
+  const n = p.album.shots.length, two = [p.album.shots[1] ?? p.examples[1] ?? p.members[1], p.album.shots[0] ?? p.examples[0] ?? p.members[0]].filter(Boolean), say = `${p.title}. ${n ? `Open it, with ${count(n, 'photo')} chosen` : 'Press to put it back'}`;
+  return h('button', { className: 'ph trayPile', 'data-theme': p.id, title: say, 'aria-label': say, onclick: () => (n ? (location.hash = albumLink(p)) : unpick(p)) }, two.map((s) => img(s, 360, '')), !two.length && h('span', { className: 'nocover' }));
+}
+/** A few photos side by side like a hand of cards. */
+const fanOf = (shots) => { const few = shots.slice(0, 7), mid = (few.length - 1) / 2; return h('div', { className: 'hand', 'aria-hidden': 'true', style: `--many: ${few.length}` }, few.map((s, i) => snap(s, 900, { cls: 'deal', style: `--turn: ${(i - mid) * 5}deg; --y: ${(i - mid) ** 2 * 5}px; --wait: ${i * 50}ms` }))); };
+/** Whose idea a theme is, and where the two of you met. */
+function whose(p) {
+  if (p.detail.asked) return `You asked for: ${p.detail.asked}`;
+  const by = (id) => S.picker.proposals.find((x) => x.id === id)?.title;
+  if (p.own) { const c = S.compare.find((x) => x.own === p.id); return c?.close.length ? 'Yours, and Claude saw it too' : 'Yours'; }
+  const c = S.compare.find((x) => x.close.some((y) => y.id === p.id)); return c ? `Claude's, close to your ${by(c.own)}` : "Claude's";
+}
+const sentence = (s) => (!s?.trim() ? '' : /[.!?]$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
+/** What a theme is about, in a line or two under its name. */
+const aboutTheme = (p) => (p.own ? !sameWords(p) && h('p', { className: 'facts' }, p.detail.same) : h('p', { className: 'facts' }, sentence(p.detail.same), ' ', h('span', { className: 'quiet' }, sentence(p.detail.different))));
+const detailsButton = (p) => !p.own && h('button', { className: 'plain small', 'aria-expanded': String(openThemes.has(p.id)), onclick: () => { openThemes.has(p.id) ? openThemes.delete(p.id) : openThemes.add(p.id); draw(); } }, openThemes.has(p.id) ? 'Close' : 'Details');
+/** Says what you did with a theme, and how to take it back: beside the buttons where they come one at a time, because a message would cover those. */
+const themeSaid = (say, go) => { themeBack = { trip: S.trip.id, rev: S.rev, go }; if (allAtOnce('themes')) toast(say, go); else { $('toast').replaceChildren(); draw(); } };
+const takeBack = () => themeBack?.trip === S.trip.id && themeBack.rev === S.rev && h('button', { className: 'plain', onclick: () => { const { go } = themeBack; themeBack = null; go(); } }, 'Undo');
+/** Prints with nothing on them yet, for a theme that has no photos. */
+const unmade = () => [0, 1, 2].map((i) => h('div', { className: 'snap unmade', style: `--r: .8; --turn: ${(i - 1) * 6}deg` }, h('i')));
+/** A theme on the table: its photos thrown down, its name, and one question. Drag it, press a button, or use the arrow keys. */
+function oneTheme(p) {
+  const photos = p.own ? p.examples : p.members, few = photos.slice(0, 6), half = few.length > 3 ? Math.ceil(few.length / 2) : few.length, lines = [few.slice(0, half), few.slice(half)].filter((x) => x.length), dealt = lastTheme !== p.id; lastTheme = p.id;
+  const finding = p.own && !p.gathered, busy = finding && (waitsHere('gather') || running() && job.step === 'gather' && job.trip === S.trip.id), open = openThemes.has(p.id);
+  const thrown = few.length > 0 && h('div', { className: 'thrown', style: `--sum: ${Math.max(...lines.map((x) => x.reduce((n, s) => n + info(s).ratio, 0)))}; --many: ${half}; --rows: ${lines.length}` }, lines.map((x, k) => h('div', {}, x.map((s, j, _, n = k * half + j) => snap(s, 900, { cls: dealt ? 'deal' : '', style: `--turn: ${rnd(s) * 11 - 5.5}deg; --y: ${rnd(s + 7) * 26 - 13}px; --wait: ${n * 50}ms` })))));
+  const box = h('article', { className: 'album theme', id: `a${p.id}` }, open ? h('div', { className: 'found' }, checks(p), opinion(p)) : [stamps('Yes!', 'Nope'), thrown || h('div', { className: 'thrown', style: '--sum: 2.4; --many: 3; --rows: 1', 'aria-hidden': 'true' }, h('div', {}, unmade()))],
+    h('div', { className: 'called' }, h('span', { className: 'whose' }, h('i', { className: p.own ? 'you' : 'claude', 'aria-hidden': 'true' }), whose(p)), h('div', { className: 'titled' }, h('h2', {}, p.title), renameButton(p)), aboutTheme(p),
+      p.own && p.gathered && !p.examples.length && h('p', { className: 'small quiet' }, 'No close fits. You can still look through all of them.'), finding && looking_('gather', 'Find the photos', themeOf(job) === p.title, false), h('div', { className: 'row' }, photos.length > 0 && h('button', { className: 'plain small', onclick: () => view(photos, 0) }, `See all ${photos.length} photos`), detailsButton(p))),
+    h('div', { className: 'row answers' }, removeButton(p, 'Leave it'), (!finding || busy) && h('button', { className: 'main', 'data-list': p.id, 'aria-label': `Shortlist ${p.title}`, onclick: () => keepTheme(p) }, 'Shortlist'), takeBack()));
+  return open ? box : pickUp(box, { yes: () => keepTheme(p), no: () => box.querySelector('[data-remove]').click() });
+}
+/** Puts the theme on the table on the shortlist: its first photo goes to the tray, and the next theme is thrown down. */
+async function keepTheme(p) {
+  const pic = document.querySelector('.theme .snap img'), from = pic?.getBoundingClientRect(), what = pic?.src;
+  if (await shortlist(p)) fly(from, document.querySelector(`#bar [data-theme="${p.id}"] img:last-of-type`), what); else draw();
+}
+addEventListener('keydown', (e) => {
+  const c = { ArrowRight: 'list', ArrowLeft: 'remove' }[e.key]; if (!c || where().page !== 'themes' || !themeNow || e.repeat || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || e.target.closest?.('#side, #chat')) return;
+  const b = document.querySelector(`.theme [data-${c}]`); if (b) { e.preventDefault(); b.click(); }
+});
+/** A theme as a small pile, for seeing all of them at once. */
+function heap(p) {
+  const photos = p.own ? p.examples : p.members, few = photos.slice(0, 3).reverse(), finding = p.own && !p.gathered, busy = finding && (waitsHere('gather') || running() && job.step === 'gather' && job.trip === S.trip.id), open = openThemes.has(p.id);
+  return h('article', { className: `album heap ${open ? 'open' : ''}`, id: `a${p.id}` }, h('button', { className: 'heapof', type: 'button', disabled: !photos.length, 'aria-label': `See the photos of ${p.title}`, onclick: () => view(photos, 0) }, few.length ? few.map((s) => h('span', {}, img(s, 360, ''))) : [0, 1, 2].map(() => h('span', {}, h('i')))),
+    h('div', { className: 'titled' }, h('h2', {}, p.title), renameButton(p)), h('p', { className: 'small quiet' }, whose(p)), aboutTheme(p), p.detail.failedWhy && h('p', { className: 'small warn' }, p.detail.failedWhy), finding && looking_('gather', 'Find the photos', themeOf(job) === p.title, false),
+    h('div', { className: 'row' }, (!finding || busy) && listButton(p, ''), removeButton(p), detailsButton(p)), open && h('div', { className: 'found' }, checks(p), opinion(p)));
+}
+/** The themes you want as albums, each circled. */
+const yourList = () => { const list = albumsNow(); return list.length > 0 && h('section', { className: 'later', 'aria-labelledby': 'listed' }, h('h2', { id: 'listed' }, `Your shortlist (${list.length})`), h('ul', { className: 'heaps listed' }, list.map((p) => { const few = [...new Set([...p.album.shots, ...p.examples, ...p.members])].slice(0, 3).reverse(); return h('li', { className: 'heap', id: `a${p.id}` }, h('a', { className: 'heapof', href: albumLink(p), 'aria-label': `Open ${p.title}` }, few.length ? few.map((s) => h('span', {}, img(s, 360, ''))) : [0, 1, 2].map(() => h('span', {}, h('i'))), loop(p.id)), h('div', { className: 'titled' }, h('strong', {}, p.title), renameButton(p)), p.album.shots.length > 0 && h('p', { className: 'small quiet' }, `${count(p.album.shots.length, 'photo')} chosen`), !S.done.finish && h('button', { className: 'plain small', 'aria-label': `Take ${p.title} off the shortlist`, onclick: () => unpick(p) }, 'Take off')); }))); };
 const searching = () => running() && job.trip === S.trip.id && job.step === 'suggest';
 /** What Claude's own search still waits for you to do: it builds on the places and learns from the marks. */
 const searchNeeds = () => setupSteps().find((s) => !s.done && s.page !== 'ideas');
@@ -653,7 +714,7 @@ const blankCard = (n, style) => h('div', { className: 'snap note blank', style }
 function compared() {
   if (!S.compare.length) return null;
   const by = new Map(S.picker.proposals.map((p) => [p.id, p])), met = new Set(S.compare.flatMap((c) => c.close.map((x) => x.id))), only = S.picker.proposals.filter((p) => !p.own && p.axis !== 'asked' && p.passed && !p.cleared && !met.has(p.id));
-  const box = h('details', { className: 'compared', open: remember(`compared-${S.trip.id}`) !== 'closed', ontoggle: () => remember(`compared-${S.trip.id}`, box.open ? 'open' : 'closed') }, h('summary', {}, h('h1', {}, 'Great minds? You and Claude')),
+  const box = h('details', { className: 'compared section', open: remember(`compared-${S.trip.id}`) === 'open', ontoggle: () => remember(`compared-${S.trip.id}`, box.open ? 'open' : 'closed') }, h('summary', {}, 'Great minds? You and Claude'),
     h('ul', {}, S.compare.map((c) => h('li', {}, h('strong', {}, by.get(c.own).title), h('p', { className: 'quiet' }, !c.looked ? 'Claude is still finding photos for this one.' : c.close.length ? ['Claude saw something close: ', c.close.slice(0, 3).map((x, i) => [i ? ', ' : '', h('a', { href: `#a${x.id}`, onclick: (e) => { e.preventDefault(); const card = document.getElementById(`a${x.id}`); card ? (card.closest('details:not([open])')?.setAttribute('open', ''), card.scrollIntoView({ behavior: 'instant' })) : by.get(x.id).album && (location.hash = albumLink(by.get(x.id))); } }, by.get(x.id).title), ` (${x.shared} of its ${x.of} examples fit yours)`]), '.'] : 'Only you saw this.')))),
     only.length > 0 && [h('strong', {}, 'Only Claude saw'), h('ul', { className: 'only' }, only.map((p) => h('li', {}, p.title)))]);
   return box;
@@ -662,13 +723,13 @@ function compared() {
 const ideaText = (placeholder, more) => { const box = h('textarea', { id: 'idea', value: idea, maxLength: 500, placeholder, ...more, oninput: () => { idea = box.value; },
   onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendIdea('theme'); } } }); return box; };
 async function sendIdea(what) {
-  const was = S.gate.hidden, s = await post(what, { text: $('idea').value }); if (!s) return; idea = ''; S = s; job = s.job; queue = s.queue; follow(); draw();
+  const was = S.gate.hidden, s = await post(what, { text: $('idea').value }); if (!s) return; idea = ''; writing = false; S = s; job = s.job; queue = s.queue; follow(); draw();
   if (was && !S.gate.hidden) return toast(`That's ${S.gate.need}. Here are Claude's themes too.`); const q = waitsHere(what === 'theme' ? 'gather' : 'steer'); toast(q ? `Added. ${waitingWords(q)}` : 'Added. Claude is looking now.');
 }
 /** Where you say what you are after. */
-function ideaBox(under) {
+function ideaBox() {
   const box = ideaText(S.gate.hidden ? 'Something you keep noticing in these photos' : 'For example: quiet corners with nobody in them', { 'aria-labelledby': 'idea-label', rows: 2 });
-  return h('section', { className: `askbox ${under ? 'later' : ''}` }, h('h1', { id: 'idea-label' }, 'Got an idea?'),
+  return h('section', { className: 'askbox' }, h('h2', { id: 'idea-label' }, 'Got an idea?'),
     h('p', { className: 'quiet' }, 'A subject, a colour, a mood, a place.'), box,
     h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => sendIdea('theme') }, 'Find photos for this'), !S.gate.hidden && h('button', { onclick: () => sendIdea('direction') }, 'Ask Claude for themes like this')),
     h('p', { className: 'small quiet' }, !S.gate.hidden ? '"Find photos" keeps your words and gives them a short title. "Ask Claude" suggests up to three new themes.' : 'Claude keeps your words, gives them a short title and finds photos to match. You choose from them.'));
@@ -698,14 +759,9 @@ const themeOf = (j) => j?.step === 'gather' && /^find photos for (.+)$/s.exec(j.
 /** What Claude is doing about a theme you wrote or a direction you gave. */
 const looking_ = (step, words, now, also) => { const here = job?.trip === S.trip.id && job.step === step; return here && running() && now ? onIt(step === 'gather' ? 'Claude is finding its photos.' : 'Claude is looking.') : here && running() || waitsHere(step) ? h('p', { className: 'quiet' }, 'Waiting its turn.') : h('div', {}, here && failed() && ending(), h('div', { className: 'row' }, h('button', { onclick: () => start(step) }, words), also)); };
 const directionLine = (d) => h('div', { className: 'found' }, h('p', {}, h('strong', {}, d.text)), d.found === 0 ? h('p', { className: 'quiet' }, 'Nothing new for this one. Try other words, or press "Find photos for this" with these.') : looking_('steer', 'Look now', d === S.directions.find((x) => x.found === null)));
-/** A theme in your words. Its photos are the closest fits, and nothing scores the idea. */
-function ownCard(p) {
-  return h('article', { className: 'album own', id: `a${p.id}` }, h('div', { className: 'titled' }, h('h2', {}, p.title), renameButton(p)), !sameWords(p) && h('p', { className: 'facts' }, p.detail.same),
-    p.gathered ? [h('p', { className: 'small quiet' }, p.examples.length ? `${count(p.fitting, 'photo')} ${p.fitting === 1 ? 'fits' : 'fit'}. ${p.fitting > p.examples.length ? 'The closest ones:' : ''}` : 'No close fits. You can still look through all of them.'), p.examples.length > 0 && h('div', { className: 'overview' }, p.examples.map((s) => photo(s, p.examples)))] : looking_('gather', 'Find the photos', themeOf(job) === p.title, !waitsHere('gather') && !(running() && job.step === 'gather' && job.trip === S.trip.id) && removeButton(p)),
-    (p.gathered || waitsHere('gather') || running() && job.step === 'gather' && job.trip === S.trip.id) && h('div', { className: 'row' }, p.gathered && listButton(p), removeButton(p)));
-}
 /** Puts a theme on the shortlist and stays here, for the next one. */
-const listButton = (p, look = 'main') => h('button', { className: look, 'data-list': p.id, 'aria-label': `Shortlist ${p.title}`, onclick: () => decided(p, () => post('album', { action: { do: 'pick', proposal: p.id }, rev: S.rev })).then((s) => s && toast(`${p.title} is on your shortlist.`, () => album({ do: 'undo' }))) }, 'Shortlist');
+const listButton = (p, look = 'main') => h('button', { className: look, 'data-list': p.id, 'aria-label': `Shortlist ${p.title}`, onclick: () => shortlist(p) }, 'Shortlist');
+const shortlist = (p) => decided(p, () => post('album', { action: { do: 'pick', proposal: p.id }, rev: S.rev })).then((s) => { if (s) themeSaid(`${p.title} is on your shortlist.`, () => { themeNow = p.id; album({ do: 'undo' }); }); return s; });
 /** Once you decide on a theme it leaves the list. The next one takes its place on the screen, and the focus goes to that one's Remove, never to its Shortlist. */
 async function decided(p, send) {
   const list = [...document.querySelectorAll('[data-remove]')].map((b) => b.dataset.remove), at = list.indexOf(String(p.id)), next = list[at + 1], y = $(`a${p.id}`)?.getBoundingClientRect().top, s = await send();
@@ -717,28 +773,13 @@ async function decided(p, send) {
   return s;
 }
 /** Takes a theme off the list. What is typed in its note goes along, also when it isn't saved yet. */
-const removeButton = (p) => h('button', { 'data-remove': p.id, 'aria-label': `Remove ${p.title}`, onclick: (e) => verdict(p, 'no', e.target.closest('article').querySelector('textarea')?.value ?? p.note) }, 'Remove');
+const removeButton = (p, label = 'Remove') => h('button', { 'data-remove': p.id, 'aria-label': `Remove ${p.title}`, onclick: (e) => verdict(p, 'no', e.target.closest('article').querySelector('textarea')?.value ?? p.note) }, label);
 /** The themes you removed, folded away and small, so they are out of sight but never lost. */
 const removed = (ps) => ps.length > 0 && h('details', { className: 'section', open: revealNo, ontoggle: (e) => { revealNo = e.target.open; } }, h('summary', {}, `Removed (${ps.length})`), h('p', { className: 'quiet' }, "Claude won't suggest these again."),
   h('ul', { className: 'removed' }, ps.map((p) => h('li', { id: `a${p.id}` }, h('div', { className: 'thumbs' }, (p.own ? p.examples : p.members).slice(0, 3).map((s, i, few) => photo(s, few))),
     h('div', { className: 'what' }, h('strong', {}, p.title), !sameWords(p) && h('span', { className: 'small quiet' }, p.detail.same), p.note && h('span', { className: 'small quiet' }, `You wrote: ${p.note}`)),
     h('button', { 'aria-label': `Bring back ${p.title}`, onclick: () => verdict(p, '', p.note) }, 'Bring back')))));
 const albumLink = (p) => `#album/${S.trip.id}/${p.id}${backTo(p)}`;
-
-function card(p) {
-  const open = openThemes.has(p.id), post = post45(p, p.members), d = p.detail;
-  const thumb = (s, i) => h('button', { className: 'ph', onclick: () => post.go(i), 'aria-label': `Show ${info(s).name}` }, img(s, 360));
-  const line = (t) => (/[.!?]$/.test(t.trim()) ? t.trim() : `${t.trim()}.`);
-  return h('article', { className: 'album', id: `a${p.id}` },
-    h('div', { className: 'spread' }, post, h('div', { className: 'about' },
-      h('h2', {}, p.title), h('p', { className: 'small quiet' }, `${d.asked ? `You asked for: ${d.asked}` : KIND[p.axis] ?? p.axis} · ${count(p.members.length, 'example')}`),
-      h('p', { className: 'facts' }, line(d.same), ' ', h('span', { className: 'quiet' }, line(d.different))),
-      h('div', { className: 'overview' }, p.members.map(thumb)),
-      d.failedWhy && h('p', { className: 'small warn' }, d.failedWhy),
-      h('div', { className: 'row' }, listButton(p), removeButton(p),
-        h('button', { 'aria-expanded': String(open), onclick: () => { open ? openThemes.delete(p.id) : openThemes.add(p.id); draw(); } }, open ? 'Close' : 'Details')))),
-    open && h('div', {}, checks(p), opinion(p)));
-}
 
 const checks = (p) => { const d = p.detail; return [h('h3', {}, 'How the examples scored'), h('div', { className: 'scores' }, h('span', {}, `Obvious without a title ${d.scores.obvious}`), h('span', {}, `Variety ${d.scores.variety}`), h('span', {}, `Photos ${d.scores.strength}`), h('span', {}, `Interest ${d.scores.interest}`), h('span', {}, 'out of 10')),
   d.strangerSaid[0] && h('p', { className: 'small' }, `Seen without its title, Claude said: “${d.strangerSaid[0]}”`), d.weakest && h('p', { className: 'small' }, `Weakest point: ${d.weakest}`)]; };
@@ -866,8 +907,8 @@ function albumPage() {
 async function unpick(p) {
   const n = p.album.shots.length, here = where().page, s = await post('album', { action: { do: 'unpick', album: p.album.id }, rev: S.rev });
   if (!s) return;
-  S = s; if (ALBUM[here]) location.hash = begun() && albumsNow().length ? landing('home') : link('themes'); else draw();
-  toast(`${p.title} is back with the other themes.${n ? ` Undo brings back ${n === 1 ? 'the photo' : `the ${n} photos`} you chose.` : ''}`, () => album({ do: 'undo' }));
+  S = s; themeNow = p.id; if (ALBUM[here]) location.hash = begun() && albumsNow().length ? landing('home') : link('themes'); else draw();
+  (here === 'themes' ? themeSaid : toast)(`${p.title} is back with the other themes.${n ? ` Undo brings back ${n === 1 ? 'the photo' : `the ${n} photos`} you chose.` : ''}`, () => album({ do: 'undo' }));
 }
 
 /** How large the photos in the wall are. Each page keeps its own: large to choose by, and small enough to see the album together when you narrow it down. */
@@ -1797,7 +1838,9 @@ addEventListener('keydown', (e) => { const l = where().page === 'whole' && !$('j
 async function verdict(p, v, note) {
   const was = p.verdict, send = () => post('verdict', { proposal: p.id, verdict: v, note });
   if (v !== 'no' || p.cleared || p.album) { const s = await send(); if (s) { S = s; draw(); } return; }
-  if (await decided(p, send)) toast(`Removed ${p.title}. It's at the bottom of the page.`, () => verdict({ ...p, cleared: true }, was, note));
+  const pic = !allAtOnce('themes') && document.querySelector('.theme .thrown'); if (pic) { slideOff(pic); pic.style.visibility = 'hidden'; }
+  const ok = await decided(p, send); if (!ok && pic) draw();
+  if (ok) themeSaid(`Removed ${p.title}. It's ${allAtOnce('themes') ? 'at the bottom of the page' : 'under "All at once"'}.`, () => { themeNow = p.id; verdict({ ...p, cleared: true }, was, note); });
 }
 
 // ---- frame ----
