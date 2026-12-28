@@ -13,7 +13,7 @@ import { adviseDue } from './tips.ts';
 /** The steps that can wait for their turn. Finishing or resetting a trip can't: those put things in the Bin, so they only happen while you are there. */
 export const WAITS = ['prepare', 'look', 'suggest', 'gather', 'steer', 'review'] as const;
 export type Waits = (typeof WAITS)[number];
-export interface Asked { id: number; step: Waits; trip: number | null; name: string; folder: string; problem: string; album: number; about: string[] } // album is the theme's number when it is for one album, or 0. trip is null for a new trip; about is the themes or directions it is for
+export interface Asked { id: number; step: Waits; trip: number | null; name: string; folder: string; problem: string; album: number; file: string; less: number; about: string[] } // album is the theme's number when it is for one album, or 0. trip is null for a new trip; file is the backup it is brought back from, and less says that some photos may be missing; about is the themes or directions it is for
 
 /** How a trip's first search for themes ended, when it didn't finish. It waits for you then. */
 export type Held = Pick<Job, 'state' | 'error' | 'logs'>;
@@ -61,7 +61,7 @@ export class AskedQueue {
   async makeWay(): Promise<void> { if (!this.working) return; const gone = new Promise<void>((ok) => this.halted.push(ok)); this.yield(); await gone; }
   private yield(): void { this.yielding = true; this.jobs.stop(); }
   list(): Asked[] {
-    const rows = this.db.prepare('SELECT q.id, q.step, q.run_id trip, COALESCE(r.name, q.name) name, q.folder, q.problem, q.album FROM asked q LEFT JOIN run r ON r.id = q.run_id ORDER BY q.id').all() as Omit<Asked, 'about'>[];
+    const rows = this.db.prepare('SELECT q.id, q.step, q.run_id trip, COALESCE(r.name, q.name) name, q.folder, q.problem, q.album, q.file, q.less FROM asked q LEFT JOIN run r ON r.id = q.run_id ORDER BY q.id').all() as Omit<Asked, 'about'>[];
     return rows.flatMap((q) => {
       const about = q.step === 'gather' ? [...ungathered(this.db, q.trip!).map((x) => x.title), ...untitled(this.db, q.trip!).map((x) => titleOf(x.same))].filter((x, i, all) => all.indexOf(x) === i) : q.step === 'steer' ? unasked(this.db, q.trip!).map((x) => x.text) : q.album ? [this.title(q.album)] : [];
       return (q.step === 'gather' || q.step === 'steer') && !about.length ? [] : [{ ...q, about }]; // the theme was put away, or its photos are found
@@ -72,7 +72,7 @@ export class AskedQueue {
   private doing(step: Waits, trip: number | null, album = 0): boolean { const j = this.jobs.current; return this.jobs.busy && j!.step === step && j!.trip === trip && trip !== null && (step !== 'review' || !j!.album || j!.album === album); }
 
   /** Starts it, or puts it at the end when something is running. */
-  async ask(step: Waits, trip: number | null, name: string, folder = '', album = 0): Promise<void> {
+  async ask(step: Waits, trip: number | null, name: string, folder = '', album = 0, back = { file: '', less: false }): Promise<void> {
     if (step === 'suggest' && trip !== null && heldAt(getRun(this.db, String(trip)))) { // carrying on with the first search, which stays background work
       letGo(this.db, trip); this.spent = false;
       if (due(this.db, getRun(this.db, String(trip)))) return this.next();
@@ -86,7 +86,7 @@ export class AskedQueue {
     const was = this.list().find((q) => q.step === step && q.trip === trip && (!q.album || q.album === album) && (trip !== null || q.name.toLowerCase() === name.toLowerCase()));
     if (was && trip === null) throw new Refused(`A trip called ${name} is already waiting to be read. Choose another name.`);
     if (!was) this.db.prepare('DELETE FROM asked WHERE step = ? AND run_id = ? AND album = ?').run(step, trip, album); // one that had nothing left to do
-    const id = was?.id ?? Number(this.db.prepare('INSERT INTO asked (step, run_id, name, folder, album) VALUES (?,?,?,?,?)').run(step, trip, name, folder, album).lastInsertRowid);
+    const id = was?.id ?? Number(this.db.prepare('INSERT INTO asked (step, run_id, name, folder, album, file, less) VALUES (?,?,?,?,?,?,?)').run(step, trip, name, folder, album, back.file, +back.less).lastInsertRowid);
     await this.go(id);
   }
   /** Starts this one ahead of the others when nothing is running, also after a problem or once the allowance is back. */
@@ -150,7 +150,7 @@ export class AskedQueue {
     try {
       if (q.step === 'prepare' && q.trip !== null) { await this.preparer.halt(q.trip); await this.early.halt(q.trip); }
       if (this.jobs.busy || !this.list().some((x) => x.id === q!.id)) { if (this.preparer.hold === q.trip) this.preparer.hold = null; } // something else got in first, or you took it out
-      else { this.jobs.start({ step: q.step, trip: q.trip, name: q.name, folder: q.step === 'prepare' ? q.folder : undefined, ...this.one(q.album) }); this.remove(q.id); started = true; }
+      else { this.jobs.start({ step: q.step, trip: q.trip, name: q.name, folder: q.step === 'prepare' ? q.folder : undefined, ...(q.file && { file: q.file, less: !!q.less }), ...this.one(q.album) }); this.remove(q.id); started = true; }
     } finally { this.starting = false; }
     if (!started) await this.next();
   }

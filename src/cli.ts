@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { parseArgs, promisify } from 'node:util';
+import { backupsOf, backupStage, backupText, planRestore, restoreTrip } from './backup.ts';
 import { bool, Claude, obj, PlanLimit } from './claude.ts';
 import { config, paths } from './config.ts';
 import { finishStage, getRun, openDb, runShots, stagesDone } from './db.ts';
@@ -45,16 +46,19 @@ const HELP = `Finds Instagram album ideas in a folder of holiday photos.
   finish                    Move the trip's originals to the Bin. Your decisions and a picture of every photo are kept.
   reset                     Forget a trip, so you can start it again. The originals stay, and a copy of the rest goes to the Bin.
   tidy                      Clear what a stopped job left in the previews catalog in Lightroom Classic. Your own catalog isn't touched.
+  backup                    Save everything decided about a trip in one text file, without pictures.
+  restore <file> <folder>   Make a trip again from its backup and its photos, as it was.
   status                    Show each trip and what to do next.
   import <file>             Load marks and places you already gave, matched by file name.
 
-  prepare, look, suggest, gather, steer, advise, review, ready, films, export, finish, reset, tidy and import only show their plan until you add --go.
+  prepare, look, suggest, gather, steer, advise, review, ready, films, export, finish, reset, tidy, backup, restore and import only show their plan until you add --go.
 
   --go           do it
   --trip <name>  which trip (default: the newest; reset always needs it)
   --album <name> which album, for films and advise
   --whole        for films: the whole album, in the films on your shortlist and the one you chose
-  --name <name>  name for a new trip (default: the folder's name)
+  --name <name>  name for a new trip (default: the folder's name, or for restore the name it had)
+  --without      for restore: go on without photos of the trip that aren't in the folder
   --sure         for finish: your albums are in Lightroom, and the originals are safe somewhere else
   --albums-too   for finish and reset: move the copied album folders to the Bin as well
   --to <folder>  where export puts albums (default: ~/Pictures/Throughline/<trip>/Albums)
@@ -81,7 +85,7 @@ async function logged(command: string, work: (log: Log) => Promise<void>): Promi
 const spent = (log: Log, c: Claude) => log.event('claude-total', c.used, `${n(c.used.calls, 'call')}, ${n(c.used.cached, 'answer')} reused, ${c.used.tokensIn.toLocaleString('en-GB')} tokens in, ${c.used.tokensOut.toLocaleString('en-GB')} out`);
 
 async function main(): Promise<void> {
-  const { values: o, positionals: [command, target] } = parseArgs({ allowPositionals: true, options: { go: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, trip: { type: 'string' }, album: { type: 'string' }, name: { type: 'string' }, to: { type: 'string' }, sure: { type: 'boolean' }, whole: { type: 'boolean' }, films: { type: 'string' }, shots: { type: 'string' }, frames: { type: 'string' }, early: { type: 'boolean' }, 'albums-too': { type: 'boolean' } } });
+  const { values: o, positionals: [command, target, second] } = parseArgs({ allowPositionals: true, options: { go: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, trip: { type: 'string' }, album: { type: 'string' }, name: { type: 'string' }, to: { type: 'string' }, sure: { type: 'boolean' }, whole: { type: 'boolean' }, films: { type: 'string' }, shots: { type: 'string' }, frames: { type: 'string' }, early: { type: 'boolean' }, 'albums-too': { type: 'boolean' }, without: { type: 'boolean' } } });
   if (!command || o.help) return say(HELP);
   if (command === 'serve' && !process.env.ALBUMS_SERVING) return supervise();
   const needs = (what: string) => { if (!target) throw new Error(`Say which ${what}: npm run albums -- ${command} <${what}>`); return target; };
@@ -103,13 +107,19 @@ async function main(): Promise<void> {
   }
 
   const db = openDb();
+  if (command === 'restore') {
+    if (!target || !second) throw new Error('Say which backup and which folder of photos: npm run albums -- restore <file> <folder>');
+    const p = await planRestore(db, target, second, o.name);
+    if (p.problem || !o.go) return p.problem ? say(...p.lines, p.problem) : plan(...p.lines, ...(p.missing && !o.without ? ['Add --without to go on without those photos.'] : []));
+    return logged('restore', async (log) => { const id = await restoreTrip(db, log, p.file, p.folder, o.name, !!o.without); say('', `${getRun(db, String(id)).name} is back, and matches its backup.`); });
+  }
   if (command === 'status') {
     const runs = db.prepare('SELECT name FROM run ORDER BY id DESC').all() as { name: string }[];
     if (!runs.length) return say('No trips yet. Start with: npm run albums -- prepare <folder> --go');
     for (const { name } of runs) { const r = getRun(db, name), done = stagesDone(r), shots = runShots(db, r.id); say(`${r.name}: ${n(shots.length, 'photo')} after grouping, ${shots.filter((s) => s.mark).length} marked`, `  finished: ${Object.entries(done).filter(([k]) => k !== 'held' && k !== 'trying').map(([k, v]) => `${k} (${v.at.slice(0, 16).replace('T', ' ')} UTC)`).join(', ') || 'nothing yet'}`, `  next: ${next(db, r).command}`); }
     return say(`Data: ${config.home}`, `Logs: ${paths.logs()}`);
   }
-  if (!['serve', 'look', 'suggest', 'gather', 'steer', 'advise', 'review', 'films', 'ready', 'export', 'finish', 'reset', 'tidy', 'import'].includes(command)) throw new Error(`There is no command called "${command}". Run it with --help to see them all.`);
+  if (!['serve', 'look', 'suggest', 'gather', 'steer', 'advise', 'review', 'films', 'ready', 'export', 'finish', 'reset', 'tidy', 'import', 'backup'].includes(command)) throw new Error(`There is no command called "${command}". Run it with --help to see them all.`);
   if (command === 'tidy') {
     if (!leftovers()) return say('Nothing is left in Lightroom.');
     if (!o.go) return plan('Would take the copies a stopped job left out of the previews catalog, and delete them. Lightroom Classic opens in the background if it is closed.');
@@ -132,6 +142,10 @@ async function main(): Promise<void> {
     if (!a) throw new Error(`Say which album with --album. ${albums.length ? `You have: ${albums.map((x) => x.title).join(', ')}` : 'You have none yet.'}`);
     return a;
   };
+  if (command === 'backup') {
+    if (!o.go) { const t = backupText(db, r.id); return plan(`Would save ${r.name} as one text file (${n(Math.ceil(t.length / 1000), 'KB', 'KB')}) in ${backupsOf(r)}. It was tried just now: the file alone gives back everything decided about the trip.`); }
+    return logged('backup', async (log) => { const b = await backupStage(db, log, r); say('', b.fresh ? `Saved: ${b.file}` : `Nothing changed since the last one: ${b.file}`); });
+  }
   if (command === 'import') {
     const answers = readAnswers(JSON.parse(readFileSync(needs('file'), 'utf8')));
     if (!o.go) return plan(`Would load ${n(Object.keys(answers.marks).length, 'mark')} and ${n(answers.places.length, 'place')} into ${r.name}. Existing marks on the same photos are replaced, and so are its outings.`);
