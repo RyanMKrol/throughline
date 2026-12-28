@@ -56,6 +56,39 @@ function shaped(box, p, s) {
 }
 const sumOf = (p, shots) => shots.reduce((n, s) => n + sits(p, s).r, 0);
 
+// ---- the look every page shares: a table, prints and a red pencil ----
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** A number from 0 to 1 that is always the same for a photo, so a print lies the same way each time the page is drawn. */
+const rnd = (n) => { const x = Math.sin(n * 91.7 + 3.1) * 43758.5; return x - Math.floor(x); };
+/** The red pencil: a loop drawn by hand round what you picked, with a white edge so it shows on red photos too. There are three, so neighbours don't look the same. */
+const LOOPS = ['M27 2 C8 2.5 2 9 2.5 29 C3 50 1 72 3 87 C5 98.5 16 98.5 41 98 C66 97.5 85 100 94 96 C99.5 92 97.5 74 98 52 C98.5 28 99 11 93 4.5 C86 0 60 2 41 2.5 C30 3 21 5 14 9', 'M68 2.5 C40 1 14 1.5 6 5 C0 10 3 34 2 54 C1.5 76 1 91 7 96 C16 100 46 97 66 98 C84 98.5 95 98 97.5 89 C99 76 97 56 98 38 C98.5 18 97.5 7 88 3 C80 1 66 3.5 56 7', 'M17 5 C5 9 2 20 2.5 42 C3 62 1.5 80 4 91 C9 99.5 32 98 54 97.5 C76 97.5 90 99.5 96 93 C99 84 97.5 62 97.5 44 C97.5 24 98.5 8 91 4 C78 .5 50 2.5 34 2 C22 2 12 5 8 12'];
+function loop(n = 0) {
+  const make = (tag, props) => { const x = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(props)) x.setAttribute(k, v); return x; }, d = LOOPS[Math.abs(n) % 3];
+  const s = make('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', class: 'loop', 'aria-hidden': 'true' }); s.append(make('path', { d, class: 'under' }), make('path', { d, class: 'pencil' })); return s;
+}
+/** The colour of the table under a page. An album in a film has the ground of that kind of film. Before that, and for a theme, it is the ground closest to its photos, worked out here once from the small pictures and kept in this browser. Pages about the whole trip have the house colour. */
+const HOUSE = 3, finding = new Set();
+function groundOfPhotos(key, shots) {
+  const name = `ground-${key}`, was = remember(name); if (was) return Number(was);
+  const some = shots.filter((_, i) => i % Math.ceil(shots.length / 24) === 0);
+  if (some.length > 2 && !finding.has(name)) { finding.add(name); measure(some).then((g) => { remember(name, g); if (S) setTable(); }, () => {}); } // a picture that isn't there yet is tried again on the next visit
+  return HOUSE;
+}
+async function measure(shots) {
+  const c = document.createElement('canvas'); c.width = c.height = 24; const g = c.getContext('2d', { willReadFrequently: true }); let x = 0, y = 0, n = 0;
+  for (const s of shots) {
+    const im = new Image(); im.src = src(s); await im.decode(); g.drawImage(im, 0, 0, 24, 24); const { data } = g.getImageData(0, 0, 24, 24);
+    for (let i = 0; i < data.length; i += 4) { const [r, gr, b] = [data[i] / 255, data[i + 1] / 255, data[i + 2] / 255], v = Math.max(r, gr, b), d = v - Math.min(r, gr, b); n++; if (!d) continue; const hue = (v === r ? ((gr - b) / d + 6) % 6 : v === gr ? (b - r) / d + 2 : (r - gr) / d + 4) * Math.PI / 3, k = (d / v) ** 2 * v; x += k * Math.cos(hue); y += k * Math.sin(hue); }
+  }
+  const hue = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360; // a vivid colour counts for more than a pale one
+  return Math.hypot(x, y) / n < .045 ? 0 : hue < 17 || hue >= 275 ? 1 : hue < 42 ? 3 : hue < 150 ? 5 : hue < 195 ? 2 : 4;
+}
+const groundOfTheme = (p) => { const look = p.album?.film && S.looks.find((l) => lookName(l) === p.album.film); return look ? groundOf(look.grp) : `var(--ground-${groundOfPhotos(p.id, p.examples.length ? p.examples : p.members)})`; };
+function setTable() {
+  const { page, id } = where(), p = page !== 'trips' && (ALBUM[page] || page === 'review') && S.picker.proposals.find((x) => x.id === id && x.album), one = page === 'whole' && !wholeSide && S.looks.find((l) => l.id === wholeFilm);
+  document.body.style.setProperty('--table', one ? groundOf(one.grp) : p ? groundOfTheme(p) : `var(--ground-${HOUSE})`);
+}
+
 let toastTimer;
 function toast(text, undo) {
   ([$('jobs'), $('naming'), $('post')].find((d) => d.open) ?? document.body).append($('toast')); // over all jobs, or a title or post being typed, when those are open
@@ -776,7 +809,7 @@ const standout = (p, s) => p.album.standouts.includes(s), star = (title) => h('s
 /** One photo in the wall. Pressing it chooses it; the corner button shows it larger. */
 function cell(p, s, list) {
   const x = info(s), box = h('div', { className: 'cell', 'data-shot': s });
-  const pick = h('button', { className: 'pick' }, h('span', { className: 'whole' }, bigImg(s, 1620), h('span', { className: 'keeps' })), h('span', { className: 'badge' }), standout(p, s) && star("One of Claude's standouts for this theme"));
+  const pick = h('button', { className: 'pick' }, h('span', { className: 'whole' }, bigImg(s, 1620), h('span', { className: 'keeps' })), loop(s), h('span', { className: 'badge' }), standout(p, s) && star("One of Claude's standouts for this theme"));
   drag(pick, s);
   box.append(pick,
     h('button', { className: 'larger', 'aria-label': `See ${x.name} larger`, title: 'See it larger', onclick: () => view(list, list.indexOf(s), choose) }, '⤢'),
@@ -1026,9 +1059,9 @@ function reviewPage() {
   }
   const by = new Map(all.map((p) => [p.id, p])), order = r.order.map((id) => by.get(id)).filter(Boolean), said = new Map(r.albums.map((x) => [x.album, x]));
   const list = [...order, ...r.albums.map((x) => by.get(x.album)).filter((p) => p && !order.includes(p))].filter((p) => said.has(p.id)).map((p) => ({ p, ...said.get(p.id) }));
-  const x = list.find((y) => y.p.id === where().id), look = x && S.looks.find((l) => lookName(l) === x.p.album.film), words = (y) => (over ? '' : toSort(y).length ? count(toSort(y).length, 'idea') : y.ideas.length || y.no ? '✓ All sorted' : 'Good as it is');
+  const x = list.find((y) => y.p.id === where().id), words = (y) => (over ? '' : toSort(y).length ? count(toSort(y).length, 'idea') : y.ideas.length || y.no ? '✓ All sorted' : 'Good as it is');
   const door = (id, title, say, todo) => h('a', { href: deckLink(id), ariaCurrent: (x?.p.id ?? 0) === id ? 'true' : null, title }, h('strong', {}, title), say && h('span', { className: `small ${todo ? '' : 'quiet'}` }, say));
-  const deck = h('section', { className: 'deck', style: `--ground: ${look ? groundOf(look.grp) : 'var(--sink)'}`, 'aria-label': 'One last look' },
+  const deck = h('section', { className: 'deck', style: '--ground: var(--table)', 'aria-label': 'One last look' },
     h('nav', { className: 'doors', 'aria-label': 'Your albums' }, door(0, 'The feed', 'All together'), list.map((y) => door(y.p.id, y.p.title, words(y), !over && toSort(y).length > 0))),
     x ? albumDeck(x, list, over) : h('div', { className: 'table' }, h('div', { className: 'feedroom' }, order.length > 1 && profile(order), h('div', { className: 'feedtell' }, h('h1', {}, over ? 'How it landed' : open ? "Here's how it lands" : "That's a feed"), h('p', { className: 'lead' }, r.say),
       order.length > 1 && h('p', { className: 'small quiet' }, 'The covers, in the order Claude would post them. Number 1 goes up first.'),
@@ -1551,7 +1584,7 @@ function setWhole(l) {
   wholeFilm = l;
   document.querySelectorAll('.stack [data-film]').forEach((i) => i.classList.toggle('on', i.dataset.film === l));
   document.querySelectorAll('[data-to-film]').forEach((b) => { b.ariaPressed = String(b.dataset.toFilm === l); });
-  const p = album_(), look = S.looks.find((x) => x.id === l); $('wholeuse')?.replaceChildren(...filmButtons(p, look));
+  const p = album_(), look = S.looks.find((x) => x.id === l); $('wholeuse')?.replaceChildren(...filmButtons(p, look)); setTable();
   const one = document.querySelector('.whole.one'); if (one && look) { one.style.setProperty('--ground', groundOf(look.grp)); one.querySelector('.kindname').textContent = kindName(look.grp); }
 }
 const filmTabs = (looks) => h('div', { className: 'row filmtabs', role: 'group', 'aria-label': 'Film' }, looks.map((l, i) => h('button', { 'data-to-film': l, title: i < 9 ? `Press ${i + 1}` : '', onclick: () => setWhole(l) }, lookName(S.looks.find((x) => x.id === l)), i < 9 && looks.length > 1 && h('kbd', {}, i + 1))));
@@ -2050,7 +2083,7 @@ function draw() {
   frameUp();
   main.className = ALBUM[at] || ['upload', 'review'].includes(at) ? 'full' : '';
   document.title = at === 'trips' ? 'Your trips' : `${ALBUM[at] && album_() ? album_().title : PAGES[at][0]} · ${S.trip.name}`;
-  $('bar').hidden = true;
+  $('bar').hidden = true; setTable();
   drawing = true; const film = onFilms(at) && album_(), asks = film && needsShape(film); try { asks ? askShape(film) : PAGES[at][1](); } finally { drawing = false; }
   if (film && !asks) wayOn(film);
   if (draw.at === location.hash) {
