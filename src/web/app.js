@@ -1181,7 +1181,7 @@ function intoLightroom(list) {
       h('ol', {}, h('li', {}, 'Click the ', h('strong', {}, S.trip.name), ' folder, choose ', menu('Edit', 'Albums', 'Create Album'), ' and paste the name.'),
         h('li', {}, 'Click the new album and choose ', menu('File', 'Add Photos'), '.'),
         h('li', {}, 'Press ', h('kbd', {}, 'Cmd'), ' ', h('kbd', {}, 'Shift'), ' ', h('kbd', {}, 'G'), ', paste the location and press Return.'),
-        h('li', {}, 'Press ', h('strong', {}, 'Review for Import'), ', then ', h('strong', {}, 'Add Photos'), ' at the top right.'))),
+        h('li', {}, 'Press ', h('strong', {}, 'Review for Import'), ', then ', h('strong', {}, 'Add Photos'), ' at the top right.')), h('p', { className: 'small quiet' }, 'Adding an album again? Delete its old photos in Lightroom first, or they get skipped.')),
     h('ul', { className: 'handover' }, list.map((p) => { const x = sending(p), ok = x.kind === 'done' && p.album.copy; return h('li', {}, h('div', {}, h('strong', {}, p.title), h('span', { className: `small ${ok ? 'quiet' : x.kind}` }, ok ? count(p.album.shots.length, 'photo') : x.say)), ok && h('div', { className: 'row' }, copyButton(p.title, 'Copy name', `Copy the name of ${p.title}`), copyButton(p.album.copy.dir, 'Copy location', `Copy the location of ${p.title}`))); }))));
 }
 /** Where this album's other films are: the ones it was compared in, or every film when it has no others. */
