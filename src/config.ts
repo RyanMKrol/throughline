@@ -79,7 +79,7 @@ export const config = {
     examples: 6, // photos shown with a theme you wrote yourself
     standoutFit: 9, // from here up a photo that Claude expects you to like can be marked as a standout
     standouts: 12, // at most this many in an album, so the mark keeps meaning something
-    mergeOverlap: 0.6, // two suggestions sharing this much are one idea. 0.7 let two albums called "Still Water" through
+    mergeOverlap: 0.6, // two suggestions sharing this much are one idea. 0.7 let two albums with the same title through
   },
   tips: {
     // The films Claude would have you look at, which you see on the way to your whole album.
