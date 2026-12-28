@@ -81,6 +81,8 @@ export function wholeLooks(db: Db, proposal: number, film: string, looks = looks
   return looks.filter((l) => kept.has(l.id) || named(l, film)).map((l) => l.id);
 }
 export const named = (l: LookRow, film: string) => l.name === film || `${l.name} (${l.grp})` === film;
+/** The film in the pack with the name an album goes by. */
+export const lookNamed = (db: Db, film: string): LookRow | undefined => (film ? looksFound(db).find((l) => named(l, film)) : undefined);
 /** The films you took off an album's shortlist, or had as its film before, latest first. One that is back on it, or is its film again, is not among them. */
 export function setAside(db: Db, proposal: number, film: string, looks = looksFound(db)): string[] {
   const now = wholeLooks(db, proposal, film, looks), known = new Set(looks.map((l) => l.id));

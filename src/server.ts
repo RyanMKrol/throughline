@@ -21,10 +21,11 @@ import { addDirection, addTheme, compare, directions, gate, renameTheme, reopen,
 import { markingOrder } from './marking.ts';
 import { act, pickerState, Refused, rev, setFrame, setVerdict, Stale, ungathered } from './picker.ts';
 import { editPlace, readOutings } from './places.ts';
-import { folderPath, next, planCopies, planFilmPreviews, planAdvise, planGather, planSteer, planLook, planPrepare, planReady, planSuggest, STEPS, type Step } from './plans.ts';
+import { folderPath, next, planCopies, planFilmPreviews, planAdvise, planGather, planReview, planSteer, planLook, planPrepare, planReady, planSuggest, STEPS, type Step } from './plans.ts';
 import { filmPath, isSetUp, keepFilm, looksFound, setFilmPhotos } from './previews.ts';
 import { FilmQueue } from './queue.ts';
 import { planReset } from './reset.ts';
+import { closeReview, reviewState, turnDown } from './review.ts';
 import { Preparer, readySecs } from './ready.ts';
 import { when } from './stages/look.ts';
 import { showTips } from './tips.ts';
@@ -165,7 +166,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           return send(200, { job: jobs.current, ...films(run.id) });
         }
         if (what === 'run' && WAITS.includes(step as Waits)) {
-          const p = step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : null;
+          const p = step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'review' ? planReview(db, run) : null;
           if (p?.problem) throw new Refused(p.problem);
           await asked.ask(step as Waits, run.id, run.name, step === 'prepare' ? run.folder : '');
           log.event('change', { what: 'asked', step, trip: run.id });
@@ -190,7 +191,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
           } finally { asked.hold = false; if (!jobs.busy) wake(); }
         }
         if (what === 'run') throw new Refused('Unknown step.');
-        const p = step === 'prepare' ? await planPrepare(run.folder) : step === 'look' ? planLook(db, run) : step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'advise' ? planAdvise(db, run) : step === 'films' ? await planFilmPreviews(db, run, Number(b.album)) : step === 'ready' ? planReady(db, run) : step === 'finish' ? await planFinish(db, run) : step === 'reset' ? await planReset(db, run) : await planCopies(db, run, undefined, b.album ? Number(b.album) : undefined);
+        const p = step === 'prepare' ? await planPrepare(run.folder) : step === 'look' ? planLook(db, run) : step === 'suggest' ? planSuggest(db, run) : step === 'gather' ? planGather(db, run) : step === 'steer' ? planSteer(db, run) : step === 'advise' ? planAdvise(db, run) : step === 'review' ? planReview(db, run) : step === 'films' ? await planFilmPreviews(db, run, Number(b.album)) : step === 'ready' ? planReady(db, run) : step === 'finish' ? await planFinish(db, run) : step === 'reset' ? await planReset(db, run) : await planCopies(db, run, undefined, b.album ? Number(b.album) : undefined);
         return send(200, { lines: p.lines, problem: p.problem ?? null, again: (p as { again?: boolean }).again ?? false, albums: (p as { albums?: unknown[] }).albums?.length ?? 0 });
       }
       if (what === 'mark') {
@@ -199,11 +200,12 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         db.prepare('INSERT INTO taste (shot_id, mark) VALUES (?,?) ON CONFLICT(shot_id) DO UPDATE SET mark = excluded.mark').run(b.shot, b.mark);
       } else if (what === 'place') editPlace(db, run.id, b.edit);
       else if (what === 'place-list') await names.get(db, run.id);
-      else if (what === 'album') { act(db, b.action, Number(b.rev)); if (b.action.do === 'pick') { early.clear(Number(b.action.proposal)); early.clear(Number(b.action.proposal), 'whole'); if (ungathered(db, run.id).length) await also('gather', run); } if (['add', 'remove'].includes(b.action.do)) early.touch(Number(b.action.album)); if (b.action.do === 'narrowed') early.settle(Number(b.action.album)); }
+      else if (what === 'album') { act(db, b.action, Number(b.rev)); if (b.action.do === 'pick') { early.clear(Number(b.action.proposal)); early.clear(Number(b.action.proposal), 'whole'); if (ungathered(db, run.id).length) await also('gather', run); } if (['add', 'remove', 'swap'].includes(b.action.do)) early.touch(Number(b.action.album)); if (b.action.do === 'narrowed') early.settle(Number(b.action.album)); }
       else if (what === 'theme') { addTheme(db, run.id, b.text); reopen(db, run.id); await also('gather', run); }
       else if (what === 'theme-title') { const { was, now } = renameTheme(db, run.id, Number(b.proposal), b.title), j = jobs.current; if (j?.step === 'gather' && j.trip === run.id && j.stage === `find photos for ${was}`) j.stage = `find photos for ${now}`; retitled(); }
       else if (what === 'shortlisted') settle(db, run.id);
       else if (what === 'direction') { if (gate(db, run.id).hidden) throw new Refused('Write your own themes first. Then you can ask Claude for more.'); addDirection(db, run.id, b.text); reopen(db, run.id); await also('steer', run); }
+      else if (what === 'review') { if (b.done) closeReview(db, run.id); else turnDown(db, run.id, String(b.off ?? ''), b.back === true); }
       else if (what === 'frame') setFrame(db, Number(b.shot), String(b.photo));
       else if (what === 'verdict') setVerdict(db, Number(b.proposal), String(b.verdict ?? ''), String(b.note ?? ''));
       else if (what === 'film-photos' || what === 'film-keep') {
@@ -269,12 +271,12 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
     if (g.hidden) { picker.proposals = picker.proposals.filter((p) => p.own || p.album); picker.leftovers = []; }
     const offers = names.offers(db, run.id), at = await copies(db, run, (stagesDone(run).export as { home?: string } | undefined)?.home ?? exportHome(run));
     return {
-      trips: runs, trip: { id: run.id, name: run.name, folder: run.folder }, job: jobs.current, copy: copying.current, ...films(run.id), done: stagesDone(run), costs: { look: planLook(db, run).calls, problem: planSuggest(db, run).problem ?? '' }, config: { minMarks: config.taste.minMarks },
+      trips: runs, trip: { id: run.id, name: run.name, folder: run.folder }, job: jobs.current, copy: copying.current, ...films(run.id), done: stagesDone(run), costs: { look: planLook(db, run).calls, review: planReview(db, run).calls, problem: planSuggest(db, run).problem ?? '' }, config: { minMarks: config.taste.minMarks },
       films: filmPack().films.map((f) => ({ name: f.name, kind: f.kind })), pack: filmPack().pack, looks: looksFound(db), lightroom: isSetUp(), filmSecs: secs(),
       placeList: names.state(db, run.id),
       places: readOutings(db, run.id).map((o) => { const t = o.shots.map((s) => shots.find((x) => x.id === s)?.taken ?? null).filter((x) => x !== null); return { ...o, near: offers.get(o.start)?.near ?? [], meant: offers.get(o.start)?.meant ?? null, from: when(t[0] ?? null), to: when(t.at(-1) ?? null) }; }),
       marking: { ask: order.ask, order: order.order, marks: Object.fromEntries(shots.filter((s) => s.mark).map((s) => [s.id, s.mark])) },
-      picker: { ...picker, proposals: picker.proposals.map((p) => ({ ...p, album: p.album && { ...p.album, copy: at.get(p.album.id) ?? null } })) }, gate: g, shortlisted: shortlisted(db, run.id), search: asked.search(run), compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), posts: posts.first(run.id), rev: rev(db),
+      picker: { ...picker, proposals: picker.proposals.map((p) => ({ ...p, album: p.album && { ...p.album, copy: at.get(p.album.id) ?? null } })) }, review: reviewState(db, run, picker.proposals), gate: g, shortlisted: shortlisted(db, run.id), search: asked.search(run), compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), posts: posts.first(run.id), rev: rev(db),
     };
   }
 

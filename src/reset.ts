@@ -113,7 +113,7 @@ function forgetTrip(db: Db, run: Run, { shots, photos, proposals }: ReturnType<t
     const albums = ids(db, `SELECT id FROM album WHERE proposal_id IN ${HAS}`, JSON.stringify(proposals));
     for (const t of ['album_shot', 'album_cut', 'album_crop']) del(`${t} WHERE album_id`, albums);
     for (const t of ['album', 'proposal_shot', 'fit', 'gathered', 'verdict', 'film_photo', 'film_kept', 'film_aside', 'film_queue', 'film_early', 'film_tip', 'post']) del(`${t} WHERE proposal_id`, proposals);
-    for (const t of ['proposal', 'direction', 'outing', 'run_shot', 'film_ready', 'asked', 'chat']) db.prepare(`DELETE FROM ${t} WHERE run_id = ?`).run(run.id);
+    for (const t of ['proposal', 'direction', 'outing', 'run_shot', 'film_ready', 'asked', 'chat', 'review']) db.prepare(`DELETE FROM ${t} WHERE run_id = ?`).run(run.id);
     db.prepare('DELETE FROM run WHERE id = ?').run(run.id);
     for (const t of ['taste', 'shot_photo']) del(`${t} WHERE shot_id`, shots);
     del('shot WHERE id', shots);

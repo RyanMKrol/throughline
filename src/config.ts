@@ -91,6 +91,16 @@ export const config = {
     gate: 8, // how much a film has to be worth, out of 10
     show: 3,
   },
+  review: {
+    // The last look, once your albums are finalized.
+    album: 30, // photos of an album Claude is shown
+    beside: 36, // photos left out of it that are shown too, those from places it doesn't have first
+    perPlace: 3, // and how many of those come from one place
+    ask: 24, // more of the left out ones that Claude may ask to see, once it has read about all of them
+    ideas: 5, // for one album
+    unused: 90, // liked photos in no album, shown with all the albums together
+    gate: 7, // how much an idea has to be worth, out of 10
+  },
   lightroom: {
     app: 'Adobe Lightroom Classic',
     /** The plug-in works only in a catalog of this name, so it can never touch your own. */

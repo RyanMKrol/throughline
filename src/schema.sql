@@ -197,4 +197,10 @@ CREATE TABLE IF NOT EXISTS chat (
   who TEXT NOT NULL CHECK (who IN ('you','claude')), text TEXT NOT NULL,
   spot TEXT NOT NULL DEFAULT '{}', show TEXT NOT NULL DEFAULT '{}', problem TEXT NOT NULL DEFAULT '', gone INTEGER NOT NULL DEFAULT 0
 );
+-- Claude's last look at a trip's finalized albums. seen is how each of them stood (JSON), result what Claude had to say (JSON).
+-- off is the ideas you turned down (JSON), kept when Claude looks again. done is 1 once you went on to uploading.
+CREATE TABLE IF NOT EXISTS review (
+  run_id INTEGER PRIMARY KEY REFERENCES run(id) ON DELETE CASCADE,
+  seen TEXT NOT NULL, result TEXT NOT NULL, off TEXT NOT NULL DEFAULT '[]', done INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
