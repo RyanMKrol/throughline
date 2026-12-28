@@ -76,7 +76,7 @@ export function planAdvise(db: Db, r: Run): Plan {
 
 export function planReview(db: Db, r: Run): Plan & { calls: number } {
   const albums = (db.prepare('SELECT p.title FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? AND a.final = 1 ORDER BY a.id').all(r.id) as { title: string }[]).map((a) => a.title), calls = albums.length * 2 + 1;
-  return { calls, lines: [`Would show Claude ${n(albums.length, 'finalized album')} (${albums.join(', ')}) as you would post them, with the photos you left out, and ask what it would still change. ${n(calls, 'call')}, on your plan.`, 'It only suggests. Your albums stay as they are.'], problem: reviewProblem(db, r) };
+  return { calls, lines: [`Would show Claude ${n(albums.length, 'finalized album')} (${albums.join(', ')}) as you would post them, with the photos you left out, and ask what it would still change. ${n(calls, 'call')}, on your plan, and one more for an album where nothing it wants to add looks good in the film.`, ...(isSetUp() ? ["Lightroom Classic puts the photos it considers in each album's film first, in the background. It works on copies."] : []), 'It only suggests. Your albums stay as they are.'], problem: reviewProblem(db, r) };
 }
 
 export async function planFilmPreviews(db: Db, r: Run, proposal: number, only?: string[]): Promise<Plan> {

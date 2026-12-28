@@ -138,6 +138,8 @@ With every album finalized, Claude goes over each of them next to the photos you
 
 What you marked is its guide to your taste.
 
+It judges every photo in the film of the album it would join, because one that looks strong by itself can fall flat in a film. Lightroom puts the film on in the background, and Claude carries on once that is done. When a photo doesn't hold up, it looks for another that does the same job. You see the ideas in that film too. If you change an album's film later, they are made again in the new one. Without Lightroom, or after you quit it, Claude goes on with the photos as they are.
+
 You see each idea beside your album, side by side when it is a swap, with a button to take it and one to say no. If you don't want an album to grow, press **Swap** on any photo it suggests and pick which one makes room. **Change photos**, **Change order** and **Change film** open that album's own pages and lead back here. Nothing changes until you press something.
 
 It also says in which order it would post them, and which covers or films don't sit well together. An album that is good as it is gets no ideas.
@@ -244,7 +246,7 @@ Each command shows its plan and changes nothing until you add `--go`. If one sto
 | `npm run albums -- films --album <name> --go` | Lightroom makes the film previews. No Claude. |
 | `npm run albums -- films --album <name> --whole --go` | The same for the whole album, in the films on your shortlist and the one you chose. |
 | `npm run albums -- advise --go` | Claude looks at the film previews of albums that are narrowed down, for films you might have missed. One call an album. |
-| `npm run albums -- review --go` | Claude's last look at your finalized albums. Two calls an album and one for all of them. The page does this by itself, once a trip. |
+| `npm run albums -- review --go` | Claude's last look at your finalized albums. Two calls an album and one for all of them, and one more for an album where nothing holds up in its film. Lightroom makes the pictures in between. The page does this by itself, once a trip. |
 | `npm run albums -- export --go` | Makes a folder per album in `~/Pictures/Photo albums`. Add `--album <name>` for only one. |
 | `npm run albums -- finish --go --sure` | Moves the trip's originals to the Bin. |
 | `npm run albums -- reset --trip <name> --go` | Forgets a trip, so you can start it again. The originals stay. Stop anything running for it first: only the page does that for you. |

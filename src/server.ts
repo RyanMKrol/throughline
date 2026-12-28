@@ -84,7 +84,8 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
     // As soon as a trip's photos are read, Lightroom starts on them in the background.
     if (job.step === 'prepare' && job.state === 'done') { const run = getRun(db, job.trip === null ? job.name : String(job.trip)); if (isSetUp()) preparer.set(run.id, true); }
     if (job.step === 'gather') retitled(), background(); // there may be photos to stand in now
-    asked.ended(job); wake(); over(jobs);
+    asked.ended(job); if (job.step === 'review') background(); // it may wait for photos in a film now, or have ideas to show in one
+    wake(); over(jobs);
   };
   /** How many seconds Lightroom takes for a film on one photo, and to get a photo ready. */
   const secs = () => ({ picture: Number((db.prepare("SELECT value FROM meta WHERE key = 'film-secs'").get() as { value: string } | undefined)?.value ?? 0.63), photo: readySecs(db) });
@@ -126,7 +127,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       const b = await readJson(req), what = url.pathname.slice(5);
       if (what === 'login') { if (process.platform !== 'darwin') throw new Refused('This only works on a Mac.'); await setStartAtLogin(b.on === true); log.event('change', { what, on: b.on === true }); return send(200, { atLogin: startsAtLogin() }); }
       if (what === 'choose') return send(200, { folder: await chooseFolder() });
-      if (what === 'stop') { if (!b.films) jobs.stop(); else { const now = lightroom.busy ? lightroom.current : null, mine = b.all === true ? queue.list() : []; for (const a of [...(now?.step === 'films' ? [now] : []), ...mine.filter((q) => !q.problem)]) early.leave(a.album!, a.kind); if (now?.early) lightroom.stop(); else queue.stop(b.all === true); } return send(200, { ok: true }); }
+      if (what === 'stop') { if (!b.films) jobs.stop(); else { const now = lightroom.busy ? lightroom.current : null, mine = b.all === true ? queue.list() : []; for (const a of [...(now?.step === 'films' ? [now] : []), ...mine.filter((q) => !q.problem)]) early.leave(a.album!, a.kind ?? 'three'); if (now?.early) lightroom.stop(); else queue.stop(b.all === true); } return send(200, { ok: true }); }
       if (what === 'folder') {
         const typed = String(b.folder ?? ''); if (!typed.trim()) throw new Refused('Choose a folder first.');
         const p = await planPrepare(typed), same = db.prepare('SELECT id, name FROM run WHERE folder = ?').get(p.folder);
@@ -218,7 +219,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       } else if (what === 'film-tips') { const a = albumOf(run.id, Number(b.proposal)); showTips(db, Number(b.proposal), a.tips.list.map((t) => t.look)); }
       else if (what === 'ready') { if (b.on === true) early.problem = ''; preparer.set(run.id, b.on === true); }
       else if (what === 'film-open') { const album = Number(b.proposal), a = albumOf(run.id, album), kind = b.whole ? 'whole' as const : 'three' as const; if (early.opened(album, kind)) { if (b.whole) queue.whole(album, a.whole.looks, true); else queue.add(run.id, album, a.shots); } }
-      else if (what === 'early') { if (b.leave) { albumOf(run.id, Number(b.leave)); early.leave(Number(b.leave), b.whole ? 'whole' : 'three'); } else early.problem = ''; }
+      else if (what === 'early') { if (b.leave) { albumOf(run.id, Number(b.leave)); early.leave(Number(b.leave), b.ideas ? 'ideas' : b.whole ? 'whole' : 'three'); } else early.problem = ''; }
       else if (what === 'film-queue') { if (b.remove) { const q = queue.list().find((x) => x.id === Number(b.remove)); queue.remove(Number(b.remove)); if (q) early.leave(q.album, q.kind); } else if (b.move) { if (!['up', 'down', 'now'].includes(b.to)) throw new Refused('Unknown move.'); queue.move(Number(b.move), b.to); } else queue.go(); } else return send(404, { error: 'Not found' });
       if (what !== 'mark') background();
       wake(); // the last place or mark is what Claude's own search for themes waits for

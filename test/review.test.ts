@@ -12,10 +12,11 @@ const { finishStage, getRun, openDb, runShots } = await import('../src/db.ts');
 const { codeFor } = await import('../src/images.ts');
 const { Jobs } = await import('../src/jobs.ts');
 const { Log } = await import('../src/log.ts');
+const { config } = await import('../src/config.ts');
 const { act, pickerState, rev } = await import('../src/picker.ts');
 const { planReview } = await import('../src/plans.ts');
-const { filmPath } = await import('../src/previews.ts');
-const { beside, leftOut, reviewDue, reviewState, turnDown } = await import('../src/review.ts');
+const { catalogPath, filmPath } = await import('../src/previews.ts');
+const { beside, filmWants, leftOut, reviewDue, reviewState, setTrying, trying, turnDown } = await import('../src/review.ts');
 const { serve } = await import('../src/server.ts');
 const { prepare } = await import('../src/stages/prepare.ts');
 const { review } = await import('../src/stages/review.ts');
@@ -44,7 +45,7 @@ const pretend = (over: Record<string, unknown> = {}) => new Claude(log, async (a
   const c = JSON.parse(message).message.content, text: string = c[0].text, schema = JSON.parse(args[args.indexOf('--json-schema') + 1]).properties, files = new Map(readdirSync(paths.copies()).map((f) => [readFileSync(join(paths.copies(), f)).toString('base64'), f.match(/-([A-Z]{3})(-|\.)/)?.[1] ?? '?']));
   const codes = c.slice(1).map((x: any) => files.get(x.source.data)), name = schema.see ? 'scout' : schema.ideas ? 'album' : 'together', roofs = text.includes('"Roofs"'); asked.push({ name, text, codes });
   const all: Record<string, unknown> = { scout: { see: roofs ? [code(6)] : [] },
-    album: roofs ? { say: `Calm, and ${code(0)} opens it well.`, ideas: [{ what: 'add', photo: code(4), instead_of: code(2), worth: 9, why: 'Stop 3 has a roof too' }, { what: 'swap', photo: code(6), instead_of: code(1), worth: 8, why: 'Stronger  shape' }, { what: 'cut', photo: code(2), instead_of: '', worth: 5, why: 'A bit soft' }] } : { say: 'Good to go.', ideas: [] },
+    album: roofs ? { say: `Calm, and ${code(0)} opens it well.`, ideas: [{ what: 'add', photo: code(4), instead_of: code(2), worth: 9, why: 'Stop 3 has a roof too' }, { what: 'swap', photo: code(6), instead_of: code(1), worth: 8, why: 'Stronger  shape' }, { what: 'cut', photo: code(2), instead_of: '', worth: 5, why: 'A bit soft' }] } : { say: 'Good to go.', ideas: codes.includes(code(5)) ? [{ what: 'add', photo: code(5), instead_of: '', worth: 8, why: 'No other door like it' }] : [] },
     together: { say: 'Warm.', order: [b.p], covers: [{ album: a.p, number: 3, worth: 8, why: 'Reads small' }, { album: b.p, number: 1, worth: 9, why: 'It is the cover' }], notes: [{ what: 'film', albums: [a.p, b.p], worth: 8, why: 'One warm, one cold' }, { what: 'mix', albums: [a.p], worth: 3, why: 'x' }], adds: [{ album: b.p, photo: code(5), worth: 8, why: 'No other door like it' }, { album: a.p, photo: code(4), worth: 8, why: 'Said already' }, { album: a.p, photo: code(0), worth: 9, why: 'It is in there' }, { album: b.p, photo: code(3), worth: 5, why: 'A bit more' }] } };
   return { stdout: reply({ codes_seen: codes, ...(over[name] ?? all[name]) as object }), stderr: '', code: 0 };
 });
@@ -123,4 +124,45 @@ test('the pages: it runs in the background, a stop leaves it alone, and pressing
   assert.equal((await post('run', { step: 'review' })).ok, true); await settle(); assert.deepEqual([jobs.started.length, jobs.started[1].step, !!jobs.started[1].early], [2, 'review', false]); assert.equal((await post('run', { step: 'review' })).ok, true); assert.equal(jobs.started.length, 2);
   await review(db, log, pretend(), run); jobs.end('done'); await settle(); assert.equal(jobs.started.length, 2); assert.equal((await post('run', { step: 'review' })).ok, false);
   const s = await post('review', { off: 'nothing:1' }); assert.equal(s.review.done, false); assert.equal((await post('review', { done: true })).review.done, true);
+});
+
+test('with Lightroom: Claude judges a photo only once it has it in the film, and may ask for others when none holds up', async () => {
+  mkdirSync(config.lightroom.folder, { recursive: true }); writeFileSync(catalogPath(), ''); db.exec('DELETE FROM review'); asked = []; const was = config.review.beside; (config.review as any).beside = 1;
+  const wants = () => trying(trip())!.wants.filter((w) => w.album === a.p).map((w) => w.shots), go = async () => { setTrying(db, run, { ...trying(trip())!, go: true }); await review(db, log, claude, run); };
+  // Nothing it sees at first holds up, so it asks for one more.
+  const plain = pretend(), claude = { ask: async (q: any) => { const r: any = await plain.ask(q); return q.name === `last-look-${a.p}-ideas` ? { ...r, ideas: [], more: [code(3)] } : q.name === `last-look-${a.p}-again` ? { ...r, ideas: [{ what: 'add', photo: code(3), instead_of: '', worth: 9, why: 'It holds up' }] } : r; } } as any;
+  try {
+    await review(db, log, claude, run); assert.equal(now().result, null); assert.deepEqual(now().trying, { early: true }); assert.ok(!asked.some((x) => x.name === 'album' && x.text.includes('The album: "Roofs"')));
+    const [first] = wants(); assert.ok(first.includes(ids[4])); assert.ok(![0, 1, 2, 3, 6].some((i) => first.includes(ids[i]))); // what is in the album, out of sight, or made already
+    // Only one of them could be made, so Claude is told about the other.
+    const doors = trying(trip())!.wants.find((w) => w.album === b.p)!.shots; assert.deepEqual(doors, [ids[5]]); await film(5); await go();
+    const one = asked.find((x) => x.name === 'album' && x.text.includes('The album: "Roofs"'))!; assert.match(one.text, /in the album's film too/); assert.match(one.text, new RegExp(`no picture in the film: ${code(4)}\\.`)); assert.match(one.text, new RegExp(`from the list below[^]*${code(3)}: Roof 3`));
+    assert.equal(now().result, null); assert.deepEqual(wants().at(-1), [ids[3]]); await film(3); await go();
+    const again = asked.find((x) => x.name === 'album' && x.text.includes('You then asked to see'))!; assert.ok(again.codes.includes(code(3))); assert.equal(asked.filter((x) => x.name === 'scout').length, new Set(asked.filter((x) => x.name === 'scout').map((x) => x.text)).size); // nothing is asked twice
+    const idea = () => now().result!.albums.find((x) => x.album === a.p)!.ideas.find((i) => i.what === 'add')!; assert.equal(idea().shot, ids[3]); assert.equal(idea().photo, runShots(db, run)[3].lead); assert.equal(trying(trip()), null);
+    // In another film, its picture has to be made again. Said no to, or taken, there is nothing to make.
+    const want = () => filmWants(db, trip()).find((w) => w.album === a.p); assert.deepEqual([want()!.look, want()!.shots, want()!.waits], ['L', [ids[3]], false]);
+    db.prepare("INSERT INTO look (id, name, grp, position) VALUES ('M', 'Another film', 'RNI Test', 1)").run(); act(db, { do: 'film', album: a.album, film: 'Another film' }, rev(db)); assert.equal(want()!.look, 'M'); assert.equal(idea().photo, undefined); act(db, { do: 'undo' }, rev(db)); assert.equal(want()!.look, 'L');
+    turnDown(db, run, idea().key, false); assert.equal(want(), undefined);
+  } finally { (config.review as any).beside = was; }
+});
+
+test('the pages: Lightroom puts the photos in the film, then the last look carries on, also when it can\'t', async () => {
+  db.exec("DELETE FROM review; DELETE FROM film_early;"); setTrying(db, run, null); act(db, { do: 'crop', album: a.album, shot: ids[0], at: 0.4 }, rev(db)); for (const x of [a, b]) if (!of(x).final) final(x);
+  const jobs = new Pretend(log), lightroom = new Pretend(log), server = await serve(db, log, 0, jobs, undefined, new Pretend(log), lightroom), at = `http://127.0.0.1:${(server.address() as AddressInfo).port}`; after(() => { server.closeAllConnections(); server.close(); });
+  const post = async (what: string, body: object = {}) => (await fetch(`${at}/api/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trip: run, ...body }) })).json() as any, settle = () => new Promise((r) => setTimeout(r, 60));
+  const until = async (n: number) => { for (let i = 0; i < 40 && jobs.started.length < n; i++) await settle(); assert.equal(jobs.started.length, n); };
+  await until(1); assert.equal(jobs.started[0].early, true); assert.equal(lightroom.started.length, 0);
+  // It stops for two photos that aren't in the film yet, and Lightroom has a turn.
+  db.exec("DELETE FROM film_render WHERE look_id = 'L' AND photo_id IN (SELECT lead_id FROM shot WHERE id IN (" + [ids[4], ids[5]].join() + '))'); setTrying(db, run, { early: true, go: false, wants: [{ album: a.p, look: 'L', shots: [ids[4], ids[5]] }] }); jobs.end('done'); await settle();
+  assert.equal(jobs.current!.half, true); assert.equal(jobs.started.length, 1); assert.deepEqual([lightroom.current!.kind, lightroom.current!.looks, lightroom.current!.shots, lightroom.current!.early], ['ideas', ['L'], [ids[4], ids[5]], true]);
+  // Asking for it meanwhile makes it yours, and starts nothing twice.
+  await post('run', { step: 'review' }); await settle(); assert.equal(jobs.started.length, 1); assert.equal(trying(trip())!.early, false);
+  // One is made and the other never will be: it goes on, and Lightroom doesn't try again.
+  await film(4); lightroom.end('done'); await until(2); assert.equal(jobs.started[1].step, 'review'); assert.ok(!jobs.started[1].early); assert.equal(trying(trip())!.go, true); assert.equal(lightroom.started.length, 1);
+  // A failure leaves nothing half done, and you can start again.
+  jobs.end('stopped'); await settle(); assert.equal(trying(trip()), null); assert.equal(jobs.started.length, 2);
+  // With Lightroom quit it goes on straight away, and leaves Lightroom closed.
+  await post('run', { step: 'review' }); await until(3); setTrying(db, run, { early: false, go: false, wants: [{ album: b.p, look: 'L', shots: [ids[4], ids[0]] }] }); db.prepare("DELETE FROM film_render WHERE look_id = 'L' AND photo_id = ?").run(runShots(db, run)[4].lead); jobs.end('done'); await settle();
+  assert.equal(lightroom.busy, true); Object.assign(lightroom.current!, { error: 'Adobe Lightroom Classic was closed.' }); lightroom.end('stopped'); await until(4); assert.equal(jobs.started[3].step, 'review'); assert.equal(lightroom.started.length, 2); jobs.end('stopped'); setTrying(db, run, null);
 });

@@ -98,6 +98,8 @@ export const config = {
     perPlace: 3, // and how many of those come from one place
     ask: 24, // more of the left out ones that Claude may ask to see, once it has read about all of them
     ideas: 5, // for one album
+    more: 8, // others Claude may ask for in the film, when nothing it saw holds up in it
+    words: 150, // and how many it can pick those from, in words
     unused: 90, // liked photos in no album, shown with all the albums together
     gate: 7, // how much an idea has to be worth, out of 10
   },
