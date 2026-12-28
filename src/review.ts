@@ -120,7 +120,7 @@ export function reviewState(db: Db, run: Run, themes: Theme[]) {
   const t = trying(run), wait = t && { early: t.early }; // Claude is waiting for Lightroom
   if (!row) return { result: null, final, open: 0, changed: false, done: false, trying: wait };
   const r = JSON.parse(row.result) as Review, off = new Set(JSON.parse(row.off) as string[]);
-  const albums = r.albums.filter((a) => by.has(a.album)).map((a) => ({ ...a, ideas: a.ideas.flatMap((i) => {
+  const albums = r.albums.filter((a) => by.has(a.album)).map((a) => ({ ...a, no: a.ideas.filter((i) => off.has(ideaKey(a.album, i))).length, ideas: a.ideas.flatMap((i) => { // no is how many you said no to
     const key = ideaKey(a.album, i), state = ideaState(i, by.get(a.album)!); 
     if (!state || off.has(key)) return [];
     const look = (i.what === 'add' || i.what === 'swap') && lookNamed(db, by.get(a.album)!.film), photo = look && filmed(db, i.shot, look.id); // photo is there once it is in the album's film
