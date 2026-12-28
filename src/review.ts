@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
+import { alike, likeness } from './alike.ts';
 import { config } from './config.ts';
-import { finishStage, stagesDone, type Db, type Run, type Shot } from './db.ts';
+import { finishStage, runShots, stagesDone, type Db, type Run, type Shot } from './db.ts';
 import { shortlisted } from './ideas.ts';
 import type { pickerState } from './picker.ts';
 import { readOutings } from './places.ts';
@@ -20,10 +21,10 @@ export interface Review {
   notes: { what: 'film' | 'photos' | 'mix'; albums: number[]; why: string }[];
   /** Albums that could still be made from the photos in none. theme says it in words, to ask Claude for more like it. */
 }
-interface Row { seen: string; result: string; off: string; done: number }
+interface Row { seen: string; result: string; off: string; done: number; picks: string }
 type Theme = ReturnType<typeof pickerState>['proposals'][number];
 
-const rowOf = (db: Db, run: number) => db.prepare('SELECT seen, result, off, done FROM review WHERE run_id = ?').get(run) as Row | undefined;
+const rowOf = (db: Db, run: number) => db.prepare('SELECT seen, result, off, done, picks FROM review WHERE run_id = ?').get(run) as Row | undefined;
 const finals = (db: Db, run: number) => db.prepare('SELECT a.id, a.proposal_id p, a.film, a.shape, a.final FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? ORDER BY a.id').all(run) as { id: number; p: number; film: string; shape: string; final: number }[];
 const shotsIn = (db: Db, album: number) => (db.prepare('SELECT shot_id id FROM album_shot WHERE album_id = ? ORDER BY position').all(album) as { id: number }[]).map((r) => r.id);
 
@@ -57,7 +58,7 @@ export function reviewDue(db: Db, run: Run): boolean {
 }
 
 export function saveReview(db: Db, run: number, seen: Record<string, string>, result: Review): void {
-  db.prepare('INSERT INTO review (run_id, seen, result) VALUES (?,?,?) ON CONFLICT(run_id) DO UPDATE SET seen = excluded.seen, result = excluded.result, done = 0').run(run, JSON.stringify(seen), JSON.stringify(result)); setTrying(db, run, null);
+  db.prepare("INSERT INTO review (run_id, seen, result) VALUES (?,?,?) ON CONFLICT(run_id) DO UPDATE SET seen = excluded.seen, result = excluded.result, done = 0, picks = '{}'").run(run, JSON.stringify(seen), JSON.stringify(result)); setTrying(db, run, null);
 }
 
 /** Photos Lightroom puts in the film of an album they aren't in. */
@@ -77,10 +78,11 @@ export function setTrying(db: Db, run: number, t: Trying | null): void {
 function ideaShots(db: Db, run: Run): FilmWant[] {
   const row = rowOf(db, run.id), out: FilmWant[] = []; if (!row) return out;
   const off = new Set(JSON.parse(row.off) as string[]), by = new Map(finals(db, run.id).map((a) => [a.p, a]));
+  const picks = JSON.parse(row.picks) as Record<string, number>;
   for (const { album, ideas } of (JSON.parse(row.result) as Review).albums) {
     const a = by.get(album), look = a && lookNamed(db, a.film); if (!look) continue;
     const cut = (db.prepare('SELECT shot_id id FROM album_cut WHERE album_id = ?').all(a.id) as { id: number }[]).map((r) => r.id), shots = shotsIn(db, a.id);
-    const open = ideas.filter((i) => (i.what === 'add' || i.what === 'swap') && !off.has(ideaKey(album, i)) && ideaState(i, { shots, cut }) === 'open').map((i) => i.shot);
+    const open = ideas.filter((i) => (i.what === 'add' || i.what === 'swap') && !off.has(ideaKey(album, i)) && ideaState(i, { shots, cut }, picks[ideaKey(album, i)]) === 'open').map((i) => i.shot);
     if (open.length) out.push({ album, look: look.id, shots: open });
   }
   return out;
@@ -100,11 +102,18 @@ export function turnDown(db: Db, run: number, key: string, back: boolean): void 
   const off = turnedDown(db, run).filter((k) => k !== key); if (!back) off.push(key.slice(0, 400));
   db.prepare('UPDATE review SET off = ? WHERE run_id = ?').run(JSON.stringify(off), run);
 }
+/** You took another photo than the one an idea had, so the idea is answered for as long as that one is in the album. */
+export function pickedFor(db: Db, run: number, key: string, shot: number): void {
+  const row = rowOf(db, run); if (row) db.prepare('UPDATE review SET picks = ? WHERE run_id = ?').run(JSON.stringify({ ...JSON.parse(row.picks), [key.slice(0, 400)]: shot }), run);
+}
+/** Photos of the same thing as this one that could go in an album too, the closest first. */
+export const moreLike = (db: Db, run: number, album: { shots: number[]; cut: number[]; shape: string }, shot: number): number[] => { const all = runShots(db, run); return alike(all, shot, leftOut(all, album), config.review.alike); };
 /** You are done with it, so uploading comes next. */
 export const closeReview = (db: Db, run: number): void => { db.prepare('UPDATE review SET done = 1 WHERE run_id = ?').run(run); };
 
 /** Where an idea stands, worked out from the album as it is now: taken up already, still open, or null when it makes no sense any more. */
-function ideaState(i: Idea, { shots, cut }: { shots: number[]; cut: number[] }): 'open' | 'taken' | null {
+function ideaState(i: Idea, { shots, cut }: { shots: number[]; cut: number[] }, pick?: number): 'open' | 'taken' | null {
+  if (pick && shots.includes(pick)) return 'taken'; // with another photo than Claude's
   const has = shots.includes(i.shot); if ((i.what === 'add' || i.what === 'swap') && !has && cut.includes(i.shot)) return null; // you had it in and cut it
   switch (i.what) {
     case 'add': return has ? 'taken' : 'open';
@@ -114,17 +123,21 @@ function ideaState(i: Idea, { shots, cut }: { shots: number[]; cut: number[] }):
   }
 }
 
-/** What the pages show of the last look. */
-export function reviewState(db: Db, run: Run, themes: Theme[]) {
+/** What the pages show of the last look. shown is the photos you were shown as more like an idea's, by album: those have a film picture too. */
+export function reviewState(db: Db, run: Run, themes: Theme[], shown = new Map<number, number[]>()) {
   const row = rowOf(db, run.id), final = themes.filter((p) => p.album?.final).length, by = new Map(themes.filter((p) => p.album?.shots.length).map((p) => [p.id, p.album!]));
   const t = trying(run), wait = t && { early: t.early }; // Claude is waiting for Lightroom
   if (!row) return { result: null, final, open: 0, changed: false, done: false, trying: wait };
   const r = JSON.parse(row.result) as Review, off = new Set(JSON.parse(row.off) as string[]);
-  const albums = r.albums.filter((a) => by.has(a.album)).map((a) => ({ ...a, no: a.ideas.filter((i) => off.has(ideaKey(a.album, i))).length, ideas: a.ideas.flatMap((i) => { // no is how many you said no to
-    const key = ideaKey(a.album, i), state = ideaState(i, by.get(a.album)!); 
+  const picks = JSON.parse(row.picks) as Record<string, number>; let like: ReturnType<typeof likeness> | undefined;
+  const inFilm = (album: number, s: number) => { const look = lookNamed(db, by.get(album)!.film); return look && filmed(db, s, look.id); };
+  const albums = r.albums.filter((a) => by.has(a.album)).map((a) => ({ ...a, films: Object.fromEntries((shown.get(a.album) ?? []).flatMap((s) => { const photo = inFilm(a.album, s); return photo ? [[s, photo]] : []; })), no: a.ideas.filter((i) => off.has(ideaKey(a.album, i))).length, ideas: a.ideas.flatMap((i) => { // no is how many you said no to
+    const key = ideaKey(a.album, i), album = by.get(a.album)!, state = ideaState(i, album, picks[key]);
     if (!state || off.has(key)) return [];
-    const look = (i.what === 'add' || i.what === 'swap') && lookNamed(db, by.get(a.album)!.film), photo = look && filmed(db, i.shot, look.id); // photo is there once it is in the album's film
-    return [{ ...i, key, state, ...(photo && { photo }) }];
+    const photo = (i.what === 'add' || i.what === 'swap') && inFilm(a.album, i.shot); // photo is there once it is in the album's film
+    // You may have added one yourself since, or found it another way. Claude can't have known, so the idea says so.
+    const have = i.what === 'add' && state === 'open' && album.shots.some((s) => (like ??= likeness(runShots(db, run.id)))(i.shot, s) >= config.review.same);
+    return [{ ...i, key, state, ...(photo && { photo }), ...(have && { have }) }];
   }) }));
   return { result: { say: r.say, order: r.order.filter((id) => by.has(id)), albums, notes: r.notes.filter((x) => x.albums.every((id) => by.has(id))) }, final, open: albums.reduce((n, a) => n + a.ideas.filter((i) => i.state === 'open').length, 0), changed: changed(db, run.id, row), done: !!row.done, trying: wait };
 }

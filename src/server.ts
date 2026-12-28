@@ -22,10 +22,10 @@ import { markingOrder } from './marking.ts';
 import { act, pickerState, Refused, rev, setFrame, setVerdict, Stale, ungathered } from './picker.ts';
 import { editPlace, readOutings } from './places.ts';
 import { folderPath, next, planCopies, planFilmPreviews, planAdvise, planGather, planReview, planSteer, planLook, planPrepare, planReady, planSuggest, STEPS, type Step } from './plans.ts';
-import { filmPath, isSetUp, keepFilm, looksFound, setFilmPhotos } from './previews.ts';
+import { filmed, filmPath, isSetUp, lookNamed, keepFilm, looksFound, setFilmPhotos } from './previews.ts';
 import { FilmQueue } from './queue.ts';
 import { planReset } from './reset.ts';
-import { closeReview, reviewState, turnDown } from './review.ts';
+import { closeReview, moreLike, pickedFor, reviewState, turnDown } from './review.ts';
 import { Preparer, readySecs } from './ready.ts';
 import { when } from './stages/look.ts';
 import { showTips } from './tips.ts';
@@ -115,6 +115,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         if (posts.busy) seen.change = Date.now();
         if (url.pathname === '/api/job') return send(200, { job: jobs.current, last: jobs.last, lastFilms: lightroom.last?.step === 'films' ? lightroom.last : null, ...films(known(url.searchParams.get('trip'))), copy: copying.current });
         if (url.pathname === '/api/chat') { if (chat.busy) seen.change = Date.now(); const trip = known(url.searchParams.get('trip')); return send(200, trip ? chat.state(trip) : { lines: [], doing: null }); } // an update waits while you wait for an answer
+        if (url.pathname === '/api/alike') return send(200, moreOf(getRun(db, url.searchParams.get('trip') ?? '').id, Number(url.searchParams.get('album')), Number(url.searchParams.get('shot'))));
         if (url.pathname === '/api/post') return send(200, await posts.state(getRun(db, url.searchParams.get('trip') ?? ''), Number(url.searchParams.get('album'))));
         if (url.pathname === '/api/names') return send(200, names.find(db, getRun(db, url.searchParams.get('trip') ?? '').id, Number(url.searchParams.get('start')), (url.searchParams.get('q') ?? '').slice(0, 120)));
         if (url.pathname === '/api/state') return send(200, await state(url.searchParams.get('trip') ?? undefined));
@@ -154,6 +155,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         if (b.do === 'write') posts.write(run, album); else if (b.do !== 'save') throw new Refused('Unknown action.');
         log.event('change', { what, do: b.do, album }); return send(200, await posts.state(run, album)); // nor do these
       }
+      if (what === 'alike') { const album = Number(b.album), m = moreOf(run.id, album, Number(b.shot)); if (isSetUp()) early.show(album, m.list.map((x) => x.shot)); return send(200, { ...m, coming: early.coming(album) }); }
       if (what === 'plan' || what === 'run') {
         const step = b.step as Step; if (!STEPS.includes(step)) throw new Refused('Unknown step.');
         if (what === 'run' && step === 'finish' && b.sure !== true) throw new Refused('Say that your albums are in Lightroom first.');
@@ -201,7 +203,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         db.prepare('INSERT INTO taste (shot_id, mark) VALUES (?,?) ON CONFLICT(shot_id) DO UPDATE SET mark = excluded.mark').run(b.shot, b.mark);
       } else if (what === 'place') editPlace(db, run.id, b.edit);
       else if (what === 'place-list') await names.get(db, run.id);
-      else if (what === 'album') { act(db, b.action, Number(b.rev)); if (b.action.do === 'pick') { early.clear(Number(b.action.proposal)); early.clear(Number(b.action.proposal), 'whole'); if (ungathered(db, run.id).length) await also('gather', run); } if (['add', 'remove', 'swap'].includes(b.action.do)) early.touch(Number(b.action.album)); if (b.action.do === 'narrowed') early.settle(Number(b.action.album)); }
+      else if (what === 'album') { act(db, b.action, Number(b.rev)); if (b.for) pickedFor(db, run.id, String(b.for), Number(b.action.shot)); if (b.action.do === 'pick') { early.clear(Number(b.action.proposal)); early.clear(Number(b.action.proposal), 'whole'); if (ungathered(db, run.id).length) await also('gather', run); } if (['add', 'remove', 'swap'].includes(b.action.do)) early.touch(Number(b.action.album)); if (b.action.do === 'narrowed') early.settle(Number(b.action.album)); }
       else if (what === 'theme') { addTheme(db, run.id, b.text); reopen(db, run.id); await also('gather', run); }
       else if (what === 'theme-title') { const { was, now } = renameTheme(db, run.id, Number(b.proposal), b.title), j = jobs.current; if (j?.step === 'gather' && j.trip === run.id && j.stage === `find photos for ${was}`) j.stage = `find photos for ${now}`; retitled(); }
       else if (what === 'shortlisted') settle(db, run.id);
@@ -255,6 +257,12 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
     return a;
   }
 
+  /** Photos of the same thing as this one, for an album, with their picture in its film where there is one. */
+  function moreOf(run: number, album: number, shot: number) {
+    const a = albumOf(run, album), look = lookNamed(db, a.film);
+    return { list: moreLike(db, run, a, shot).map((s) => ({ shot: s, photo: (look && filmed(db, s, look.id)) ?? null })), coming: early.coming(album) };
+  }
+
   function trips() {
     return (db.prepare('SELECT * FROM run ORDER BY id DESC').all() as Run[]).map((r) => {
       const t = db.prepare('SELECT MIN(p.taken) a, MAX(p.taken) b, COUNT(*) n FROM run_shot x JOIN shot s ON s.id = x.shot_id JOIN photo p ON p.id = s.lead_id WHERE x.run_id = ?').get(r.id) as { a: number | null; b: number | null; n: number };
@@ -277,7 +285,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       placeList: names.state(db, run.id),
       places: readOutings(db, run.id).map((o) => { const t = o.shots.map((s) => shots.find((x) => x.id === s)?.taken ?? null).filter((x) => x !== null); return { ...o, near: offers.get(o.start)?.near ?? [], meant: offers.get(o.start)?.meant ?? null, from: when(t[0] ?? null), to: when(t.at(-1) ?? null) }; }),
       marking: { ask: order.ask, order: order.order, marks: Object.fromEntries(shots.filter((s) => s.mark).map((s) => [s.id, s.mark])) },
-      picker: { ...picker, proposals: picker.proposals.map((p) => ({ ...p, album: p.album && { ...p.album, copy: at.get(p.album.id) ?? null } })) }, review: reviewState(db, run, picker.proposals), gate: g, shortlisted: shortlisted(db, run.id), search: asked.search(run), compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), posts: posts.first(run.id), rev: rev(db),
+      picker: { ...picker, proposals: picker.proposals.map((p) => ({ ...p, album: p.album && { ...p.album, copy: at.get(p.album.id) ?? null } })) }, review: reviewState(db, run, picker.proposals, early.shown), gate: g, shortlisted: shortlisted(db, run.id), search: asked.search(run), compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), posts: posts.first(run.id), rev: rev(db),
     };
   }
 

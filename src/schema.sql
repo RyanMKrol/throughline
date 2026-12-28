@@ -199,8 +199,9 @@ CREATE TABLE IF NOT EXISTS chat (
 );
 -- Claude's last look at a trip's finalized albums. seen is how each of them stood (JSON), result what Claude had to say (JSON).
 -- off is the ideas you turned down (JSON), kept when Claude looks again. done is 1 once you went on to uploading.
+-- picks is the photo you took in place of the one an idea had, by the idea's key (JSON).
 CREATE TABLE IF NOT EXISTS review (
   run_id INTEGER PRIMARY KEY REFERENCES run(id) ON DELETE CASCADE,
-  seen TEXT NOT NULL, result TEXT NOT NULL, off TEXT NOT NULL DEFAULT '[]', done INTEGER NOT NULL DEFAULT 0
+  seen TEXT NOT NULL, result TEXT NOT NULL, off TEXT NOT NULL DEFAULT '[]', done INTEGER NOT NULL DEFAULT 0, picks TEXT NOT NULL DEFAULT '{}'
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);

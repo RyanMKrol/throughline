@@ -100,6 +100,8 @@ export const config = {
     ideas: 5, // for one album
     more: 8, // others Claude may ask for in the film, when nothing it saw holds up in it
     words: 150, // and how many it can pick those from, in words
+    alike: { least: 0.18, most: 24 }, // photos shown under "More like this", and how alike they have to be
+    same: 0.6, // from here on two photos are of the same thing
     unused: 90, // liked photos in no album, shown with all the albums together
     gate: 7, // how much an idea has to be worth, out of 10
   },

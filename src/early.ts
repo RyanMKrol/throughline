@@ -3,12 +3,12 @@ import { getRun, runShots, stagesDone, type Db } from './db.ts';
 import type { Job, Jobs } from './jobs.ts';
 import { findLooks, saveLooks } from './looks.ts';
 import { pool } from './picker.ts';
-import { contrasting, filmState, isSetUp, lacking, lacks, looksFound, setFilmPhotos, standIns, untried, wholeLooks } from './previews.ts';
+import { contrasting, filmState, isSetUp, lacking, lacks, looksFound, lookNamed, setFilmPhotos, standIns, untried, wholeLooks } from './previews.ts';
 import type { FilmQueue, Kind } from './queue.ts';
 import type { Preparer } from './ready.ts';
 import { filmWants } from './review.ts';
 
-/** ideas is for photos the last look wants to bring into an album, in that album's film. waits says that Claude can't go on without them. */
+/** ideas is for photos the last look wants to bring into an album, in that album's film, and for more like those that you are looking at. waits says that Claude can't go on without them. */
 interface Want { album: number; waits?: boolean; kind: Kind | 'ideas'; looks: string[]; title: string; trip: number; shots: number[]; chosen: number[]; missing: boolean; own: boolean; due: number }
 const settled = (w: Want) => Date.now() >= w.due;
 const same = <T>(a: T[] = [], b: T[] = []) => a.length === b.length && a.every((x) => b.includes(x));
@@ -26,6 +26,8 @@ export class Early {
   /** Why nothing starts: Lightroom was quit or can't be opened. It waits for you, or for Lightroom to work again, also after the tool restarts. */
   get problem(): string { return (this.db.prepare("SELECT value FROM meta WHERE key = 'early-problem'").get() as { value: string } | undefined)?.value ?? ''; }
   set problem(why: string) { if (why !== this.problem) this.db.prepare("INSERT INTO meta (key, value) VALUES ('early-problem', ?) ON CONFLICT DO UPDATE SET value = excluded.value").run(why); }
+  /** Photos you were shown as more like an idea's, by album. Until the tool restarts. */
+  readonly shown = new Map<number, number[]>(); private watching = 0;
   private wants: Want[] = []; private changed = new Map<number, number>(); private kept = new Map<number, number>(); private timer?: NodeJS.Timeout; private given = new Set<string>(); private halted: (() => void)[] = []; private scan?: Promise<void>;
   constructor(private db: Db, private lightroom: Jobs, private queue: FilmQueue, private preparer: Preparer) {}
 
@@ -50,7 +52,7 @@ export class Early {
       if (!trips.has(r.trip)) { trips.set(r.trip, runShots(this.db, r.trip)); wants.set(r.trip, filmWants(this.db, getRun(this.db, String(r.trip)))); }
       const byId = new Map(trips.get(r.trip)!.map((s) => [s.id, s])), chosen = (this.db.prepare('SELECT shot_id FROM album_shot WHERE album_id = ? ORDER BY position').all(r.id) as { shot_id: number }[]).map((x) => x.shot_id);
       const since = this.changed.get(r.album) ?? -Infinity, due = chosen.length ? since + config.lightroom.settleMs : -Infinity, of = { album: r.album, title: r.title, trip: r.trip, chosen, due };
-      const mine = wants.get(r.trip)!.filter((w) => w.album === r.album);
+      const film = this.shown.has(r.album) && lookNamed(this.db, r.film), mine = [...(film ? [{ album: r.album, look: film.id, shots: this.shown.get(r.album)!, waits: false }] : []), ...wants.get(r.trip)!.filter((w) => w.album === r.album)];
       if (mine.length) {
         const look = mine[0].look, left = (w: typeof mine) => w.flatMap((x) => x.shots).filter((s) => byId.has(s) && !this.given.has(`${r.album} ${look} ${s}`)), shots = [...new Set(left(mine))];
         if (shots.length) ideas.push({ ...of, due: -Infinity, kind: 'ideas', looks: [look], shots, missing: untried(this.db, shots, [look]), own: true, waits: untried(this.db, [...new Set(left(mine.filter((w) => w.waits)))], [look]) });
@@ -68,7 +70,7 @@ export class Early {
       const v = filmState(this.db, r.album, chosen, byId, looks), shots = v.photos.map((p) => p.shot);
       if (shots.length) out.push({ ...of, kind: 'three', looks: [], shots, missing: v.status !== 'ready', own: v.photos.some((p) => !p.stand && lacks(p, looks)) });
     }
-    return [...whole.sort((a, b) => (a.since < b.since ? -1 : a.since > b.since ? 1 : 0)), ...ideas.sort((a, b) => Number(b.waits) - Number(a.waits)), ...out]; // shortlists in the order you began them, also when several join the queue at once
+    return [...whole.sort((a, b) => (a.since < b.since ? -1 : a.since > b.since ? 1 : 0)), ...ideas.sort((a, b) => Number(b.album === this.watching) - Number(a.album === this.watching) || Number(b.waits) - Number(a.waits)), ...out]; // shortlists in the order you began them, also when several join the queue at once
   }
 
   /** Brings the queue in line with your shortlists: what a whole album lacks joins it, and what nobody wants any more leaves. Called before the queue starts anything. */
@@ -121,6 +123,14 @@ export class Early {
     return !!w && (kind === 'whole' ? w.missing : w.own);
   }
 
+  /** You are looking at more photos like an idea's, so those go in the album's film first. Other background work makes way, and what it made is kept. */
+  show(album: number, shots: number[]): void {
+    for (const x of this.given) if (x.startsWith(`${album} `) && shots.includes(Number(x.split(' ').at(-1)))) this.given.delete(x); // you want it now, so one that was given up on gets another try
+    this.shown.set(album, [...new Set([...shots, ...(this.shown.get(album) ?? [])])]); this.watching = album; const now = this.working;
+    if (now && !(now.kind === 'ideas' && now.album === album) && this.list().some((w) => w.album === album && w.kind === 'ideas' && w.missing)) this.lightroom.stop(); else this.next();
+  }
+  /** Whether Lightroom is on those, or will be. */
+  coming(album: number): boolean { return !this.problem && !this.queue.held && this.list().some((w) => w.album === album && w.kind === 'ideas' && w.missing); }
   /** You shortlisted a film. More may follow, so its album waits a moment for those. */
   keep(album: number): void { this.kept.set(album, Date.now()); this.clear(album, 'whole'); }
   /** You are still choosing photos for these albums, so their previews wait until you have paused for a moment. */
