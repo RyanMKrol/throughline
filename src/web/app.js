@@ -188,7 +188,7 @@ function follow() {
     if (!overs.length && !readied && !another && live(job) === !!were[0] && live(filming) === !!were[1] && had?.state === queue.ready?.state) { tick(); await fillIn(); return follow(); }
     await load();
     // What Claude found among the films changes one button there, so a wall of pictures you are going through stays as it is.
-    if (overs.length && overs.every((x) => x.step === 'advise') && !another && !readied && where().page === 'films' && album_() && $('short')) { frameUp(); shortTools(album_()); wayOn(album_()); } else draw();
+    if (overs.length && overs.every((x) => x.step === 'advise') && !another && !readied && where().page === 'films' && album_() && $('kept')) { frameUp(); shortTools(album_()); wayOn(album_()); } else draw();
     if (readied && !toldReady.has(had.trip)) { toldReady.add(had.trip); toast(`${queue.ready.name}: every photo is ready for films.`); }
     for (const over of overs) ended(over);
   }, running() || making_() || copying() ? 1000 : 4000);
@@ -798,24 +798,22 @@ let lastAlbum = null, openTall = false;
 // ---- portrait or landscape ----
 /** Which way round the album is. You say so, whenever you like, and nothing is chosen for you. */
 function shapeBox(p, a) {
-  const wide = a.strong.filter((s) => info(s).wide).length, tall = a.strong.length - wide;
-  const pick = (shape, label, say) => h('button', { className: 'way', ariaPressed: String(a.shape === shape), 'data-shape': shape, onclick: () => a.shape !== shape && change({ do: 'shape', album: a.id, shape }) }, h('i', { className: shape }), h('span', {}, label, h('small', {}, say)));
-  return h('div', { className: `ways ${a.shape ? '' : 'ask'}`, role: 'group', 'aria-label': 'Which way round is this album?' }, h('strong', {}, a.shape ? 'This album is' : 'Which way round is this album?'),
-    h('div', { className: 'row' }, pick('portrait', 'Portrait', wide ? `${tall} upright, ${wide} wide to crop` : `${tall} upright`), pick('landscape', 'Landscape', `${wide} wide`)),
-    h('p', { className: 'small quiet', id: 'wayssay' }, waysSay(a)));
+  const pick = (shape, label) => h('button', { className: 'way', ariaPressed: String(a.shape === shape), 'data-shape': shape, onclick: () => a.shape !== shape && change({ do: 'shape', album: a.id, shape }) }, h('i', { className: shape }), label);
+  return h('div', { className: `row switch ways ${a.shape ? '' : 'ask'}`, role: 'group', 'aria-label': 'Which way round is this album?' }, !a.shape && h('strong', {}, 'Which way round?'), pick('portrait', 'Portrait'), pick('landscape', 'Landscape'));
 }
 function waysSay(a) {
   const odd = a.shape === 'landscape' ? a.shots.filter((s) => !info(s).wide).length : 0;
-  return odd ? `${count(odd, 'photo')} you chose ${odd === 1 ? 'is' : 'are'} upright, so ${odd === 1 ? 'it gets' : 'they get'} cropped.` : a.shape ? 'Change your mind any time.' : 'Instagram uses one shape for the whole post. You need it before the films.';
+  return odd ? `${count(odd, 'photo')} you chose ${odd === 1 ? 'is' : 'are'} upright, so ${odd === 1 ? 'it gets' : 'they get'} cropped.` : '';
 }
 /** Nothing after choosing photos opens for an album with photos until you have said which way round it is. */
 const needsShape = (p) => p.album.shots.length > 0 && !p.album.shape && !S.done.finish;
 const sayShape = (p, shape) => change({ do: 'shape', album: p.album.id, shape });
-/** In place of a film page: the question, with your own photos in both shapes. One press answers it and opens the page you asked for. */
-function askShape(p) {
-  const shots = p.album.shots.slice(0, 3), way = (shape, label) => h('button', { 'data-shape': shape, onclick: () => sayShape(p, shape).then(openFilms).then(draw) }, h('span', { className: 'as' }, shots.map((s) => h('img', { src: src(s, 900), alt: '' }))), h('strong', {}, label));
-  show(h('h1', {}, 'Portrait or landscape?'), h('p', { className: 'quiet' }, 'Instagram uses one shape for the whole post. You can still change it on Choose photos.'),
-    h('div', { className: 'bothways', role: 'group', 'aria-label': 'Which way round is this album?' }, way('portrait', 'Portrait'), way('landscape', 'Landscape')));
+/** The question on a page of its own, with one of your photos in both shapes. It comes before you choose photos, where it can wait, and in place of a film page, where it can't. One press answers it and goes on. */
+function askShape(p, later = false) {
+  const a = p.album, one = a.shots[0] ?? a.standouts[0] ?? a.strong[0] ?? p.members[0], wide = a.strong.filter((s) => info(s).wide).length, say = later && a.gathered && a.strong.length > 0;
+  const way = (shape, label, more, turn) => { const print = h('span', { className: 'snap deal', style: `--r: ${RATIO[shape]}; --turn: ${turn}deg` }, one ? h('img', { src: src(one, 1620), alt: '' }) : h('i')); return h('button', { 'data-shape': shape, onclick: () => sayShape(p, shape).then(openFilms).then(draw) }, print, h('strong', {}, label), more && h('span', { className: 'quiet' }, more)); };
+  show(asks_('Portrait or landscape?', 'Instagram gives every photo in a post one shape. You can change it later.', later && h('button', { onclick: () => { remember(`shape-later-${a.id}`, 'yes'); draw(); } }, 'Show me the photos first')),
+    h('div', { className: 'shapes', role: 'group', 'aria-label': 'Which way round is this album?' }, way('portrait', 'Portrait', say && (wide ? 'Wide photos fit too, cropped' : count(a.strong.length, 'photo')), -2), way('landscape', 'Landscape', say && (wide ? `Only the ${wide} wide ones` : 'None of these are wide'), 1.5)));
 }
 /** Moves a photo's crop on the page. It is saved once you let go. */
 function moveCrop(s, at) { const p = album_(); p.album.crops[s] = Math.max(0, Math.min(1, at)); document.querySelectorAll(`.cell[data-shot="${s}"]`).forEach((b) => paintCell(b, p)); }
@@ -850,7 +848,7 @@ const STEPS = [
   { id: 'made', t: 'Film previews', to: (p) => filmLink(p), pages: [], auto: true, done: (a) => !!a.film || a.previews.kept.length > 0 || a.previews.status === 'ready' && !a.previews.photos.some((x) => x.stand) },
   { id: 'films', t: 'Compare films', to: (p) => filmLink(p), pages: ['films', 'missed'], done: (a) => !!a.film || a.previews.kept.length > 0 },
   { id: 'album', t: 'Album previews', to: (p) => wholeLink(p), pages: [], auto: true, done: (a) => !!a.film || a.whole.looks.length > 0 && a.whole.photos.length > 0 && !missing(a.whole, a.whole.looks).pictures },
-  { id: 'whole', t: 'Pick the film', to: (p) => wholeLink(p), pages: ['whole'], done: (a) => !!a.film }];
+  { id: 'whole', t: 'Pick the film', to: (p) => wholeLink(p), pages: ['whole', 'done'], done: (a) => !!a.film }];
 const stepAt = (id) => STEPS.findIndex((s) => s.id === id), stepDone = (p, id) => STEPS[stepAt(id)].done(p.album);
 const albumsNow = () => S.picker.proposals.filter((p) => p.album).sort((a, b) => a.album.id - b.album.id);
 const stepLink = (p, id) => STEPS[stepAt(id)].to(p);
@@ -898,8 +896,9 @@ function albumPage() {
   if (!p) return location.replace(link('home'));
   if (lastAlbum !== p.id) { lastAlbum = p.id; looking = 'photos'; openMore = openRest = openTall = false; }
   const a = p.album;
-  show(!sameWords(p) && h('p', { className: 'quiet' }, p.detail.same),
-    h('div', { className: 'row' }, h('button', { className: 'plain', onclick: () => unpick(p) }, 'Remove this album')), choosing(p, a));
+  if (!a.shape && !a.shots.length && !S.done.finish && !remember(`shape-later-${a.id}`)) return askShape(p, true);
+  show(asks_('Circle the ones you like', sameWords(p) ? 'More than you need. You narrow them down next.' : p.detail.same, shapeBox(p, a)), choosing(p, a),
+    h('p', { className: 'section' }, h('button', { className: 'plain', onclick: () => unpick(p) }, 'Remove this album')));
   bar(p);
 }
 
@@ -925,10 +924,10 @@ function choosing(p, a) {
   const timed = remember('wall-order') === 'time', nth = timed && new Map(S.picker.order.map((s, i) => [s, i])), sorted = (list) => (timed ? [...list].sort((x, y) => nth.get(x) - nth.get(y)) : list); // the trip's own order is the order the photos were taken in
   const strong = sorted(flat ? a.strong.filter(wide) : a.strong), loose = sorted(flat ? a.loose.filter(wide) : a.loose), tall = sorted(flat ? [...a.strong, ...a.loose].filter((s) => !wide(s)) : []), rest = sorted(flat ? [...others.filter(wide), ...others.filter((s) => !wide(s))] : others);
   const by = (time, label) => h('button', { ariaPressed: String(timed === time), onclick: () => { remember('wall-order', time ? 'time' : 'fit'); draw(); } }, label);
-  const hint = h('p', { className: 'quiet small hint' }, `${count(strong.length, flat ? 'wide photo' : 'photo')} that ${strong.length === 1 ? 'fits' : 'fit'}, ${timed ? 'in the order you took them' : 'closest first'}. Press any you might want: you narrow them down next.${a.shape && !flat ? ' Then drag the bright part to set the crop.' : ''}`);
+  const hint = h('p', { className: 'quiet small hint' }, `${count(strong.length, flat ? 'wide photo' : 'photo')} that ${strong.length === 1 ? 'fits' : 'fit'}, ${timed ? 'in the order you took them' : 'closest first'}. ${a.shape && !flat ? ' Drag the bright part of one you chose to set its crop.' : ''}`);
   const grid = (list) => h('div', { className: `wall ${flat ? 'flat' : ''}` }, list.map((s) => cell(p, s, list)), h('i'));
   const part = (label, list, open, set, note) => { const box = h('details', { className: 'section', open, ontoggle: () => { set(box.open); if (box.open && !box.querySelector('.wall')) box.append(grid(list)); } }, h('summary', {}, label), note && h('p', { className: 'quiet small' }, note), open && grid(list)); return list.length > 0 && box; };
-  return [shapeBox(p, a), h('div', { className: 'row tools' }, photoSize(), h('div', { className: 'row', role: 'group', 'aria-label': 'Sort by' }, h('span', { 'aria-hidden': 'true' }, 'Sort by'), by(false, 'Best fit'), by(true, 'Time taken')), a.standouts.length > 0 && h('label', { className: 'row' }, labels, star(), `Claude's standouts (${a.standouts.length})`)),
+  return [h('p', { className: 'small quiet', id: 'wayssay' }, waysSay(a)), h('div', { className: 'row tools' }, photoSize(), h('div', { className: 'row', role: 'group', 'aria-label': 'Sort by' }, h('span', { 'aria-hidden': 'true' }, 'Sort by'), by(false, 'Best fit'), by(true, 'Time taken')), a.standouts.length > 0 && h('label', { className: 'row' }, labels, star(), `Claude's standouts (${a.standouts.length})`)),
     !a.gathered && (mine && running() ? h('div', { className: 'found' }, onIt('Claude is still finding more. Start choosing now.'))
       : waitsHere('gather') ? h('p', { className: 'found' }, `Claude will find more. ${waitingWords(waitsHere('gather'))} Start choosing now.`)
       : h('div', { className: 'found' }, mine && failed() && ending(), h('p', {}, p.own ? 'Claude can find the photos for this.' : 'So far these are just the examples. Claude can find the rest.'), h('button', { className: 'main', onclick: () => start('gather') }, 'Find every photo that fits'))),
@@ -981,11 +980,13 @@ function change(action, more) {
 const choose = (s) => { const a = album_().album; return change({ do: !a.shots.includes(s) ? 'add' : where().page === 'narrow' ? 'cut' : 'remove', album: a.id, shot: s }); };
 async function frame(shot, id) { const s = await post('frame', { shot, photo: id }); if (s) { S = s; where().page === 'album' ? repaint() : draw(); } }
 
+/** The album's photos in the tray, in their order. In a film once it has one and they are made. */
+const photoTray = (p) => h('div', { className: 'tray', 'data-keep': 'tray' }, p.album.shots.map((s) => shaped(h('button', { className: 'ph', 'aria-label': `See ${info(s).name} larger`, onclick: () => view(p.album.shots, p.album.shots.indexOf(s)) }, h('img', { src: where().page === 'done' && inFilm(p, s, 360) || src(s, 360), alt: '', loading: 'lazy' })), p, s)));
 function bar(p) {
   const a = p.album;
   if (returning(p)) return backFoot(p, h('a', { className: 'btn', href: narrowLink(p) }, 'Narrow down'));
   $('bar').hidden = false;
-  $('bar').replaceChildren(h('div', { className: 'tray' }, a.shots.length ? a.shots.map((s) => shaped(h('button', { className: 'ph', 'aria-label': `See ${info(s).name} larger`, onclick: () => view(a.shots, a.shots.indexOf(s)) }, img(s, 360, '')), p, s)) : h('span', { className: 'quiet' }, 'Nothing chosen yet')),
+  $('bar').replaceChildren(a.shots.length ? photoTray(p) : h('div', { className: 'tray' }, h('span', { className: 'quiet' }, 'Nothing chosen yet')),
     h('div', { className: 'row' }, S.picker.undo && h('button', { onclick: () => change({ do: 'undo' }), title: `Undo ${S.picker.undo}` }, 'Undo'), h('span', {}, `${a.shots.length} chosen`), !a.shots.length ? null : a.narrowed ? h('a', { className: `btn ${candidate(p) ? '' : 'main'}`, href: filmLink(p) }, 'Compare films') : h('a', { className: 'btn main', href: narrowLink(p) }, 'Narrow down')));
 }
 
@@ -998,10 +999,10 @@ function narrowPage() {
   const a = p.album, tab = (k, label) => h('button', { ariaPressed: String(looking === k), 'data-tab': k, onclick: () => { looking = k; draw(); scrollTo(0, 0); } }, label);
   if (!a.shots.length && !a.cut.length) return show(h('h1', {}, 'Nothing to narrow down yet'), h('p', { className: 'quiet' }, 'Choose every photo you might want first.'), h('a', { className: 'btn main', href: albumLink(p) }, 'Choose photos'));
   const step = (d, label) => h('button', { 'data-aim': d, 'aria-label': label, onclick: () => aim(p, d) }, d < 0 ? '−' : '+');
-  show(h('div', { className: 'aim' }, h('h1', { id: 'tocut', 'aria-live': 'polite' }), h('div', { className: 'row', role: 'group', 'aria-label': 'How many photos to aim for' }, h('span', {}, 'Aim for'), step(-1, 'Aim for one fewer'), h('strong', { id: 'aimed' }), step(1, 'Aim for one more'))),
-    !a.shape && a.shots.length > 0 && shapeBox(p, a),
+  show(h('header', { className: 'question' }, h('div', {}, h('h1', { id: 'tocut', 'aria-live': 'polite' }), h('p', { className: 'quiet' }, looking === 'order' ? a.shots.length > 1 ? 'Drag a photo to where you want it. The first one is the cover.' : 'Just the one, so it is the cover.' : `Press a photo to cut it.${a.shape ? ' Drag the bright part to set its crop.' : ''}`)),
+      h('div', { className: 'row corner' }, !a.shape && a.shots.length > 0 && shapeBox(p, a), h('div', { className: 'dial', role: 'group', 'aria-label': 'How many photos to aim for' }, h('span', {}, 'Aim for'), step(-1, 'Aim for one fewer'), h('strong', { id: 'aimed' }), step(1, 'Aim for one more')))),
     h('div', { className: 'row tools' }, h('div', { className: 'row', role: 'group', 'aria-label': 'Show' }, tab('photos', 'Cut'), tab('order', 'Put in order')), looking === 'photos' && photoSize('narrow-size', 200, 300)),
-    looking === 'order' ? ordering(p, a) : [h('p', { className: 'quiet small hint' }, `Press a photo to cut it.${a.shape ? ' Drag the bright part to set its crop.' : ''}`), h('div', { className: 'wall narrow' }, a.shots.map((s) => cell(p, s, a.shots)), h('i')),
+    looking === 'order' ? ordering(p, a) : [h('div', { className: 'wall narrow' }, a.shots.map((s) => cell(p, s, a.shots)), h('i')),
       h('details', { id: 'cut', className: 'section', open: openCut, ontoggle: (e) => { openCut = e.target.open; } }, h('summary', {}), h('div', { className: 'cuts' }))]);
   narrowSays(p);
 }
@@ -1012,11 +1013,11 @@ function narrowSays(p) {
   $('tocut').textContent = !n ? 'You cut them all' : over > 0 && a.narrowed ? `${n} photos, all in` : over > 0 ? `${n} down to ${want}` : over ? `${count(n, 'photo')}, room for ${-over} more` : `Down to ${n}. Nice.`;
   $('aimed').textContent = want; for (const b of document.querySelectorAll('[data-aim]')) b.disabled = want + Number(b.dataset.aim) < 1 || want + Number(b.dataset.aim) > most;
   const box = $('cut'); if (box) {
-    box.hidden = !a.cut.length; box.firstChild.textContent = `Cut (${a.cut.length})`;
+    box.hidden = !a.cut.length; box.firstChild.textContent = `On the cutting room floor (${a.cut.length})`;
     box.lastChild.replaceChildren(...[...a.cut].reverse().map((s) => h('div', {}, photo(s, a.cut), h('button', { className: 'small', 'data-back': s, 'aria-label': `Bring back ${info(s).name}`, onclick: () => choose(s) }, 'Bring back'))));
   }
   if (returning(p)) return backFoot(p, h('a', { className: 'btn', href: albumLink(p) }, 'Choose more'));
-  foot(over > 0 && a.narrowed ? `Keeping all ${n}` : over > 0 ? `${over} more to cut${n > most ? `. Instagram takes ${most} at most.` : ''}` : n ? 'These are the ones' : 'Bring some back, or choose others', S.picker.undo && h('button', { onclick: () => change({ do: 'undo' }), title: `Undo ${S.picker.undo}` }, 'Undo'), h('a', { className: 'btn', href: albumLink(p) }, 'Choose more'),
+  trayOf(over > 0 && a.narrowed ? `Keeping all ${n}` : over > 0 ? `${over} more to cut${n > most ? `. Instagram takes ${most} at most.` : ''}` : n ? 'These are the ones' : 'Bring some back, or choose others', looking === 'photos' && n > 0 && photoTray(p), S.picker.undo && h('button', { onclick: () => change({ do: 'undo' }), title: `Undo ${S.picker.undo}` }, 'Undo'), h('a', { className: 'btn', href: albumLink(p) }, 'Choose more'),
     n > 0 && (a.narrowed ? h('a', { className: `btn ${candidate(p) ? '' : 'main'}`, href: filmLink(p) }, 'Compare films') : h('button', { id: 'narrowed', className: over > 0 ? '' : 'main', onclick: () => (over > 0 ? askSure(p) : narrowed(p)) }, over > 0 ? `Keep all ${n}` : 'Done, compare films')));
 }
 const narrowed = (p) => change({ do: 'narrowed', album: p.album.id }).then((s) => { if (s) location.hash = filmLink(p); });
@@ -1053,7 +1054,7 @@ function ordering(p, a) {
   const list = h('ol', { className: `edit order ${a.shape ? 'one-shape' : ''}` }, a.shots.map((s) => h('li', { 'data-shot': s }, shaped(photo(s, ordered, { size: 900 }), p, s), h('p', {}, h('strong', {}), ` ${info(s).name}`),
     h('div', { className: 'row' }, h('button', { 'data-by': -1, onclick: (e) => nudge(e.currentTarget, -1), 'aria-label': `Move ${info(s).name} earlier` }, '←'), h('button', { 'data-by': 1, onclick: (e) => nudge(e.currentTarget, 1), 'aria-label': `Move ${info(s).name} later` }, '→'), h('button', { onclick: () => choose(s) }, 'Cut')))));
   number(list); sortable(list);
-  return [h('p', { className: 'quiet small hint' }, a.shots.length > 1 ? 'Drag a photo to where you want it. The first one is the cover.' : 'Just the one, so it is the cover.'), h('div', { className: 'spread' }, h('div', {}, post45(p, ordered)), list)];
+  return [h('div', { className: 'spread' }, h('div', {}, post45(p, ordered)), list)];
 }
 const shotsIn = (list) => [...list.children].filter((x) => x.dataset.shot).map((x) => Number(x.dataset.shot));
 function number(list) { if (list.matches('.prints')) return; [...list.children].forEach((x, i, all) => { x.querySelector('strong').textContent = i ? i + 1 : '1, cover'; x.querySelector('[data-by="-1"]').disabled = i === 0; x.querySelector('[data-by="1"]').disabled = i === all.length - 1; }); }
@@ -1419,11 +1420,21 @@ function backFoot(p, way) {
 function foot(say, ...ways) { $('bar').hidden = false; $('bar').replaceChildren(h('strong', { className: 'say' }, say), h('div', { className: 'row' }, ways)); }
 /** The album to go on to from this one: the first that waits for you, or else the first that isn't finished. Its page says what is being made. */
 const nextAlbum = (p) => { const left = inTurn().filter((x) => x !== p && standing(x).kind !== 'done'); return left.find((x) => standing(x).kind === 'you') ?? left[0]; };
-/** You are done with this album, so the next one opens. After the last one you stay, and the way on is Claude's last look. */
+const doneLink = (p) => `#done/${S.trip.id}/${p.id}`;
+/** You are done with this album, which gets a page of its own. From there you go on to the next one, or to Claude's last look. */
 async function finalize(p) {
-  const final = (on) => change({ do: 'final', album: p.album.id, on }), here = location.hash; if (!await final(true)) return;
-  const next = !goingBack(p) && nextAlbum(album_() ?? p); if (next && location.hash === here) { location.hash = stepLink(next, standing(next).at); scrollTo(0, 0); }
-  toast(`${p.title} is finalized.`, async () => { if (await final(false)) location.hash = here; });
+  const here = location.hash; if (!await change({ do: 'final', album: p.album.id, on: true })) return;
+  if (!goingBack(p)) { if (location.hash === here) location.hash = doneLink(p); return; }
+  toast(`${p.title} is finalized.`, () => change({ do: 'final', album: p.album.id, on: false }));
+}
+/** The album you just finalized, in its film. */
+function donePage() {
+  const p = album_(); if (!p?.album.final) return location.replace(p ? wholeLink(p) : link('home'));
+  const a = p.album, next = nextAlbum(p), n = Math.min(7, a.shots.length), mid = (n - 1) / 2;
+  show(h('section', { className: 'bravo' }, h('div', { className: 'hand asposted', 'aria-hidden': 'true', style: `--many: ${n}` }, a.shots.slice(0, n).map((s, i) => { const e = h('div', { className: 'snap deal', style: `--turn: ${(i - mid) * 5}deg; --y: ${(i - mid) ** 2 * 5}px; --wait: ${i * 60}ms` }, h('img', { src: inFilm(p, s, 900) ?? src(s, 900), alt: '' })); return shaped(e, p, s); })),
+    h('h2', {}, `${p.title} is done`), h('p', {}, `${count(a.shots.length, 'photo')} in ${a.film}`)));
+  const undo = h('button', { onclick: async () => { if (await change({ do: 'final', album: a.id, on: false })) location.hash = wholeLink(p); } }, 'Undo');
+  trayOf(next ? 'Finalized' : 'Every album is finalized.', photoTray(p), undo, next ? h('a', { className: 'btn main', href: stepLink(next, standing(next).at), title: next.title }, 'Next album') : S.review.done ? h('a', { className: 'btn main', href: link('upload') }, 'Choose what to upload') : h('a', { className: 'btn main', href: link('review') }, 'One last look'));
 }
 /** On the film pages, once an album has its film, that way on is always in sight. Changing the film stays as easy as before. */
 function wayOn(p) {
@@ -1431,11 +1442,12 @@ function wayOn(p) {
   if (goingBack(p) && p.album.final) return foot(`${p.album.film} is this album's film.`, wayBack(p));
   const next = nextAlbum(p), on = next && h('a', { className: 'btn main', href: stepLink(next, standing(next).at), title: next.title }, 'Next album');
   if (where().page === 'missed') return foot(`${p.album.previews.kept.length} on your shortlist.`, h('a', { className: 'btn main', href: wholeLink(p), onclick: allFilms }, 'Compare my shortlist'));
-  if (p.album.shots.length && !p.album.narrowed) return foot('Not narrowed down yet.', h('a', { className: 'btn main', href: narrowLink(p) }, 'Narrow down'));
+  const films = where().page === 'films', short = films && p.album.film && toShort(p);
+  if (p.album.shots.length && !p.album.narrowed && !(films && $('kept'))) return foot('Not narrowed down yet.', h('a', { className: 'btn main', href: narrowLink(p) }, 'Narrow down'));
   const listing = where().page === 'films' && p.album.previews.kept.length > 0; // with a shortlist, the way on is to compare it
-  if (!candidate(p)) return next && standing(next).kind === 'you' && !listing && ['work', 'queued'].includes(standing(p).kind) ? foot(standing(p).kind === 'work' ? 'Lightroom is working on this album.' : 'This album is in the queue.', on) : void ($('bar').hidden = true);
-  if (!p.album.final) return foot(`${p.album.film} is this album's film.`, h('button', { className: 'main', onclick: () => finalize(p) }, 'Finalize album'));
-  foot(next ? `Finalized, in ${p.album.film}.` : 'Every album is finalized.', on || (S.review.done ? h('a', { className: 'btn main', href: link('upload') }, 'Choose what to upload') : h('a', { className: 'btn main', href: link('review') }, 'One last look')));
+  if (!candidate(p)) return next && standing(next).kind === 'you' && !listing && ['work', 'queued'].includes(standing(p).kind) ? foot(standing(p).kind === 'work' ? 'Lightroom is working on this album.' : 'This album is in the queue.', on) : films && $('kept') ? undefined : void ($('bar').hidden = true);
+  if (!p.album.final) return foot(`${p.album.film} is this album's film.`, short, h('button', { className: 'main', onclick: () => finalize(p) }, 'Finalize album'));
+  foot(next ? `Finalized, in ${p.album.film}.` : 'Every album is finalized.', short, on || (S.review.done ? h('a', { className: 'btn main', href: link('upload') }, 'Choose what to upload') : h('a', { className: 'btn main', href: link('review') }, 'One last look')));
 }
 
 // ---- films ----
@@ -1542,10 +1554,11 @@ function filmsPage() {
   const v = p.album.previews, live = filmJob(p) && making_(), made = filmsMade(p), mixed = shuffled(p, made), groups = [...new Set(made.map((l) => l.grp))];
   if (!groups.includes(filmGroup)) filmGroup = '';
   const list = groups.flatMap((g) => (!filmGroup || g === filmGroup ? mixed.filter((l) => l.grp === g) : []));
-  const bad = v.photos.reduce((n, x) => n + x.failed.length, 0), pick = picking(p);
-  show(filmPanel(p, p.album), bad > 0 && !live && h('p', { className: 'warn' }, `Lightroom could not do ${count(bad, 'preview')}.`), filmNamed(p, p.album), p.album.tips.seen && !p.album.film && h('p', {}, h('a', { href: missedLink(p) }, "See Claude's picks again")),
-    made.length > 0 && !pick && [h('p', { className: 'quiet' }, 'Shortlist the ones you like, and they go on the whole album by themselves. Press one to see it large.'), h('div', { className: 'row tools' }, sizeTool(),
-      groups.length > 1 && h('select', { 'aria-label': 'Kind of film', onchange: (e) => { filmGroup = e.target.value; draw(); } }, h('option', { value: '' }, `All ${made.length} films${made.length < S.looks.length ? ' so far' : ''}`), groups.map((g) => h('option', { value: g, selected: g === filmGroup }, `${kindName(g)} (${made.filter((l) => l.grp === g).length})`))), offSwitch(), h('span', { id: 'short', className: 'row' })),
+  const bad = v.photos.reduce((n, x) => n + x.failed.length, 0), pick = picking(p), top = filmPanel(p, p.album), quick = top.matches('.ready'); // one line once there is something to compare
+  show(asks_(p.album.film ? `In ${p.album.film}` : made.length ? 'Which film suits it?' : 'Off to the darkroom', made.length > 0 && !pick && 'Shortlist the ones you like. They go on the whole album by themselves. Press one to see it large.'), !quick && top, bad > 0 && !live && h('p', { className: 'warn' }, `Lightroom could not do ${count(bad, 'preview')}.`),
+    h('div', { className: 'row filmmore' }, quick && top, filmNamed(p, p.album), p.album.tips.seen && !p.album.film && h('a', { href: missedLink(p) }, "See Claude's picks again")),
+    made.length > 0 && !pick && [h('div', { className: 'row tools' }, sizeTool(),
+      groups.length > 1 && h('select', { 'aria-label': 'Kind of film', onchange: (e) => { filmGroup = e.target.value; draw(); } }, h('option', { value: '' }, `All ${made.length} films${made.length < S.looks.length ? ' so far' : ''}`), groups.map((g) => h('option', { value: g, selected: g === filmGroup }, `${kindName(g)} (${made.filter((l) => l.grp === g).length})`))), offSwitch()),
       !filmGroup && groups.length > 1 && outline(groups, made), filmWall(p, list)]);
   shortTools(p);
   fit();
@@ -1590,11 +1603,15 @@ function markKind() {
   document.querySelectorAll('.outline [data-to]').forEach((b) => { if (b.dataset.to === now) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); });
 }
 addEventListener('scroll', () => requestAnimationFrame(markKind), { passive: true });
-/** In the row that stays at the top: how many are shortlisted, how far they are on the whole album, and the way there. */
+/** The way to the whole album in the films on your shortlist. */
+const toShort = (p) => shortlisted(p).length > 0 && h('a', { id: 'short', className: `btn ${p.album.film ? '' : 'main'}`, href: news(p).length ? missedLink(p) : wholeLink(p), onclick: allFilms }, 'Compare my shortlist');
+/** The tray while you compare films: the ones on your shortlist, how far they are on the whole album, and the way there. */
 function shortTools(p) {
   const n = shortlisted(p).length;
-  $('short')?.replaceChildren(...[h('span', { id: 'kept', className: n ? '' : 'quiet' }, n ? `${n} on your shortlist` : 'Nothing on your shortlist yet'), n > 0 && h('span', { id: 'going', className: 'small quiet' }, goingWords(p)),
-    n > 0 && h('a', { className: 'btn main', href: news(p).length ? missedLink(p) : wholeLink(p), onclick: allFilms }, 'Compare my shortlist')].filter(Boolean));
+  if (where().page !== 'films' || !filmsMade(p).length || picking(p)) return;
+  const kept = shortlisted(p), film = (l) => { const x = p.album.previews.photos.find((y) => y.done.includes(l.id)); return shaped(h('button', { className: 'ph', 'data-kept': l.id, title: lookName(l), 'aria-label': `See ${lookName(l)} large`, onclick: () => filmView(p.id, kept, kept.indexOf(l)) }, h('img', { src: filmSrc(x.photo, l.id, 360), alt: '' })), p, x.shot); };
+  trayOf('', false, p.album.shots.length > 0 && !p.album.narrowed && h('a', { className: `btn ${n ? '' : 'main'}`, href: narrowLink(p) }, 'Narrow down'), toShort(p)); const words = $('bar').querySelector('.say');
+  words.id = 'kept'; words.textContent = n ? `${n} on your shortlist` : 'Nothing on your shortlist yet'; if (n) words.append(h('small', { id: 'going' }, goingWords(p))); if (n) words.after(h('div', { className: 'tray', 'data-keep': 'films' }, kept.map(film)));
 }
 const allFilms = () => { wholeSide = true; remember('whole-side', 'on'); };
 /** Films Claude would have you look at, that you haven't been shown yet. Empty until you have a shortlist, and when it has nothing to add. */
@@ -1673,13 +1690,13 @@ addEventListener('keydown', (e) => {
 addEventListener('keyup', (e) => { if (e.key === ' ' && spaceTaken) { e.preventDefault(); spaceTaken = false; } }, true);
 function filmCard(p, l, list) {
   const has = p.album.previews.photos.filter((x) => x.done.includes(l.id)), name = lookName(l), box = h('figure', { 'data-look': l.id, 'data-at': l.id });
-  box.append(h('button', { className: 'shots', 'aria-label': `See ${name} large`, onclick: () => filmView(p.id, list, list.indexOf(l)) }, has.map((x) => filmImg(x, l.id, name))), h('figcaption', {}, h('span', {}, h('strong', {}, name), h('span', { className: 'small quiet' }, ` ${kindName(l.grp)}`)), h('span', { className: 'row' })));
+  box.append(h('button', { className: 'shots', 'aria-label': `See ${name} large`, onclick: () => filmView(p.id, list, list.indexOf(l)) }, has.map((x) => filmImg(x, l.id, name)), loop(S.looks.indexOf(l))), h('figcaption', {}, h('span', {}, h('strong', {}, name), h('span', { className: 'small quiet' }, ` ${kindName(l.grp)}`)), h('span', { className: 'row' })));
   paintFilm(box, p, l);
   return box;
 }
 function paintFilm(box, p, l) {
   const using = p.album.film === lookName(l);
-  box.classList.toggle('using', using);
+  box.classList.toggle('using', using); box.classList.toggle('kept', p.album.previews.kept.includes(l.id));
   const row = box.querySelector('figcaption .row'), focus = [...row.children].indexOf(document.activeElement);
   row.replaceChildren(...filmButtons(p, l)); row.children[focus]?.focus({ preventScroll: true });
 }
@@ -1687,7 +1704,12 @@ function filmButtons(p, l) {
   const kept = p.album.previews.kept.includes(l.id), using = p.album.film === lookName(l);
   const aside = p.album.aside.includes(l.id);
   if (where().page === 'whole') return [kept && !using && h('button', { 'aria-label': `Take ${lookName(l)} off the shortlist`, onclick: () => takeOff(p, l) }, 'Take off'), aside && h('button', { 'aria-label': `Bring back ${lookName(l)}`, onclick: () => bringBack(p, l) }, 'Bring back'), useFilm(p, l, using)].filter(Boolean);
-  return [h('button', { ariaPressed: String(kept), onclick: () => changeFilm('film-keep', { proposal: p.id, look: l.id, keep: !kept }) }, kept ? 'On my shortlist' : aside ? 'Shortlist again' : 'Shortlist'), where().page !== 'missed' && useFilm(p, l, using)].filter(Boolean);
+  return [h('button', { ariaPressed: String(kept), onclick: (e) => keepIt(p, l, !kept, e.currentTarget.closest('figure')) }, kept ? 'On my shortlist' : aside ? 'Shortlist again' : 'Shortlist'), where().page !== 'missed' && useFilm(p, l, using)].filter(Boolean);
+}
+/** On or off the shortlist. The film goes from its place on the page to the tray. */
+async function keepIt(p, l, keep, card) {
+  const pic = keep && card?.querySelector('.pic img'), from = pic && pic.getBoundingClientRect();
+  if (await changeFilm('film-keep', { proposal: p.id, look: l.id, keep }) && pic) fly(from, document.querySelector(`#bar [data-kept="${CSS.escape(l.id)}"]`), pic.src);
 }
 const useFilm = (p, l, using) => h('button', { ariaPressed: String(using), onclick: () => changeFilm('album', { action: { do: 'film', album: p.album.id, film: using ? '' : lookName(l) }, rev: S.rev }).then((ok) => { if (ok && using) toast(`${p.title} has no film now${p.album.upload ? ', so it is no longer chosen to upload' : ''}.`); }) }, using ? "This album's film" : 'Use this film');
 /** Changes the page in place, so a wall of pictures never jumps. */
@@ -1773,7 +1795,7 @@ function wholePage() {
       h('p', {}, untried(w) ? `${count(need.pictures, 'picture')} still to make, about ${count(need.mins, 'minute')} in Lightroom.` : `Lightroom could not make ${count(need.pictures, 'picture')}.`),
       readyHere(p, w.photos), h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => enqueue(p, looks) }, untried(w) ? 'Make them' : 'Try those again'))] : null;
   const anything = coming(p) || w.photos.some((x) => x.done.length), side = wholeSide && looks.length > 1, flip = (on) => { wholeSide = on; remember('whole-side', on ? 'on' : 'off'); draw(); };
-  show(h('p', { className: 'quiet' }, 'Previews for picking a film. The real edit is yours, in Lightroom.'), box && h('div', { className: 'found' }, box),
+  show(asks_(p.album.film ? `In ${p.album.film}` : looks.length > 1 ? 'Last film standing' : 'How does it look?', `Your whole album${looks.length > 1 ? ' in each film. Take off the ones you rule out' : ''}. The real edit is yours, in Lightroom.`), box && h('div', { className: 'found' }, box),
     anything && [h('div', { className: 'row tools' }, looks.length > 1 && h('div', { className: 'row', role: 'group', 'aria-label': 'Show' }, h('button', { ariaPressed: String(!side), onclick: () => flip(false) }, 'One film'), h('button', { ariaPressed: String(side), onclick: () => flip(true) }, 'All films')), side ? rowTools() : filmTabs(looks), offSwitch(), h('a', { className: 'btn', href: filmLink(p) }, 'Find more films'), news(p).length > 0 && h('a', { className: 'btn', href: missedLink(p) }, `${news(p).length} more from Claude`), !side && h('span', { id: 'wholeuse', className: 'row' })),
       side ? albumRows(p, w) : oneFilm(p, w)], setAside(p, w));
   setWhole(wholeFilm); fit();
@@ -1844,7 +1866,7 @@ async function verdict(p, v, note) {
 }
 
 // ---- frame ----
-const PAGES = { trips: ['Your trips', trips], home: ['Trip', null], albums: ['Trip', null], setup: ['Set-up', null], read: ['Set-up', readPage], look: ['Set-up', lookPage], places: ['Places', places], mark: ['Mark', marking], ideas: ['Your ideas', ownFirst], themes: ['Themes', themes], album: ['Choose photos', albumPage], narrow: ['Narrow down', narrowPage], films: ['Compare films', filmsPage], missed: ['What about these?', missedPage], shortlist: ['Whole album', () => location.replace(location.hash.replace('#shortlist', '#whole'))], whole: ['Pick the film', wholePage], review: ['One last look', reviewPage], upload: ['Choose what to upload', uploadPage], finish: ['Finish', finishPage], reset: ['Reset', resetPage] };
+const PAGES = { trips: ['Your trips', trips], home: ['Trip', null], albums: ['Trip', null], setup: ['Set-up', null], read: ['Set-up', readPage], look: ['Set-up', lookPage], places: ['Places', places], mark: ['Mark', marking], ideas: ['Your ideas', ownFirst], themes: ['Themes', themes], album: ['Choose photos', albumPage], narrow: ['Narrow down', narrowPage], films: ['Compare films', filmsPage], missed: ['What about these?', missedPage], shortlist: ['Whole album', () => location.replace(location.hash.replace('#shortlist', '#whole'))], whole: ['Pick the film', wholePage], done: ['Finalized', donePage], review: ['One last look', reviewPage], upload: ['Choose what to upload', uploadPage], finish: ['Finish', finishPage], reset: ['Reset', resetPage] };
 const SETUP = ['read', 'look', 'places', 'mark', 'ideas'], ALBUM = Object.fromEntries(STEPS.flatMap((s) => s.pages.map((page) => [page, s.id])));
 /** Where a trip opens: set-up until that is done, then the first album that waits for you. */
 function landing(page) {
