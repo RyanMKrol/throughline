@@ -140,7 +140,7 @@ What you marked is its guide to your taste.
 
 It judges every photo in the film of the album it would join, because one that looks strong by itself can fall flat in a film. Lightroom puts the film on in the background, and Claude carries on once that is done. When a photo doesn't hold up, it looks for another that does the same job. You see the ideas in that film too. If you change an album's film later, they are made again in the new one. Without Lightroom, or after you quit it, Claude goes on with the photos as they are.
 
-The page starts with your feed: your covers the way a profile shows them, and what Claude makes of them together. The bars along the top take you to each album, and fill up as you go through its ideas.
+The page starts with your feed: your covers the way a profile shows them, and what Claude makes of them together. The row along the top takes you to each album, and says how many ideas are left there.
 
 An album deals you its ideas as prints on a pile, one at a time. Drag a print to the right to take the idea, or to the left to say no. The buttons and the left and right arrow keys do the same, and **Undo** takes back the last thing you did. When a print would replace one you have, **See the one there now** shows the other. If you don't want an album to grow, press **Swap** on any photo it suggests and pick which one makes room.
 
