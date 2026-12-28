@@ -38,6 +38,9 @@ test('a sidecar holds the film, the crop, both or nothing', () => {
   // A table that can't be read keeps the file's own name, and the text goes over as it was.
   assert.match(both, /crs:Shadows2012="\+30"/); assert.match(both, /crs:RGBTable="AB12"\n crs:Table_AB12="x&lt;y"/); assert.match(both, /<crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 0<\/rdf:li>/);
   assert.ok(!/PresetType/.test(both)); assert.ok(!/HasCrop/.test(sidecar(film, null))); assert.ok(!/crs:Look/.test(sidecar(null, box))); assert.equal(sidecar(null, null), '');
+  // The brightness of the previews, written the way Lightroom writes it. Nothing else of Auto goes along.
+  const light = sidecar(film, null, { Exposure2012: 0.349999, Highlights2012: -40, Shadows2012: 25, Whites2012: 0, Blacks2012: -3, Vibrance: 9 });
+  assert.match(light, /crs:Exposure2012="\+0\.35" crs:Highlights2012="-40" crs:Shadows2012="\+25" crs:Whites2012="0" crs:Blacks2012="-3">/); assert.ok(!/Vibrance/.test(light)); assert.ok(!/Exposure2012/.test(both)); assert.match(sidecar(null, null, { Exposure2012: -0.001 }), /Exposure2012="0\.00"/);
 });
 
 test('copying an album puts its film and crop beside each raw photo, and never replaces one you changed', async () => {
@@ -59,6 +62,10 @@ test('copying an album puts its film and crop beside each raw photo, and never r
   // A moved crop gives a new one, and a new order takes the old ones along.
   const first = read('01 P0.xmp'); act(db, { do: 'crop', album, shot: p.items[0].shot, at: 1 }, rev(db)); await go(); assert.notEqual(read('01 P0.xmp'), first);
   act(db, { do: 'order', album, shots: p.items.map((i) => i.shot).reverse() }, rev(db)); await go(); assert.deepEqual(sides(), ['02 P1.xmp', '03 P0.xmp']); assert.equal(await how(), 'done');
+  // Once a photo has the brightness its previews start from, the copy is offered again with it. A JPEG can't take it, so its own changes nothing.
+  assert.ok(!/Exposure2012/.test(read('03 P0.xmp'))); const shone = db.prepare('INSERT INTO film_base (photo_id, base) VALUES (?, ?)');
+  shone.run(p.items[2].photo, '{"Exposure2012":1}'); assert.equal(await how(), 'done'); shone.run(p.items[0].photo, '{"Exposure2012":0.8,"Shadows2012":12}'); assert.equal(await how(), 'old'); await go(); assert.equal(await how(), 'done');
+  assert.match(read('03 P0.xmp'), /Exposure2012="\+0\.80" crs:Shadows2012="\+12"[\s\S]*HasCrop/); assert.match(read('recipe.md'), /It isn't on 01, 02: press Auto there/); assert.match(read('recipe.md'), /\| 03 P0 \| set \|/);
   // One that went missing is put back.
   rmSync(join(p.dir, '02 P1.xmp')); assert.equal(await how(), 'old'); await go(); assert.equal(sides().length, 2);
   // Edits you saved in Lightroom are never lost, and nothing else has moved when it refuses.
