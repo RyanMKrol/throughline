@@ -1173,7 +1173,7 @@ const openFolder = (p) => post('open', { album: p?.id });
 function intoLightroom(list) {
   const copyButton = (text, label, say) => h('button', { className: 'small', 'aria-label': say, onclick: () => copyWords(text, 'Copied. Paste it into Lightroom.') }, label), menu = (...way) => h('strong', {}, way.join(' › '));
   return h('section', { className: 'intolr', 'aria-labelledby': 'lrhead' }, h('div', { className: 'inner' },
-    h('div', {}, h('h2', { id: 'lrhead' }, 'Into Lightroom'), h('p', {}, `Do this on your Mac, in Lightroom (not Lightroom Classic). Your albums then sync to your iPad, and raw photos bring their ${S.looks.length ? 'film and ' : ''}crop.`), S.canOpen && h('button', { onclick: () => post('open', { lightroom: true }) }, 'Open Lightroom')),
+    h('div', {}, h('h2', { id: 'lrhead' }, 'Into Lightroom'), h('p', {}, `Do this on your Mac, in Lightroom (not Lightroom Classic). Your albums then sync to your iPad, and raw photos bring their ${S.looks.length ? 'film, brightness and ' : ''}crop.`), S.canOpen && h('button', { onclick: () => post('open', { lightroom: true }) }, 'Open Lightroom')),
     h('div', {}, h('h3', {}, 'Once for this trip'),
       h('ol', {}, h('li', {}, 'Choose ', menu('Edit', 'Albums', 'Create Folder'), ' and call it ', h('strong', {}, 'Throughline'), '. Have it from another trip? Skip this. ', copyButton('Throughline', 'Copy name', 'Copy the name Throughline')),
         h('li', {}, 'Click that folder and make another inside it, called ', h('strong', {}, S.trip.name), '. ', copyButton(S.trip.name, 'Copy name', `Copy the name ${S.trip.name}`)))),

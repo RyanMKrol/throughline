@@ -41,17 +41,22 @@ function filmXml(profile: string): string {
 </rdf:Description></crs:Look>`;
 }
 
+/** The brightness the film previews start from, as film_base keeps it: Lightroom's own Auto, without its changes to colour. */
+export type Light = Record<string, number>;
+const LIGHT = ['Exposure2012', 'Highlights2012', 'Shadows2012', 'Whites2012', 'Blacks2012'];
+const lit = (l: Light) => LIGHT.filter((k) => Number.isFinite(l[k])).map((k) => { const v = Number(l[k].toFixed(k === LIGHT[0] ? 2 : 0)) || 0, s = k === LIGHT[0] ? v.toFixed(2) : String(v); return ` crs:${k}="${v > 0 ? '+' : ''}${s}"`; }).join('');
+
 /**
- * The .xmp file that lies beside a raw photo and tells Lightroom how to open it: in this film, with this crop.
- * The photo itself isn't touched, and both can be changed there. Empty when there is nothing to say.
+ * The .xmp file that lies beside a raw photo and tells Lightroom how to open it: in this film, with this brightness and crop.
+ * The photo itself isn't touched, and all of it can be changed there. Empty when there is nothing to say.
  */
-export function sidecar(profile: string | null, box: Box | null): string {
-  if (!profile && !box) return '';
+export function sidecar(profile: string | null, box: Box | null, light: Light | null = null): string {
+  if (!profile && !box && !light) return '';
   const of = (k: string) => profile?.match(new RegExp(`\\scrs:${k}="([^"]*)"`))?.[1], n = (v: number) => Math.min(1, Math.max(0, v)).toFixed(6);
   const cut = box ? `\n crs:HasCrop="True" crs:CropLeft="${n(box.l)}" crs:CropTop="${n(box.t)}" crs:CropRight="${n(box.r)}" crs:CropBottom="${n(box.b)}" crs:CropAngle="0" crs:CropConstrainToWarp="0"` : '';
   return `<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
- crs:Version="${of('Version') ?? '16.0'}" crs:ProcessVersion="${of('ProcessVersion') ?? '15.4'}" crs:HasSettings="True" crs:AlreadyApplied="False"${cut}>
+ crs:Version="${of('Version') ?? '16.0'}" crs:ProcessVersion="${of('ProcessVersion') ?? '15.4'}" crs:HasSettings="True" crs:AlreadyApplied="False"${light ? `\n${lit(light)}` : ''}${cut}>
 ${profile ? filmXml(profile) : ''}</rdf:Description></rdf:RDF></x:xmpmeta>
 <?xpacket end="w"?>
 `;
