@@ -89,6 +89,42 @@ function setTable() {
   document.body.style.setProperty('--table', one ? groundOf(one.grp) : p ? groundOfTheme(p) : `var(--ground-${HOUSE})`);
 }
 
+/** A photo as a print: white paper round it, in its own shape. */
+const snap = (s, size = 900, { tag = 'div', cls = '', ...more } = {}, ...kids) => { const e = h(tag, { className: `snap ${cls}`, ...more }, img(s, size, tag === 'button' ? '' : undefined), kids); e.style.setProperty('--r', info(s).ratio); return e; };
+/** A picture goes from where it was to where it lives now. */
+function fly(from, to, src) {
+  if (!from || !to || still()) return;
+  const r = to.getBoundingClientRect(), f = h('img', { src, alt: '', className: 'flying' }); Object.assign(f.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` }); document.body.append(f); to.style.visibility = 'hidden';
+  const x = from.left + from.width / 2 - r.left - r.width / 2, y = from.top + from.height / 2 - r.top - r.height / 2, k = from.width / (r.width || 1);
+  f.animate([{ transform: `translate(${x}px, ${y}px) scale(${k})` }, { transform: `translate(${x * .4}px, ${y * .55 - 50}px) scale(${1 + (k - 1) * .45}) rotate(6deg)`, offset: .5 }, { transform: 'none' }], { duration: 520, easing: 'cubic-bezier(.4, 0, .2, 1)' }).finished.finally(() => { f.remove(); to.style.visibility = ''; });
+}
+/** A print you left goes off the table by itself, to the left, or up for a maybe. What comes next is there at once, so nothing waits for it. */
+function slideOff(node, up) {
+  if (!node || still()) return; const r = node.getBoundingClientRect(), g = node.cloneNode(true); g.querySelectorAll('.stamp').forEach((x) => x.remove());
+  g.className = 'snap off-table'; g.setAttribute('aria-hidden', 'true'); Object.assign(g.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px` }); g.style.removeProperty('--x'); g.style.removeProperty('--y'); g.style.removeProperty('--turn'); document.body.append(g);
+  g.animate([{ transform: 'none', opacity: 1 }, { transform: up ? 'translateY(-420px) rotate(4deg)' : 'translateX(-620px) rotate(-16deg)', opacity: 0 }], { duration: 300, easing: 'ease-in' }).finished.finally(() => g.remove());
+}
+const stamps = (yes, no, up) => [h('span', { className: 'stamp yes', 'aria-hidden': 'true' }, yes), h('span', { className: 'stamp no', 'aria-hidden': 'true' }, no), up && h('span', { className: 'stamp up', 'aria-hidden': 'true' }, up)];
+/** Something you pick up and drop: to the right is yes, to the left no, and up is maybe where there is one. The page isn't drawn again while you hold it. */
+function pickUp(node, { yes, no, up }) {
+  let from = null, x = 0, y = 0;
+  const say = (c, v) => { const s = node.querySelector(`.stamp.${c}`); if (s) s.style.opacity = Math.max(0, v); }, rising = () => !!up && -y > Math.abs(x);
+  const move = () => { node.style.setProperty('--x', `${x}px`); node.style.setProperty('--y', `${y}px`); node.style.setProperty('--turn', `${x / 28}deg`); say('yes', rising() ? 0 : x / 110); say('no', rising() ? 0 : -x / 110); say('up', rising() ? -y / 90 : 0); };
+  const end = (keep) => { if (!from) return; from = null; node.classList.remove('held'); const again = sorting?.again; sorting = null; if (keep && rising() && y < -110) return up(); if (keep && !rising() && Math.abs(x) > 120) return x > 0 ? yes() : no(); x = y = 0; move(); if (again) draw(); };
+  node.classList.add('loose');
+  node.addEventListener('pointerdown', (e) => { if (sorting || e.button || !e.isPrimary || e.target.closest('button, a, input, textarea, select')) return; from = [e.clientX, e.clientY]; node.setPointerCapture(e.pointerId); node.classList.add('held'); node.classList.remove('deal'); sorting = { stop: () => end(false), again: false }; });
+  node.addEventListener('pointermove', (e) => { if (!from || !e.isPrimary) return; x = e.clientX - from[0]; y = up ? Math.min(24, e.clientY - from[1]) : 0; move(); });
+  node.addEventListener('pointerup', () => end(true)); for (const k of ['pointercancel', 'lostpointercapture']) node.addEventListener(k, () => end(false));
+  return node;
+}
+/** The switch some pages have between one thing at a time and all of them. Kept in this browser. */
+const allAtOnce = (key) => remember(`view-${key}`) === 'all';
+const oneOrAll = (key) => h('div', { className: 'row switch', role: 'group', 'aria-label': 'Show' }, [['one', 'One at a time'], ['all', 'All at once']].map(([v, label]) => h('button', { ariaPressed: String(allAtOnce(key) === (v === 'all')), 'data-view': v, onclick: () => { remember(`view-${key}`, v); draw(); scrollTo(0, 0); } }, label)));
+/** The question a page asks, with what it is about below it, and what else you can do there in the corner. */
+const asks_ = (title, say, ...corner) => h('header', { className: 'question' }, h('div', {}, h('h1', {}, title), say && h('p', { className: 'quiet' }, say)), corner.some(Boolean) && h('div', { className: 'row corner' }, corner));
+/** The tray along the bottom: what it holds in words, the things themselves, and the way on. */
+function trayOf(say, items, ...ways) { $('bar').hidden = false; $('bar').replaceChildren(...[h('strong', { className: 'say' }, say), items, h('div', { className: 'row' }, ways)].filter(Boolean)); }
+
 let toastTimer;
 function toast(text, undo) {
   ([$('jobs'), $('naming'), $('post')].find((d) => d.open) ?? document.body).append($('toast')); // over all jobs, or a title or post being typed, when those are open
@@ -271,7 +307,7 @@ function trips() {
   const mine = job && job.step === 'prepare' && job.trip === null, making = mine && running();
   show(h('h1', {}, 'Your trips'), statusBox(),
     T.trips.length ? h('ul', { className: 'trips' }, T.trips.map((t) => h('li', {}, h('a', { href: link('home', t.id) },
-      h('span', { className: 'covers' }, t.covers.map((s) => h('img', { src: frameSrc(s, 360), alt: '', loading: 'lazy' }))),
+      h('span', { className: 'pile covers', 'aria-hidden': 'true' }, t.covers.map((s) => h('img', { src: frameSrc(s, 900), alt: '', onload: (e) => e.target.classList.toggle('wide', e.target.naturalWidth > e.target.naturalHeight) }))),
       h('span', { className: 'what' }, h('strong', {}, t.name), h('span', { className: 'small quiet' }, [days(t), count(t.photos, 'photo'), t.picked && `${count(t.picked, 'album')} picked`].filter(Boolean).join(' · ')),
         h('span', { className: 'small' }, running() && job.trip === t.id ? `${DOING[job.step]}…` : t.finished ? 'Finished' : `Next: ${t.next}`))))))
       : !making && h('p', { className: 'quiet' }, 'Nothing here yet. Been anywhere nice?'),
@@ -363,13 +399,13 @@ function setupSteps() {
 /** At the end of a set-up page: the way to the next one. */
 function onward(page) {
   const all = setupSteps(), i = all.findIndex((s) => s.page === page), next = all[i + 1];
-  return all[i].done && h('p', { className: 'onward' }, ready() ? h('a', { className: 'btn', href: link('home') }, 'Back to your albums') : h('a', { className: 'btn main', href: link(next.page) }, `Next: ${next.t[0].toLowerCase()}${next.t.slice(1)}`));
+  return all[i].done && (ready() ? h('a', { className: 'btn', href: link('home') }, 'Back to your albums') : h('a', { className: 'btn main', href: link(next.page) }, `Next: ${next.t[0].toLowerCase()}${next.t.slice(1)}`));
 }
 function readPage() {
   const d = S.done.prepare, live = running() && job.step === 'prepare' && job.trip === S.trip.id;
   show(hero(live ? 'Reading your photos' : d ? `${count(d.photos, 'photo')}, all in` : 'First, the photos', S.picker.order, live,
     h('p', {}, live || !d ? 'Small copies get made and lookalikes get grouped. Your originals stay as they are.' : d.shots < d.photos ? `That's ${d.shots} once the lookalikes are grouped.` : 'No lookalikes in there.'),
-    onward('read'), runner('prepare', d ? 'Read again' : 'Read the photos', { look: d ? '' : 'main', note: !d || live ? '' : S.done.finish ? 'Put the originals back from the Bin first.' : 'Only if you added more to the folder.' }), h('p', { className: 'small quiet' }, S.trip.folder)));
+    h('p', { className: 'onward' }, onward('read')), runner('prepare', d ? 'Read again' : 'Read the photos', { look: d ? '' : 'main', note: !d || live ? '' : S.done.finish ? 'Put the originals back from the Bin first.' : 'Only if you added more to the folder.' }), h('p', { className: 'small quiet' }, S.trip.folder)));
 }
 function lookPage() {
   const d = S.done.look, live = running() && job.step === 'look' && job.trip === S.trip.id;
@@ -377,7 +413,7 @@ function lookPage() {
     h('p', {}, live ? 'No need to wait here. You can already mark photos.' : d ? 'Every photo has a note, and every place has a name.' : 'It picks the best of the lookalikes, writes a note on every photo and names the places.'),
     // Lightroom's own progress sits beside this step, so it has to be clear that nothing here waits for it.
     !d && !live && readying() && h('p', { className: 'quiet' }, "Lightroom is busy in the background. This doesn't wait for it."),
-    onward('look'), runner('look', d ? 'Look again' : 'Show Claude the photos', { look: d ? '' : 'main', note: cost(S.costs.look) })));
+    h('p', { className: 'onward' }, onward('look')), runner('look', d ? 'Look again' : 'Show Claude the photos', { look: d ? '' : 'main', note: cost(S.costs.look) })));
 }
 
 // ---- finish ----
@@ -401,13 +437,13 @@ function resetPage() {
 // ---- places ----
 /** Names the outing, which confirms it too. */
 const nameIt = (o, name) => { if (typed?.start === o.start) typed = null; return place({ do: 'name', start: o.start, name }); };
-const nameButton = (o, x) => h('button', { className: 'name', title: x.kind ? `${x.kind}, ${x.away}` : null, onmousedown: (e) => e.preventDefault(), onclick: () => nameIt(o, x.name) }, x.name);
-/** The name of an outing. As you type it offers real places, and forgives a wrong letter or two. What you type yourself is always fine. */
-function placeInput(o) {
+const nameButton = (o, x, then) => h('button', { className: 'name', title: x.kind ? `${x.kind}, ${x.away}` : null, onmousedown: (e) => e.preventDefault(), onclick: async () => { if (await nameIt(o, x.name)) then?.(); } }, x.name);
+/** The name of an outing. As you type it offers real places, and forgives a wrong letter or two. What you type yourself is always fine. Choosing a name goes on to the next outing where they come one at a time (then), and only leaving the box doesn't. */
+function placeInput(o, then) {
   const id = `names-${o.start}`, list = h('ul', { id, className: 'offers', role: 'listbox', hidden: true, 'aria-label': 'Places' });
   let at = -1, all = [], wait, asked = 0, done = false;
   const shut = () => { clearTimeout(wait); asked++; list.hidden = true; at = -1; box.setAttribute('aria-expanded', 'false'); box.removeAttribute('aria-activedescendant'); };
-  const commit = async (name) => { done = true; shut(); box.value = name; if (await nameIt(o, name)) return; done = false; typed = { start: o.start, text: name }; }; // not saved, so what you typed stays
+  const commit = async (name, left) => { done = true; shut(); box.value = name; if (await nameIt(o, name)) return left || then?.(); done = false; typed = { start: o.start, text: name }; }; // not saved, so what you typed stays
   const pick = (x) => commit(x.name);
   const mark = (i) => { at = i; [...list.children].forEach((li, n) => li.setAttribute('aria-selected', String(n === at))); if (at < 0) box.removeAttribute('aria-activedescendant'); else { box.setAttribute('aria-activedescendant', `${id}-${at}`); list.children[at].scrollIntoView({ block: 'nearest' }); } };
   const look = async () => {
@@ -418,10 +454,10 @@ function placeInput(o) {
     list.replaceChildren(...all.map((x, i) => h('li', { id: `${id}-${i}`, role: 'option', 'aria-selected': 'false', onmousedown: (e) => e.preventDefault(), onclick: () => pick(x) }, h('span', {}, x.name), h('span', { className: 'small quiet' }, [x.kind, x.away].filter(Boolean).join(', ')))));
     list.hidden = false; at = -1; box.setAttribute('aria-expanded', 'true'); list.scrollIntoView({ block: 'nearest' });
   };
-  const save = () => { if (done || drawing) return; shut(); const name = box.value.trim(); if (name === o.name) typed = null; else commit(name); };
+  const save = (left) => { if (done || drawing) return; shut(); const name = box.value.trim(); if (name !== o.name) return void commit(name, left); typed = null; if (!left && then && name) thatsRight(o); };
   const box = h('input', { type: 'text', value: typed?.start === o.start ? typed.text : o.name, placeholder: 'Name this place', 'data-name': o.start, autocomplete: 'off', spellCheck: 'false', role: 'combobox', 'aria-expanded': 'false', 'aria-autocomplete': 'list', 'aria-controls': id, 'aria-label': `Place for ${o.from}`,
     oninput: () => { typed = { start: o.start, text: box.value }; clearTimeout(wait); wait = setTimeout(look, 150); },
-    onblur: () => { if (document.hasFocus()) save(); }, // going to another window isn't finishing
+    onblur: () => { if (document.hasFocus()) save(true); }, // going to another window isn't finishing
     onkeydown: (e) => {
       if (e.isComposing) return;
       if (['ArrowDown', 'ArrowUp'].includes(e.key) && !list.hidden) { e.preventDefault(); const n = all.length; mark(e.key === 'ArrowDown' ? (at + 1 >= n ? -1 : at + 1) : at < 0 ? n - 1 : at - 1); }
@@ -439,34 +475,71 @@ function placeList() {
     : got ? ['Start typing for real places, or use your own words. The list stays on this Mac and comes from ', h('a', { href: 'https://www.geonames.org', target: '_blank', rel: 'noreferrer' }, 'GeoNames'), ' (', h('a', { href: 'https://creativecommons.org/licenses/by/4.0/', target: '_blank', rel: 'noreferrer' }, 'CC BY 4.0'), ').']
     : 'Fetching place names for this country, just once. Your locations stay on this Mac.');
 }
+let placeAt = null, lastPlace = '';     // the outing on the table, and the one its prints were last dealt for
+const whenWas = (o) => `${o.from} to ${o.to.slice(0, -5) === o.from.slice(0, -5) ? o.to.slice(-5) : o.to} · ${count(o.shots.length, 'photo')}${o.sameAs !== null ? ' · a return visit' : ''}`;
+const allRight = (open) => open > 1 && h('button', { onclick: async () => { for (const o of S.places.filter((p) => !p.confirmed && p.name)) if (!await place({ do: 'confirm', start: o.start, confirmed: true })) return; } }, 'Confirm all the named ones');
+/** Cutting an outing in two, joining it to the one before, or saying that it is a return visit. */
+function placeTools(o, i, then) {
+  const cut = splitting === o.start, firsts = S.places.slice(0, i).filter((x) => x.sameAs === null), near = o.maybeSameAs && firsts.find((x) => x.start === o.maybeSameAs);
+  return h('div', { className: 'row small tweaks' },
+    o.shots.length > 1 && h('button', { className: 'plain', onclick: () => { splitting = cut ? null : o.start; draw(); } }, cut ? 'Cancel' : 'Split it'),
+    i > 0 && h('button', { className: 'plain', onclick: () => { placeAt = S.places[i - 1].start; place({ do: 'join', start: o.start }); } }, 'Join to the one before'),
+    firsts.length > 0 && h('select', { 'aria-label': 'Return visit', onchange: async (e) => { if (await place({ do: 'same', start: o.start, as: e.target.value ? Number(e.target.value) : null })) then?.(); } },
+      h('option', { value: '' }, 'Not a return visit'), firsts.map((x) => h('option', { value: x.start, selected: x.start === o.sameAs }, `Return to ${x.name || x.from}`))),
+    near && o.sameAs === null && h('span', { className: 'quiet' }, `Close to ${near.name || 'an earlier outing'}.`));
+}
+const meantName = (o, then) => o.meant && h('p', { className: 'row meant' }, h('span', {}, 'Did you mean'), nameButton(o, { name: o.meant }, then));
+const nearNames = (o, then) => o.near.length > 0 && h('div', { className: 'row names', role: 'group', 'aria-label': 'Places close to these photos' }, h('span', { className: 'small quiet' }, 'Close by'), o.near.map((x) => nameButton(o, x, then)));
+/** To split an outing you press the first photo of the new place. */
+const splitter = (o) => o.shots.map((s, n) => h('button', { className: 'ph', disabled: n === 0, 'aria-label': `Start a new place at ${info(s).name}`, onclick: () => { splitting = null; place({ do: 'split', at: s }); } }, img(s)));
+/** One outing at a time, or all of them in a list. */
 function places() {
   const open = S.places.filter((p) => !p.confirmed).length;
-  show(h('h1', {}, 'Where was this?'),
-    h('p', {}, 'Each row is one outing. Fix any name that looks wrong.'),
-    h('p', { className: 'quiet' }, open ? `${open} of ${S.places.length} to go.` : 'All confirmed.', ' ', open > 1 && h('button', { onclick: async () => { for (const o of S.places.filter((p) => !p.confirmed && p.name)) if (!await place({ do: 'confirm', start: o.start, confirmed: true })) return; } }, 'Confirm all the named ones')),
+  if (!allAtOnce('places') && S.places.length) return onePlace(open);
+  show(asks_('Where was this?', 'Each row is one outing. Fix any name that looks wrong.', allRight(open), S.places.length > 1 && oneOrAll('places')),
+    h('p', { className: 'quiet' }, open ? `${open} of ${S.places.length} to go.` : 'All confirmed.'),
     placeList(),
     S.places.map((o, i) => {
-      const cut = splitting === o.start, firsts = S.places.slice(0, i).filter((x) => x.sameAs === null), near = o.maybeSameAs && firsts.find((x) => x.start === o.maybeSameAs);
+      const cut = splitting === o.start;
       return h('section', { className: 'place', 'aria-label': o.name || 'Unnamed place' },
         h('div', { className: 'row' },
           placeInput(o),
           h('button', { ariaPressed: String(o.confirmed), disabled: !o.name, onclick: () => place({ do: 'confirm', start: o.start, confirmed: !o.confirmed }) }, o.confirmed ? '✓ Confirmed' : 'Confirm')),
-        h('p', { className: 'small quiet' }, `${o.from} to ${o.to.slice(0, -5) === o.from.slice(0, -5) ? o.to.slice(-5) : o.to} · ${count(o.shots.length, 'photo')}`, o.sameAs !== null && ' · a return visit'),
+        h('p', { className: 'small quiet' }, whenWas(o)),
         !o.confirmed && o.why && h('p', { className: 'small warn' }, o.why),
-        o.meant && h('p', { className: 'row meant' }, h('span', {}, 'Did you mean'), nameButton(o, { name: o.meant })),
-        o.near.length > 0 && h('div', { className: 'row names', role: 'group', 'aria-label': 'Places close to these photos' }, h('span', { className: 'small quiet' }, 'Close by'), o.near.map((x) => nameButton(o, x))),
+        meantName(o), nearNames(o),
         cut && h('p', { className: 'warn' }, 'Press the first photo of the new place.'),
-        h('div', { className: `strip ${cut ? 'splitting' : ''}`, 'data-keep': `place-${o.start}` }, o.shots.map((s, n) => cut ? h('button', { className: 'ph', disabled: n === 0, 'aria-label': `Start a new place at ${info(s).name}`, onclick: () => { splitting = null; place({ do: 'split', at: s }); } }, img(s)) : photo(s, o.shots))),
-        h('div', { className: 'row small' },
-          o.shots.length > 1 && h('button', { className: 'plain', onclick: () => { splitting = cut ? null : o.start; draw(); } }, cut ? 'Cancel' : 'Split it'),
-          i > 0 && h('button', { className: 'plain', onclick: () => place({ do: 'join', start: o.start }) }, 'Join to the one before'),
-          firsts.length > 0 && h('select', { 'aria-label': 'Return visit', onchange: (e) => place({ do: 'same', start: o.start, as: e.target.value ? Number(e.target.value) : null }) },
-            h('option', { value: '' }, 'Not a return visit'), firsts.map((x) => h('option', { value: x.start, selected: x.start === o.sameAs }, `Return to ${x.name || x.from}`))),
-          near && o.sameAs === null && h('span', { className: 'quiet' }, `Close to ${near.name || 'an earlier outing'}.`)));
-    }), onward('places'));
+        h('div', { className: `strip ${cut ? 'splitting' : ''}`, 'data-keep': `place-${o.start}` }, cut ? splitter(o) : o.shots.map((s) => photo(s, o.shots))),
+        placeTools(o, i));
+    }), h('p', { className: 'onward' }, onward('places')));
+}
+/** The outing on the table: its photos, and its name as large as the question. Every outing is in the tray, in the order you went. */
+function onePlace(open) {
+  const o = S.places.find((x) => x.start === placeAt) ?? S.places.find((x) => !x.confirmed) ?? S.places[0], i = S.places.indexOf(o), cut = splitting === o.start, dealt = lastPlace !== `${S.trip.id} ${o.start}`, then = () => nextPlace(o); placeAt = o.start; lastPlace = `${S.trip.id} ${o.start}`;
+  const few = o.shots.length > 6 ? Array.from({ length: 6 }, (_, n) => o.shots[Math.floor(n * o.shots.length / 6)]) : o.shots, half = few.length > 3 ? Math.ceil(few.length / 2) : few.length, lines = [few.slice(0, half), few.slice(half)].filter((x) => x.length); // two rows, so the photos are large enough to tell where it was
+  const row = h('div', { className: 'thrown', style: `--sum: ${Math.max(...lines.map((x) => x.reduce((n, s) => n + info(s).ratio, 0)))}; --many: ${half}; --rows: ${lines.length}` }, lines.map((x, k) => h('div', {}, x.map((s, j, _, n = k * half + j) => snap(s, 900, { tag: 'button', type: 'button', cls: `ph ${dealt ? 'deal' : ''}`, 'aria-label': `Open ${info(s).name}`, style: `--turn: ${(j - (x.length - 1) / 2) * 2.6 + rnd(s) * 3 - 1.5}deg; --wait: ${n * 45}ms`, onclick: () => view(o.shots, o.shots.indexOf(s)) })))));
+  show(asks_('Where was this?', whenWas(o), allRight(open), S.places.length > 1 && oneOrAll('places')),
+    cut ? h('section', { className: 'cutting' }, h('p', { className: 'warn' }, 'Press the first photo of the new place.'), h('div', { className: 'grid splitting' }, splitter(o)), placeTools(o, i, then))
+      : h('section', { className: 'scene outing', 'aria-label': o.name || 'Unnamed place' }, row, o.shots.length > few.length && h('button', { className: 'plain small', onclick: () => view(o.shots, 0) }, `See all ${o.shots.length}`),
+        h('div', { className: 'naming' }, placeInput(o, then), !o.confirmed && o.why && h('p', { className: 'small warn' }, o.why), meantName(o, then), nearNames(o, then),
+          h('div', { className: 'row' }, (open > 0 || !o.confirmed) && h('button', { className: 'main big', id: 'right', disabled: !o.name && typed?.start !== o.start, onmousedown: (e) => e.preventDefault(), onclick: () => thatsRight(o) }, o.confirmed ? 'Next one' : "That's right")), placeTools(o, i, then), placeList())));
+  const at = h('div', { className: 'tray stops', 'data-keep': 'stops', role: 'group', 'aria-label': 'Every outing' }, S.places.map((x) => h('button', { className: `ph stop ${x.confirmed ? 'on' : ''}`, 'aria-current': x === o ? 'true' : null, 'aria-label': `${x.name || 'Unnamed place'}, ${x.from}${x.confirmed ? ', confirmed' : ''}`, title: x.name || 'Unnamed place', onclick: () => { splitting = null; placeAt = x.start; draw(); } }, img(x.shots[0], 360, ''), h('i', { 'aria-hidden': 'true' }, x.confirmed ? '✓' : ''))));
+  trayOf(open ? `${open} to go` : 'All confirmed', at, onward('places'));
+  if (dealt) requestAnimationFrame(() => at.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' }));
+}
+/** The name is right, or what you typed is. */
+async function thatsRight(o) {
+  const name = typed?.start === o.start ? typed.text.trim() : o.name; if (!name) return;
+  if (name !== o.name ? await nameIt(o, name) : o.confirmed || await place({ do: 'confirm', start: o.start, confirmed: true })) nextPlace(o);
+}
+/** On to the next outing that still needs you. The way to say yes to it has the focus, so Enter goes through them all. */
+function nextPlace(o) {
+  if (where().page !== 'places') return; const all = S.places, i = all.findIndex((x) => x.start === o.start), next = [...all.slice(i + 1), ...all.slice(0, i)].find((x) => !x.confirmed);
+  if (next) placeAt = next.start; draw(); $('right')?.focus({ preventScroll: true });
 }
 
 // ---- marking ----
+let lastMark = null;     // the photo on the table, which only drops in when it is another one
 let markedOut = 0; // the trip that had enough marks when this page last looked
 const KEYS = { yes: 'Q', maybe: 'W', no: 'E' }; // left, middle and right, as the buttons are
 function marking() {
@@ -487,16 +560,21 @@ function marking() {
   if (markAt === null) { let was = null; try { was = list.indexOf(Number(sessionStorage.getItem(spot))); } catch { /* private window */ } markAt = was > 0 ? was : Math.max(0, list.findIndex((s) => !marks[s])); }
   const s = list[markAt = Math.min(markAt, list.length - 1)], put = (mark) => { if (mark) marks[s] = mark; else delete marks[s]; };
   // The next photo comes at once and the mark is saved behind it, so keys pressed fast each count for the photo they were meant for. One that can't be saved brings its photo back.
-  const set = (mark) => { const at = markAt, was = marks[s], next = was === mark && !again ? null : mark, last = markAt >= list.length - 1; put(next); if (next && !last) markAt++; saving = saving.then(() => post('mark', { shot: s, mark: next })).then((ok) => { if (!ok) { put(was); markAt = at; if (where().page === 'mark') draw(); } }); if (again && last) go('', null); else draw(); };
+  const set = (mark) => { const at = markAt, was = marks[s], next = was === mark && !again ? null : mark, last = markAt >= list.length - 1, card = document.querySelector('.canvas .snap'), was_ = card?.getBoundingClientRect(); put(next); if (next && next !== 'yes' && !last) slideOff(card, next === 'maybe'); if (next && !last) markAt++; saving = saving.then(() => post('mark', { shot: s, mark: next })).then((ok) => { if (!ok) { put(was); markAt = at; if (where().page === 'mark') draw(); } }); if (again && last) go('', null); else draw(); if (where().page !== 'mark') return;
+    if (next === 'yes') fly(was_, document.querySelector(`#bar [data-shot="${s}"]`), src(s, 1620)); };
   try { sessionStorage.setItem(spot, s); } catch { /* private window */ }
   const choice = (mark, label) => h('button', { ariaPressed: String(marks[s] === mark), onclick: () => set(mark) }, label, h('span', { className: 'keys' }, ` (${KEYS[mark]})`));
-  show(h('h1', {}, 'Would you post it?'),
-    h('p', { className: 'quiet' }, done < ask ? done >= ask * .85 ? 'Nearly there.' : done >= ask / 2 ? 'Over halfway. Claude is getting the idea.' : 'Go with your gut. A no helps as much as a yes.' : [again ? 'The mark it has is outlined. Press it to keep it, or pick another. ' : `${done} marked, and that's plenty. Stop whenever you like. `, h('button', { className: 'plain', onclick: () => go('', null) }, "I'm done")]),
-    h('div', { className: 'mark' }, done < ask && h('progress', { max: ask, value: done, 'aria-label': 'Photos marked' }),
+  const card = pickUp(h('div', { className: `snap ${lastMark !== s ? 'deal' : ''}`, style: `--r: ${info(s).ratio}` }, Object.assign(img(s, 1620), { loading: 'eager', decoding: 'sync', draggable: false }), stamps('Yes!', 'Nope', 'Maybe')), { yes: () => dropped('yes'), no: () => dropped('no'), up: () => dropped('maybe') }), yes = order.filter((x) => marks[x] === 'yes'); lastMark = s;
+  const dropped = (mark) => (marks[s] === mark && !again ? (markAt = Math.min(markAt + 1, list.length - 1), draw()) : set(mark)); // the mark it has already: dropping it there again keeps it
+  show(asks_('Would you post it?', done < ask ? done >= ask * .85 ? 'Nearly there.' : done >= ask / 2 ? 'Over halfway. Claude is getting the idea.' : 'Go with your gut. A no helps as much as a yes.' : again ? 'The mark it has is outlined. Press it to keep it, or pick another.' : `${done} marked, and that's plenty. Stop whenever you like.`),
+    h('div', { className: 'mark' },
       // The photo is fitted into an area that is the same for every one, so nothing around it moves.
-      h('div', { className: 'canvas' }, Object.assign(img(s, 1620), { loading: 'eager', decoding: 'sync' })),
+      h('div', { className: 'canvas' }, card),
       h('div', { className: 'choices' }, choice('yes', 'Yes'), choice('maybe', 'Maybe'), choice('no', 'No')),
       h('div', { className: 'turns' }, h('button', { disabled: markAt === 0, onclick: () => { markAt--; draw(); } }, 'Back'), h('span', { className: 'small quiet' }, again ? `${markAt + 1} of ${list.length}` : done < ask ? `${done} of ${ask} marked` : `${done} marked`, h('span', { className: 'keys' }, ' · keys: Q, W, E and arrows')), h('button', { disabled: markAt === list.length - 1, onclick: () => { markAt++; draw(); } }, 'Skip'))));
+  const kept = h('div', { className: 'tray', 'data-keep': 'yes' }, yes.map((x) => { const b = shaped(photo(x, yes, { size: 360 }), null, x); b.dataset.shot = x; return b; }));
+  trayOf(yes.length ? `${yes.length} you'd post` : 'Your yeses land here', kept, done < ask ? h('progress', { max: ask, value: done, 'aria-label': 'Photos marked' }) : h('button', { className: again ? '' : 'main', onclick: () => go('', null) }, "I'm done"));
+  requestAnimationFrame(() => { const b = kept.querySelector(`[data-shot="${list.slice(0, markAt).findLast((x) => marks[x] === 'yes')}"]`); if (b) kept.scrollLeft = b.offsetLeft - kept.offsetLeft - kept.clientWidth + b.offsetWidth + 20; });
   for (const n of [1, 2]) if (list[markAt + n]) new Image().src = src(list[markAt + n], 1620);
   marking.set = set; marking.last = list.length - 1;
 }
@@ -549,17 +627,27 @@ function ownFirst() {
   const { have, need } = S.gate, shown = !S.gate.hidden;
   // Claude's themes can arrive while you are in the middle of something here. Then they wait behind a button.
   if (shown && !(draw.at === location.hash && (idea.trim() || $('big').open || $('naming').open))) return location.replace(link('themes'));
-  const own = S.picker.proposals.filter((p) => p.own && !p.cleared), away = S.picker.proposals.filter((p) => p.own && p.cleared), left = own.filter((p) => !p.album), short = need - have;
-  show(h('h1', {}, short > 0 ? 'You go first' : `That's your ${need}`),
-    h('p', {}, short > 0 ? `Scroll through your photos and write ${need} themes you spot. Rough is good. Once you have ${need}, you see Claude's too.` : 'Ready when you are. Themes is open, and you can still add more here.'),
-    h('ol', { className: 'earned', 'aria-label': `${Math.min(have, need)} of ${need} written` }, Array.from({ length: need }, (_, i) => h('li', { className: i < have ? 'on' : '' }, i < have ? '✓' : i + 1)), h('span', { className: 'quiet' }, short > 0 ? `${count(short, 'idea')} to go` : 'All done')),
-    shown ? h('p', { className: 'row' }, "Claude's themes are in.", h('a', { className: 'btn main', href: link('themes') }, 'See all the themes')) : [short <= 0 && h('p', { className: 'row' }, h('a', { className: 'btn main', href: link('themes') }, 'Go through your themes')), theirs(short)],
-    yourList(), ideaBox(true),
-    left.length > 0 && [h('h1', { className: 'later' }, 'So far'), left.map(ownCard)],
+  const own = S.picker.proposals.filter((p) => p.own && !p.cleared), away = S.picker.proposals.filter((p) => p.own && p.cleared), short = need - have, turn = (i) => `--turn: ${[-1.3, .8, -.6, 1.1][i % 4]}deg`;
+  const empty = Math.max(0, need - own.length - 1);
+  show(asks_(short > 0 ? 'You go first' : `That's your ${need}`, short > 0 ? `Look through your photos and write ${need} themes you spot. Then you see Claude's too.` : 'Ready when you are. You can still add more here.'),
+    h('div', { className: 'cards' }, own.map((p, i) => ideaCard(p, turn(i))), blankCard(own.length, turn(own.length)), Array.from({ length: empty }, (_, i) => h('div', { className: 'snap note later-on', 'aria-hidden': 'true', style: turn(own.length + 1 + i) }, own.length + 2 + i))),
+    shown ? null : theirs(short),
     removed(away),
     h('h1', { className: 'later' }, 'Your photos'), h('p', { className: 'quiet' }, 'The whole trip, in order. Press one to see it larger.'),
-    S.places.map((o) => h('section', { className: 'browse' }, h('h3', {}, o.name || 'Somewhere', h('span', { className: 'quiet small' }, ` ${o.from}`)), h('div', { className: 'grid' }, o.shots.map((s) => photo(s, S.picker.order))))));
+    S.places.map((o) => h('section', { className: 'browse' }, h('h3', {}, o.name || 'Somewhere', h('span', { className: 'quiet small' }, ` ${o.from}`)), h('div', { className: 'contact' }, o.shots.map((s) => shaped(photo(s, S.picker.order), null, s))))));
+  const covers = own.map((p) => p.examples[0]).filter(Boolean);
+  trayOf(shown ? "Claude's themes are in" : short > 0 ? `${count(short, 'idea')} to go` : `${count(own.length, 'idea')} of yours`, covers.length > 0 && h('div', { className: 'tray' }, covers.map((s) => shaped(photo(s, covers, { size: 360 }), null, s))),
+    shown ? h('a', { className: 'btn main', href: link('themes') }, 'See all the themes') : h(short > 0 ? 'button' : 'a', short > 0 ? { className: 'main', disabled: true } : { className: 'btn main', href: link('themes') }, 'Go through your themes'));
 }
+/** One of your ideas as a card on the table, with the photos found for it so far. */
+function ideaCard(p, style) {
+  const finding = waitsHere('gather') || running() && job.step === 'gather' && job.trip === S.trip.id;
+  return h('article', { className: 'snap note', id: `a${p.id}`, style }, h('div', {}, h('h2', {}, p.title), !sameWords(p) && h('p', { className: 'small quiet' }, p.detail.same)),
+    p.gathered ? [h('p', { className: 'small quiet' }, p.examples.length ? `${count(p.fitting, 'photo')} ${p.fitting === 1 ? 'fits' : 'fit'}` : 'No close fits. You can still look through all of them.'), p.examples.length > 0 && h('div', { className: 'few' }, p.examples.slice(0, 4).map((s) => photo(s, p.examples)))] : looking_('gather', 'Find the photos', themeOf(job) === p.title, !finding && !p.album && removeButton(p)),
+    h('div', { className: 'row' }, p.album ? [h('span', { className: 'small quiet' }, 'On your shortlist'), !S.done.finish && h('button', { className: 'plain small', 'aria-label': `Take ${p.title} off the shortlist`, onclick: () => unpick(p) }, 'Take off')] : (p.gathered || finding) && [p.gathered && listButton(p, ''), removeButton(p)], renameButton(p)));
+}
+/** The next idea, still blank. */
+const blankCard = (n, style) => h('div', { className: 'snap note blank', style }, ideaText(['Something you keep noticing', 'A colour, a mood, a place', 'Rough is good'][n] ?? 'Another one?', { 'aria-label': 'Your idea', rows: 3 }), h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => sendIdea('theme') }, 'Find photos for this')));
 
 /** After the reveal: where the two of you met, and what only one of you saw. */
 function compared() {
@@ -570,14 +658,19 @@ function compared() {
     only.length > 0 && [h('strong', {}, 'Only Claude saw'), h('ul', { className: 'only' }, only.map((p) => h('li', {}, p.title)))]);
   return box;
 }
-/** Where you say what you are after. What is typed is kept while the page redraws. */
+/** The box for an idea. What is typed is kept while the page redraws. */
+const ideaText = (placeholder, more) => { const box = h('textarea', { id: 'idea', value: idea, maxLength: 500, placeholder, ...more, oninput: () => { idea = box.value; },
+  onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendIdea('theme'); } } }); return box; };
+async function sendIdea(what) {
+  const was = S.gate.hidden, s = await post(what, { text: $('idea').value }); if (!s) return; idea = ''; S = s; job = s.job; queue = s.queue; follow(); draw();
+  if (was && !S.gate.hidden) return toast(`That's ${S.gate.need}. Here are Claude's themes too.`); const q = waitsHere(what === 'theme' ? 'gather' : 'steer'); toast(q ? `Added. ${waitingWords(q)}` : 'Added. Claude is looking now.');
+}
+/** Where you say what you are after. */
 function ideaBox(under) {
-  const box = h('textarea', { id: 'idea', value: idea, rows: 2, maxLength: 500, placeholder: S.gate.hidden ? 'Something you keep noticing in these photos' : 'For example: quiet corners with nobody in them', 'aria-labelledby': 'idea-label', oninput: () => { idea = box.value; },
-    onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send('theme'); } } });
-  const send = async (what) => { const was = S.gate.hidden, s = await post(what, { text: box.value }); if (!s) return; idea = ''; S = s; job = s.job; queue = s.queue; follow(); draw(); if (was && !S.gate.hidden) return toast(`That's ${S.gate.need}. Here are Claude's themes too.`); const q = waitsHere(what === 'theme' ? 'gather' : 'steer'); toast(q ? `Added. ${waitingWords(q)}` : 'Added. Claude is looking now.'); };
+  const box = ideaText(S.gate.hidden ? 'Something you keep noticing in these photos' : 'For example: quiet corners with nobody in them', { 'aria-labelledby': 'idea-label', rows: 2 });
   return h('section', { className: `askbox ${under ? 'later' : ''}` }, h('h1', { id: 'idea-label' }, 'Got an idea?'),
     h('p', { className: 'quiet' }, 'A subject, a colour, a mood, a place.'), box,
-    h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => send('theme') }, 'Find photos for this'), !S.gate.hidden && h('button', { onclick: () => send('direction') }, 'Ask Claude for themes like this')),
+    h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => sendIdea('theme') }, 'Find photos for this'), !S.gate.hidden && h('button', { onclick: () => sendIdea('direction') }, 'Ask Claude for themes like this')),
     h('p', { className: 'small quiet' }, !S.gate.hidden ? '"Find photos" keeps your words and gives them a short title. "Ask Claude" suggests up to three new themes.' : 'Claude keeps your words, gives them a short title and finds photos to match. You choose from them.'));
 }
 /** Another title for a theme you wrote. Nothing else about it changes. It is asked over the page, so nothing being drawn again below can take it away while you type. */
@@ -612,7 +705,7 @@ function ownCard(p) {
     (p.gathered || waitsHere('gather') || running() && job.step === 'gather' && job.trip === S.trip.id) && h('div', { className: 'row' }, p.gathered && listButton(p), removeButton(p)));
 }
 /** Puts a theme on the shortlist and stays here, for the next one. */
-const listButton = (p) => h('button', { className: 'main', 'data-list': p.id, 'aria-label': `Shortlist ${p.title}`, onclick: () => decided(p, () => post('album', { action: { do: 'pick', proposal: p.id }, rev: S.rev })).then((s) => s && toast(`${p.title} is on your shortlist.`, () => album({ do: 'undo' }))) }, 'Shortlist');
+const listButton = (p, look = 'main') => h('button', { className: look, 'data-list': p.id, 'aria-label': `Shortlist ${p.title}`, onclick: () => decided(p, () => post('album', { action: { do: 'pick', proposal: p.id }, rev: S.rev })).then((s) => s && toast(`${p.title} is on your shortlist.`, () => album({ do: 'undo' }))) }, 'Shortlist');
 /** Once you decide on a theme it leaves the list. The next one takes its place on the screen, and the focus goes to that one's Remove, never to its Shortlist. */
 async function decided(p, send) {
   const list = [...document.querySelectorAll('[data-remove]')].map((b) => b.dataset.remove), at = list.indexOf(String(p.id)), next = list[at + 1], y = $(`a${p.id}`)?.getBoundingClientRect().top, s = await send();

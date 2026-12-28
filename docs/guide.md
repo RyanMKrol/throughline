@@ -46,9 +46,11 @@ To have it running whenever you're logged in, tick "Start this tool when I log i
 
 Groups near-identical frames, so a burst counts as one photo, and splits the trip into outings by time and GPS.
 
+Claude then names each outing, and you check the names one outing at a time: its photos lie on the table with the name below them. Press "That's right", or type another name. Every outing is in the tray along the bottom, so you can go back to one. "All at once" shows them as a list. You can also split an outing, join two, or say that one is a return visit.
+
 ### 2. Learns your taste
 
-You mark 126 photos yes, maybe or no.
+You mark 126 photos yes, maybe or no. Use the buttons or the keys Q, W and E, or drag the photo: right for yes, left for no, up for maybe.
 
 "Change my marks" on that page takes you through them again. Albums you have keep their photos and films. New marks count the next time you ask for themes.
 
