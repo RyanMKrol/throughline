@@ -34,7 +34,7 @@ export const TABLES: Record<string, Record<string, Column> | Left> = {
   },
   proposal_shot: { proposal_id: 'theme', shot_id: 'shot', role: 'plain', position: 'plain' },
   direction: { id: 'direction', run_id: 'run', text: 'plain', found: 'plain' },
-  album: { id: 'album', proposal_id: 'theme', title: 'plain', film: 'plain', shape: 'plain', upload: left('no longer used'), final: 'plain', target: 'plain', narrowed: 'plain' },
+  album: { id: 'album', proposal_id: 'theme', title: 'plain', film: 'plain', shape: 'plain', upload: left('no longer used'), status: left('only in older databases, always the same, and never read'), final: 'plain', target: 'plain', narrowed: 'plain' },
   album_shot: { shot_id: 'shot', album_id: 'album', position: 'plain' },
   album_cut: { shot_id: 'shot', album_id: 'album', position: 'plain' },
   album_crop: { shot_id: 'shot', album_id: 'album', at: 'plain' },

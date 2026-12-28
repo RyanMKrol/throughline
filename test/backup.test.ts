@@ -45,10 +45,10 @@ const LOOSE = ['rev', 'used-run', 'used-album', 'film-secs', 'ready-secs', 'earl
 function dump(d: Db, stages = ['finish', 'trying']): Record<string, string[]> {
   const tables = (d.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name).filter((t) => NOT_KEPT[t] !== true);
   return Object.fromEntries(tables.map((t) => [t, (d.prepare(`SELECT * FROM "${t}"${t === 'event' ? ' WHERE undone = 0' : t === 'meta' ? ` WHERE key NOT IN (${LOOSE.map((k) => `'${k}'`).join()})` : ''} ORDER BY rowid`).all() as Record<string, unknown>[]).map((r) => {
-    for (const c of (NOT_KEPT[t] ?? []) as string[]) { assert.ok(c in r); delete r[c]; }
+    for (const c of (NOT_KEPT[t] ?? []) as string[]) { assert.ok(c in r); delete r[c]; } if (t === 'album') delete r.status;
     if (t === 'run') { const s = JSON.parse(String(r.stages)); for (const k of stages) delete s[k]; r.stages = JSON.stringify(s); }
     if (t === 'event') { const b = JSON.parse(String(r.before)); for (const k of Object.keys(b)) b[k] = b[k].map((x: object) => JSON.stringify(Object.entries(x).sort())).sort(); r.before = b; }
-    return JSON.stringify(r);
+    return JSON.stringify(Object.fromEntries(Object.entries(r).sort(([p], [q]) => (p < q ? -1 : 1)))); // an older database has its columns in another order
   })].map((x, i) => (i ? (t === 'film_kept' ? [...(x as string[])].sort((a, b) => JSON.parse(a).proposal_id - JSON.parse(b).proposal_id) : [...(x as string[])].sort()) : x)) as [string, string[]]));
 }
 /** What the pages are given: the whole state, the posts and the chat. */
@@ -60,7 +60,8 @@ async function pages(d: Db, trip: number) {
 const pictures = (d: Db) => (d.prepare('SELECT id FROM photo ORDER BY id').all() as { id: string }[]).map((p) => readFileSync(previewPath(p.id)).toString('base64'));
 
 /** A trip taken through every step, with something in every table that is kept. */
-let db = openDb(), run = 0, text = ''; pack(db);
+let db = openDb(), run = 0, text = ''; pack(db); db.exec("ALTER TABLE album ADD COLUMN status TEXT NOT NULL DEFAULT 'picked'"); // as in a data folder from before that column went
+
 let was: { rows: Record<string, string[]>; pages: Awaited<ReturnType<typeof pages>>; pictures: string[] };
 test('backup: a trip that has been through everything', async () => {
   for (const day of ['one', 'two']) mkdirSync(join(folder, day), { recursive: true });
@@ -190,7 +191,7 @@ test('backup: stopped part-way it carries on, and a failure at the end changes n
 
 test('backup: every column is spoken for, and a new one stops the saving until it is', async () => {
   const d = openDb(':memory:'); assert.deepEqual(uncovered(d), []);
-  for (const [t, cols] of Object.entries(TABLES)) { const real = (d.prepare('SELECT name FROM pragma_table_info(?)').all(t) as { name: string }[]).map((c) => c.name); assert.ok(real.length, `${t} is gone`); if (!('left' in cols && typeof cols.left === 'string')) assert.deepEqual(Object.keys(cols).sort(), real.sort(), t); }
+  for (const [t, cols] of Object.entries(TABLES)) { const real = (d.prepare('SELECT name FROM pragma_table_info(?)').all(t) as { name: string }[]).map((c) => c.name); assert.ok(real.length, `${t} is gone`); if (!('left' in cols && typeof cols.left === 'string')) assert.deepEqual(Object.keys(cols).filter((k) => k !== 'status').sort(), real.sort(), t); }
   d.exec('ALTER TABLE album ADD COLUMN mood TEXT; CREATE TABLE extra (x)'); d.prepare("INSERT INTO meta VALUES ('new-thing', '1')").run(); assert.deepEqual(uncovered(d), ['album.mood', 'extra', 'meta.new-thing']);
   const copy = join(home, 'newer.sqlite'); await db.backup(copy); const newer = openDb(copy); newer.exec('ALTER TABLE album ADD COLUMN mood TEXT'); assert.throws(() => backupText(newer, run), /album\.mood/); newer.exec('ALTER TABLE album DROP COLUMN mood');
   // The same goes for something new inside a column that could point to a photo. Words are simply kept.

@@ -55,10 +55,10 @@ const tables = (d: any) => d.prepare("SELECT name FROM sqlite_master WHERE type 
 function dump(d: any) {
   return Object.fromEntries(tables(d).filter((t) => NOT_KEPT[t] !== true).map((t) => {
     const cols = d.prepare(`PRAGMA table_info("${t}")`).all().map((c: any) => c.name), rows = d.prepare(`SELECT * FROM "${t}"${t === 'event' ? ' WHERE undone = 0' : t === 'meta' ? ` WHERE key NOT IN (${LOOSE.map((k) => `'${k}'`).join()})` : ''} ORDER BY rowid`).all().map((r: any) => {
-      for (const c of (NOT_KEPT[t] ?? []) as string[]) { if (!(c in r)) throw new Error(`${t}.${c}?`); delete r[c]; }
+      for (const c of (NOT_KEPT[t] ?? []) as string[]) { if (!(c in r)) throw new Error(`${t}.${c}?`); delete r[c]; } if (t === 'album') delete r.status; // only in databases from before it went, always the same, and never read
       if (t === 'run') { const s = JSON.parse(r.stages); delete s.finish; delete s.trying; r.stages = JSON.stringify(s); }
       if (t === 'event') { const b = JSON.parse(r.before); for (const k of Object.keys(b)) b[k] = b[k].map((x: object) => JSON.stringify(Object.entries(x).sort())).sort(); r.before = b; }
-      return r;
+      return Object.fromEntries(Object.entries(r).sort(([p], [q]) => (p < q ? -1 : 1))); // an older database has its columns in another order
     });
     return [t, { cols, rows }];
   }));
@@ -99,6 +99,13 @@ await stage('compare what the pages show', async () => {
   const walk = (p: any, q: any, at: string) => { if (p && q && typeof p === 'object' && typeof q === 'object') { for (const k of new Set([...Object.keys(p), ...Object.keys(q)])) walk(p[k], q[k], `${at}.${k}`); } else { compared++; if (p !== q) out.push(`${at}: ${JSON.stringify(p)?.slice(0, 120)} | ${JSON.stringify(q)?.slice(0, 120)}`); } };
   walk(x, y, ''); writeFileSync(join(W, 'differs-pages.txt'), out.join('\n')); const where = [...new Set(out.map((o) => o.split(':')[0].replace(/\.\d+/g, '.N')))];
   return { compared, different: out.length, where };
+}, true);
+await stage('undo every step in both, and compare the albums each time', async () => {
+  const { act, rev } = await src('picker.ts') as any, U = [BEFORE, AFTER].map((h, i) => { const to = join(W, `undo-${Date.now()}-${i}.sqlite`), d = new Database(join(h, 'albums.sqlite'), { readonly: true }); d.prepare('VACUUM INTO ?').run(to); d.close(); return openDb(to); });
+  const look = (d: any) => { const x = dump(d); return JSON.stringify(['album', 'album_shot', 'album_cut', 'album_crop'].map((t) => x[t].rows.map((r: any) => JSON.stringify(r)).sort())); }, left = (d: any) => d.prepare('SELECT COUNT(*) n FROM event WHERE undone = 0').get().n;
+  const steps = left(U[0]); if (left(U[1]) !== steps) differ('how many steps can be undone'); let wrong = 0;
+  for (let n = steps; n > 0; n--) { for (const d of U) act(d, { do: 'undo' }, rev(d)); if (look(U[0]) !== look(U[1])) wrong++; }
+  if (wrong) differ(`albums after undoing: ${wrong} of ${steps} steps`); for (const d of U) d.close(); return { steps, wrong };
 }, true);
 await stage('check that the originals are untouched', () => { const now = execFileSync('find', [folder, '-type', 'f', '-exec', 'stat', '-f', '%N %z %m', '{}', '+'], { encoding: 'utf8', maxBuffer: 1e9 }).split('\n').sort().join('\n'); if (now !== readFileSync(join(W, 'originals.txt'), 'utf8')) differ('the originals'); return { files: now.split('\n').filter(Boolean).length }; }, true);
 note({ event: 'run ended', how: 'done', differences: list }); say(list.length ? `${list.length} DIFFERENCES` : 'No differences in what is stored.'); process.exit(0);
