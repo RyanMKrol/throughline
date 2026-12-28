@@ -1,8 +1,8 @@
 import { constants, existsSync, readFileSync, statSync } from 'node:fs';
 import { copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { extname, join } from 'node:path';
+import { extname, join, sep } from 'node:path';
 import sharp, { type OverlayOptions } from 'sharp';
+import { config } from './config.ts';
 import { stagesDone, type Db, type Run } from './db.ts';
 import { filmPack } from './films.ts';
 import { codedCopy, fingerprint, STRIP, writeAtomic } from './images.ts';
@@ -10,16 +10,22 @@ import type { Log } from './log.ts';
 import { crop, cropWords, SHAPES, type Shape } from './shape.ts';
 import type { Detail } from './stages/suggest.ts';
 
-export const exportHome = (run: Run) => join(homedir(), 'Pictures', 'Photo albums', safe(run.name));
-/** Where this trip's albums were copied to, or will be. */
-export const homeOf = (run: Run) => (stagesDone(run).export as { home?: string } | undefined)?.home ?? exportHome(run);
+/** A trip's own folder: the one its originals are in when that is in the Throughline folder, whatever you called the trip. */
+const tripFolder = (run: Run) => join(config.folder, run.folder.startsWith(config.folder + sep) ? run.folder.slice(config.folder.length + 1).split(sep)[0] : safe(run.name));
+/** Where a trip's albums go by default. Copies made before there was a Throughline folder are carried on with where they are, until you move them. */
+export function exportHome(run: Run): string {
+  const now = join(tripFolder(run), 'Albums'), old = join(config.oldAlbums, safe(run.name));
+  return !existsSync(now) && existsSync(old) ? old : now;
+}
+/** Where this trip's albums were copied to, or will be. A folder that has gone, because you moved it, no longer counts. */
+export const homeOf = (run: Run) => { const last = (stagesDone(run).export as { home?: string } | undefined)?.home; return last && existsSync(last) ? last : exportHome(run); };
 export const safe = (s: string) => s.normalize('NFC').replace(/[/\\:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 80) || 'album';
 
 interface Item { shot: number; photo: string; name: string; ratio: number; at: number; files: { path: string; fingerprint: string; bytes: number; to: string }[] }
 export interface AlbumPlan { id: number; title: string; film: string; shape: Shape; crops: string; final: boolean; dir: string; items: Item[]; detail: Detail; problems: string[]; bytes: number; moveTo?: string } // moveTo is where its folder goes with the next copy, once you gave the album another title
 interface Manifest { tool: string; album: number; trip: string; title: string; film: string; crops?: string; complete: boolean; files: { file: string; from: string; bytes: number }[] }
 
-function readManifest(dir: string): Manifest | null {
+export function readManifest(dir: string): Manifest | null {
   try { const m = JSON.parse(readFileSync(join(dir, 'album.json'), 'utf8')); return m.tool === 'photo-album-picker' ? m : null; } catch { return null; }
 }
 

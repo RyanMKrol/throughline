@@ -2,6 +2,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { config } from '../config.ts';
+import { readManifest } from '../export.ts';
 import { finishStage, stagesDone, usedId, type Db, type Facts, type Run } from '../db.ts';
 import { bestBySharpness, groupPhotos } from '../group.ts';
 import { fingerprint, HEIC, isCloudOnly, isPhoto, PLAIN, preparePhoto, previewPath, RAW } from '../images.ts';
@@ -18,8 +19,10 @@ export async function scan(folder: string): Promise<Found> {
   if (!s?.isDirectory()) throw new Refused(`${root} is not a folder I can read`);
   const byName = new Map<string, string[]>(), cloudOnly: string[] = [], formats: Record<string, number> = {};
   let bytes = 0;
+  // Albums copied beside a trip's originals are copies, never photos of the trip.
+  const copied = new Map<string, boolean>(), isCopied = (dir: string): boolean => { if (!copied.has(dir)) copied.set(dir, dir !== root && dir.startsWith(root) && (!!readManifest(dir) || isCopied(dirname(dir)))); return copied.get(dir)!; };
   for (const e of await readdir(root, { recursive: true, withFileTypes: true })) {
-    if (!e.isFile() || e.name.startsWith('.') || !isPhoto(e.name)) continue;
+    if (!e.isFile() || e.name.startsWith('.') || !isPhoto(e.name) || isCopied(e.parentPath)) continue;
     const path = join(e.parentPath, e.name), ext = extname(e.name).toLowerCase();
     if (await isCloudOnly(path)) { cloudOnly.push(path); continue; }
     bytes += (await stat(path)).size; formats[ext] = (formats[ext] ?? 0) + 1;
@@ -73,6 +76,7 @@ export async function prepare(db: Db, log: Log, folder: string, name: string): P
   const runId = db.transaction(() => {
     const old = db.prepare('SELECT id FROM run WHERE name = ?').get(name) as { id: number } | undefined;
     const id = old?.id ?? Number(db.prepare('INSERT INTO run (id, name, folder) VALUES (?, ?, ?)').run(usedId(db, 'run') + 1, name, resolve(folder)).lastInsertRowid);
+    db.prepare('UPDATE run SET folder = ? WHERE id = ?').run(resolve(folder), id); // you may have moved it since
     db.prepare('DELETE FROM run_shot WHERE run_id = ?').run(id);
     let position = 0; const seen = new Set<number>();
     for (const g of groups) {

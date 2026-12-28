@@ -1,13 +1,15 @@
+import { existsSync } from 'node:fs';
 import { mkdir, statfs } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { config } from './config.ts';
 import { otherMarks, runShots, stagesDone, type Db, type Run } from './db.ts';
-import { copies, exportHome, planExport } from './export.ts';
+import { copies, exportHome, planExport, safe } from './export.ts';
 import { gate, unasked, shortlisted, untitled } from './ideas.ts';
 import { markingOrder } from './marking.ts';
 import { ungathered } from './picker.ts';
 import { readOutings } from './places.ts';
+import { Refused } from './refused.ts';
 import { planFilms, toMake } from './stages/films.ts';
 import { scan } from './stages/prepare.ts';
 import { isSetUp } from './previews.ts';
@@ -27,13 +29,25 @@ export const gb = (b: number) => (b < 1e8 ? `${Math.ceil(b / 1e6)} MB` : `${(b /
 /** A folder as you would type or paste it: ~ for home, and the quotes Finder and Terminal add. */
 export const folderPath = (typed: string) => resolve(typed.trim().replace(/^(['"])(.*)\1$/, '$2').replace(/^~(?=\/|$)/, homedir()));
 
+const ORIGINALS = 'Originals';
+/** Makes the place for a new trip's photos in the Throughline folder, or finds it when it is there already. Its albums go beside them. */
+export async function makePlace(name: string): Promise<string> {
+  if (!name.trim()) throw new Refused('Give the trip a name.');
+  const folder = join(config.folder, safe(name), ORIGINALS);
+  if (safe(name).toLowerCase() === 'album film previews') throw new Refused('That folder is for the film previews. Choose another name.');
+  await mkdir(folder, { recursive: true });
+  return folder;
+}
+
 export async function planPrepare(typed: string): Promise<Plan & { folder: string; name: string }> {
-  const folder = folderPath(typed), found = await scan(folder);
+  const at = folderPath(typed), inside = join(at, ORIGINALS), folder = dirname(at) === config.folder && existsSync(inside) ? inside : at;
+  if (folder === config.folder) throw new Refused("That folder holds all your trips. Choose the folder of one trip in it.");
+  const found = await scan(folder);
   await mkdir(config.home, { recursive: true });
   const disk = await statfs(config.home), free = disk.bavail * disk.bsize, need = found.photos.length * 1_500_000;
   const formats = Object.entries(found.formats).map(([k, v]) => `${v} ${k.slice(1).toUpperCase()}`).join(', ');
   return {
-    folder, name: basename(folder),
+    folder, name: basename(basename(folder) === ORIGINALS && dirname(dirname(folder)) === config.folder ? dirname(folder) : folder),
     lines: [`${n(found.photos.length, 'photo')} in ${folder}${formats ? ` (${formats}, ${gb(found.bytes)})` : ''}`,
       ...(found.cloudOnly.length ? [`${n(found.cloudOnly.length, 'photo')} only in iCloud will be skipped. Download them in Finder first to include them.`] : []),
       `Working copies need about ${gb(need)}. ${gb(free)} free.`],

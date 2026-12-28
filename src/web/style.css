@@ -113,7 +113,7 @@ code { background: var(--sink); padding: 2px 6px; border-radius: 5px; font-size:
 .trips .pile { margin: 0; aspect-ratio: 5/4; } .trips .pile img { width: 48%; } .trips .pile img.wide { width: 68%; } .trips a:is(:hover, :focus-visible) .pile img { rotate: calc(var(--turn) * .9); }
 .what { display: grid; gap: 2px; } .trips .what { text-align: center; } .trips .what strong { font: 750 2.4rem/1.05 Headline, system-ui, sans-serif; letter-spacing: -.025em; }
 .new { margin-top: 40px; padding: 22px 24px; border-radius: 16px; background: var(--card); max-width: 760px; } .new :is(input[type=text]) { background: var(--sink); } .new .found { padding: 0; margin: 16px 0 0; }
-.new h2 { margin-bottom: 6px; }
+.new h2 { margin-bottom: 6px; } .new .made { margin-top: 14px; }
 .new input[type=text] { flex: 1 1 220px; max-width: 420px; }
 /* The top of a set-up page: a headline and what to press, beside a pile of the trip's own photos. */
 .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 440px); gap: 24px 56px; align-items: center; min-height: min(520px, 62vh); }

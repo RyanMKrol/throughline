@@ -1,5 +1,12 @@
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+
+/** Everything the tool keeps where you can see it. Each trip has a folder here, with its `Originals` and its `Albums`. */
+const folder = process.env.ALBUMS_FOLDER ?? join(homedir(), 'Pictures', 'Throughline');
+/** Before that folder, the albums and the previews catalog were each in Pictures by themselves. */
+const before = { albums: process.env.ALBUMS_OLD_ALBUMS ?? join(homedir(), 'Pictures', 'Photo albums'), lightroom: join(homedir(), 'Pictures', 'Album film previews') };
+const CATALOG = 'Album film previews.lrcat';
 
 /**
  * Every tunable number lives here. The ones marked "trial" were measured on the
@@ -8,6 +15,8 @@ import { join } from 'node:path';
 export const config = {
   /** App data: database, small copies, Claude's replies and logs. Outside the repo and any synced folder. */
   home: process.env.ALBUMS_HOME ?? join(homedir(), 'Library', 'Application Support', 'photo-album-picker'),
+  folder,
+  oldAlbums: before.albums, // copied albums that are still here stay in use
   port: Number(process.env.ALBUMS_PORT ?? 4850),
   updateGapMs: 600_000, // while Lightroom works, an update restarts the pages this long after the last start at the earliest
   claudeBin: process.env.ALBUMS_CLAUDE_BIN ?? 'claude',
@@ -115,11 +124,15 @@ export const config = {
   lightroom: {
     app: 'Adobe Lightroom Classic',
     /** The plug-in works only in a catalog of this name, so it can never touch your own. */
-    catalog: 'Album film previews.lrcat',
+    catalog: CATALOG,
     standFrom: 8, // an empty album's previews go on three of this many photos that fit its theme best
     settleMs: 60_000, // how long after you last chose a photo its previews are made in the background
     keepMs: 8_000, // how long after you last shortlisted a film your shortlist goes on the whole album, so that a run of them is made in one go
-    folder: process.env.ALBUMS_LIGHTROOM ?? join(homedir(), 'Pictures', 'Album film previews'),
+    /** Where that catalog is. One set up before there was a Throughline folder is used where it is, until you move it. */
+    get folder(): string {
+      const now = join(folder, 'Album film previews');
+      return process.env.ALBUMS_LIGHTROOM ?? (!existsSync(join(now, CATALOG)) && existsSync(join(before.lightroom, CATALOG)) ? before.lightroom : now);
+    },
     pack: /\bRNI\b/i, // which installed profiles are the films
     packFolders: process.env.ALBUMS_PACK_FOLDERS?.split(':') ?? [
       ...['CameraRaw', 'Lightroom', 'Lightroom CC'].map((x) => join(homedir(), 'Library', 'Application Support', 'Adobe', x)),

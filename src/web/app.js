@@ -323,13 +323,17 @@ function trips() {
 function newTrip(stopped) {
   if (stopped && !fresh) return h('section', { className: 'new' }, h('h2', {}, job.name), h('p', { className: 'small quiet' }, job.folder), ending(),
     h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => create(job.folder, job.name) }, 'Try again'), h('button', { onclick: () => { fresh = { folder: '' }; draw(); } }, 'Choose another folder')));
-  const f = fresh ?? { folder: '' };
+  const f = fresh ?? { folder: '' }, looks = !f.lines && !!f.made;
   const check = async (folder) => { const p = await post('folder', { folder }); if (p) { fresh = p; draw(); } };
   const path = h('input', { type: 'text', id: 'folder', value: f.folder, placeholder: '~/Pictures/Lisbon', spellcheck: false, autocomplete: 'off', onkeydown: (e) => { if (e.key === 'Enter') check(path.value); }, oninput: () => { if (fresh?.lines) { fresh = { folder: path.value }; document.querySelector('.found')?.remove(); } } });
   const name = f.lines && h('input', { type: 'text', id: 'name', value: f.name, maxLength: 80, oninput: () => { fresh.name = name.value; }, onkeydown: (e) => { if (e.key === 'Enter') create(f.folder, name.value); } });
+  const make = async () => { const r = await post('place', { name: called.value }); if (r) { fresh = { folder: r.folder, made: true }; draw(); } };
+  const called = h('input', { type: 'text', id: 'called', placeholder: 'Lisbon', maxLength: 80, autocomplete: 'off', onkeydown: (e) => { if (e.key === 'Enter') make(); } });
   return h('section', { className: 'new' }, h('h2', {}, 'New trip'), h('p', { className: 'quiet' }, 'Pick a folder of photos. Nothing in it gets changed.'),
-    h('div', { className: 'row' }, T.canChoose && h('button', { className: f.lines ? '' : 'main', onclick: async (e) => { e.target.disabled = true; const r = await post('choose', {}); e.target.disabled = false; if (r?.folder) check(r.folder); } }, 'Choose a folder…'),
-      h('label', { htmlFor: 'folder', className: 'quiet small' }, T.canChoose ? 'or paste its path' : 'Folder'), path, h('button', { onclick: () => check(path.value) }, 'Look inside')),
+    h('div', { className: 'row' }, T.canChoose && h('button', { className: f.lines || looks ? '' : 'main', onclick: async (e) => { e.target.disabled = true; const r = await post('choose', {}); e.target.disabled = false; if (r?.folder) check(r.folder); } }, 'Choose a folder…'),
+      h('label', { htmlFor: 'folder', className: 'quiet small' }, T.canChoose ? 'or paste its path' : 'Folder'), path, h('button', { className: looks ? 'main' : '', onclick: () => check(path.value) }, 'Look inside')),
+    looks ? h('p', { className: 'made' }, `${T.canChoose ? 'Your folder is open in Finder. ' : 'Your folder is there. '}Drop the photos in, then press "Look inside".`)
+      : !f.lines && h('div', { className: 'row made' }, h('label', { htmlFor: 'called', className: 'quiet small' }, 'Photos not in a folder yet? Name the trip'), called, h('button', { onclick: make }, 'Make a folder')),
     f.lines && h('div', { className: 'found' }, f.lines.map((l) => h('p', {}, l)),
       f.problem ? h('p', { className: 'warn' }, f.problem) : [
         f.same && h('p', { className: 'warn' }, 'You already have this folder in ', h('a', { href: link('home', f.same.id) }, f.same.name), '. A new trip would share its photos.'),

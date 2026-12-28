@@ -3,6 +3,7 @@
 What every step does, and what happens in the background. The [README](../README.md) is the short version. The code's layout and rules are in [CLAUDE.md](../CLAUDE.md).
 
 - [The pages](#the-pages)
+- [Where everything is](#where-everything-is)
 - [The steps of a trip](#the-steps-of-a-trip)
 - [Ask Claude](#ask-claude)
 - [Resetting a trip](#resetting-a-trip)
@@ -38,6 +39,30 @@ Hide the panel to give the photos the full width.
 One press starts a step. The button says what it does, and beside it is what it uses of your Claude plan or how long Lightroom needs. Each step shows how far it is, and can be stopped and carried on. Only resetting and finishing show you a list first and ask, because they move things to the Bin.
 
 To have it running whenever you're logged in, tick "Start this tool when I log in to my Mac" at the bottom of the first page.
+
+## Where everything is
+
+The tool works out of one folder, `Throughline` in Pictures. Each trip has a folder in it:
+
+```
+Pictures/Throughline
+  Lisbon
+    Originals             your photos
+    Albums                a folder for each album you copy
+  Album film previews     Lightroom's catalog for the previews
+```
+
+For a new trip, type its name on the first page and press "Make a folder". It opens in Finder, and you drop your photos in. The tool makes that folder and never moves, changes or adds anything among your photos.
+
+Your photos can also stay wherever they are: choose any folder, and only the albums go in `Throughline`. When you choose the folder of a trip in there, the tool reads its `Originals`, and it never takes copied albums for photos of the trip.
+
+Your marks, themes and the small pictures are in the data folder, `~/Library/Application Support/photo-album-picker`.
+
+**From before this folder.** The albums used to go in `Photo albums` and the catalog was in `Album film previews`, both straight in Pictures. If you have those, they stay in use where they are. To move them, first make sure nothing is running and Lightroom Classic is closed. Then:
+
+- Move `Photo albums/<trip>` to `Throughline/<trip>` and call it `Albums`. If you added the albums to Lightroom Classic from the old folder, it will ask where they went.
+- Move `Album film previews` into `Throughline`. Then open the catalog in it, and in File > Plug-in Manager remove the plug-in and add the one in the new folder.
+- To move a trip's photos, put them in `Throughline/<trip>/Originals`, then run `npm run albums -- prepare <that folder> --name=<trip> --go`. That tells the tool where they are now. Your marks and albums stay.
 
 ## The steps of a trip
 
@@ -197,8 +222,8 @@ A copy of what was cleared goes to the Bin. There is no Undo button, but the tri
 
 These need setting up once:
 
-1. In Lightroom Classic, choose File > New Catalog. Name it `Album film previews` and save it in Pictures.
-2. Copy `lightroom/AlbumFilms.lrplugin` into `~/Pictures/Album film previews`. The tool keeps that copy up to date from then on.
+1. In Lightroom Classic, choose File > New Catalog. Name it `Album film previews` and save it in `Throughline` in Pictures. Make that folder first if it isn't there.
+2. Copy `lightroom/AlbumFilms.lrplugin` into `~/Pictures/Throughline/Album film previews`. The tool keeps that copy up to date from then on.
 3. In Lightroom Classic, choose File > Plug-in Manager > Add, and choose that copy.
 
 The plug-in works on copies of your photos and only in that catalog, never in your own. If Lightroom Classic is open with another catalog, it asks you to quit first.
@@ -254,7 +279,7 @@ Each command shows its plan and changes nothing until you add `--go`. If one sto
 | `npm run albums -- films --album <name> --whole --go` | The same for the whole album, in the films on your shortlist and the one you chose. |
 | `npm run albums -- advise --go` | Claude looks at the film previews of albums that are narrowed down, for films you might have missed. One call an album. |
 | `npm run albums -- review --go` | Claude's last look at your finalized albums. Two or three calls an album and one for all of them, and one more for an album where nothing holds up in its film. Add `--album <name>` to go over one album again. Lightroom makes the pictures in between. The page does this by itself, once a trip. |
-| `npm run albums -- export --go` | Makes a folder per album in `~/Pictures/Photo albums`. Add `--album <name>` for only one. |
+| `npm run albums -- export --go` | Makes a folder per album in `~/Pictures/Throughline/<trip>/Albums`. Add `--album <name>` for only one. |
 | `npm run albums -- finish --go --sure` | Moves the trip's originals to the Bin. |
 | `npm run albums -- reset --trip <name> --go` | Forgets a trip, so you can start it again. The originals stay. Stop anything running for it first: only the page does that for you. |
 | `npm run albums -- tidy --go` | Clears what a stopped job left in the previews catalog. The pages do this by themselves. |
