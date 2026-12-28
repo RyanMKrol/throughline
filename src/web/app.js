@@ -1050,6 +1050,9 @@ function profile(order) {
 const IDEAS = { add: ['Room for one more?', 'Add it'], swap: ['Trade these two?', 'Swap them'], cut: ['One too many?', 'Cut it'], cover: ['Open with this one?', 'Make it the cover'] };
 /** A swap whose photo has already left the album is one to add. */
 const kindOf = (p, i) => (i.what === 'swap' && !p.album.shots.includes(i.out) ? 'add' : i.what);
+/** The photo you want out for an idea, by the idea's key. You see the two side by side before anything changes. */
+const outs = new Map(), outKey = (i) => `${S.trip.id} ${i.key}`;
+const asPicked = (p, i) => { const out = outs.get(outKey(i)); return out && p.album.shots.includes(out) ? { ...i, what: 'swap', out, was: i.what } : i; };
 let begunDeck = new Set();            // the albums whose ideas you had dealt
 let lastPrint = '';                       // the print on top. It only drops in when it is another one
 let undoing = null;                       // how to take back what you did last here, and the album it was in
@@ -1064,7 +1067,7 @@ const sayNo = async (key, back) => { const s = await post('review', { off: key, 
 
 /** One album: first who it is and what Claude makes of it, then its ideas as a pile of prints, and then how it came out. */
 function albumDeck(x, list, over) {
-  const { p } = x, a = p.album, ideas = over ? [] : toSort(x), i = ideas[0], few = a.shots.slice(0, 7), mid = (few.length - 1) / 2, dealtKey = `${S.trip.id}-${p.id}`;
+  const { p } = x, a = p.album, ideas = over ? [] : toSort(x).map((y) => asPicked(p, y)), i = ideas[0], few = a.shots.slice(0, 7), mid = (few.length - 1) / 2, dealtKey = `${S.trip.id}-${p.id}`;
   const fan = () => h('div', { className: 'fan', 'aria-hidden': 'true', style: `--few: ${few.length}; --r: ${Math.max(...few.map((s) => sits(p, s).r))}` }, few.map((s, n) => { const e = picOf(p, s); shaped(e, p, s); e.style.setProperty('--tilt', `${(n - mid) * 5}deg`); e.style.setProperty('--drop', `${(n - mid) ** 2 * 3}px`); e.style.setProperty('--wait', `${n * 45}ms`); return e; }));
   if (i && !begunDeck.has(dealtKey)) return h('div', { className: 'table' }, h('div', { className: 'intro' }, fan(), h('h1', {}, p.title), h('p', { className: 'lead' }, x.say),
     h('button', { className: 'main big', onclick: () => { begunDeck.add(dealtKey); draw(); document.querySelector('.deck .acts .main')?.focus({ preventScroll: true }); } }, ideas.length > 1 ? `Deal me ${ideas.length} ideas` : 'Show me the idea'), h('p', { className: 'small quiet' }, 'Drag a print right for yes, left for no. Or use the buttons.')));
@@ -1075,19 +1078,20 @@ function albumDeck(x, list, over) {
       h('div', { className: 'row' }, !over && undoButton(), next ? h('a', { className: 'btn main', href: deckLink(next.p.id) }, `Next: ${next.p.title}`) : h('a', { className: 'btn main', href: deckLink(0) }, 'See the feed again')))), h('div', { className: 'below' }, prints(p, null, over), tools)];
   }
   const top = printCard(p, i, true), what = kindOf(p, i), press = IDEAS[what][1], name = `${info(i.shot).name}, ${p.title}`;
-  return [h('div', { className: 'table' }, ideas.slice(1, 3).map((y, n) => { const c = printCard(p, y); c.style.setProperty('--turn', `${[4, -5][n]}deg`); return c; }).reverse(), top),
+  return [h('div', { className: 'table' }, ideas.slice(1, 3).map((y, n) => { const c = printCard(p, y); c.style.setProperty('--turn', `${[4, -5][n]}deg`); c.style.setProperty('--sum', top.style.getPropertyValue('--sum')); return c; }).reverse(), top),
     h('div', { className: 'below' }, h('div', { className: 'row acts' }, h('button', { 'aria-label': `No thanks: ${name}`, onclick: () => toss(top, p, i, false) }, 'No thanks'), h('button', { className: 'main', 'aria-label': `${press}: ${name}`, onclick: () => toss(top, p, i, true) }, press),
-      ['add', 'swap'].includes(what) && h('button', { onclick: () => pickSwap(p, i), 'aria-label': `Pick a photo to swap for ${name}` }, what === 'swap' ? 'Swap another' : 'Swap'), undoButton()), prints(p, i, over), tools)];
+      ['add', 'swap'].includes(what) && h('button', { onclick: () => pickSwap(p, i), 'aria-label': `Pick a photo to swap for ${name}` }, what === 'swap' ? 'Swap another' : 'Swap'), i.was === 'add' && h('button', { 'aria-label': `Just add it: ${name}`, onclick: () => { outs.delete(outKey(i)); toss(top, p, { ...i, what: 'add' }, true); } }, 'Just add it'), undoButton()), prints(p, i, over), tools)];
 }
 /** An idea as a print on the pile. Drag it right to take it, and left to leave it. */
 function printCard(p, i, top) {
-  const what = kindOf(p, i), a = p.album, other = what === 'swap' ? i.out : what === 'cover' ? a.shots[0] : 0, wide = sits(p, i.shot).r, plain = a.film && !inFilm(p, i.shot, 900), place = ['add', 'swap'].includes(what) && placeOf(i.shot);
-  const now = shaped(picOf(p, i.shot, 1620, top ? `${IDEAS[what][0]} ${info(i.shot).name}` : ''), p, i.shot), box = h('div', { className: 'ph' }, other ? shaped(picOf(p, other, 1620), p, other) : null, now);
-  const c = h('article', { className: `print ${top ? 'top' : ''} ${top && lastPrint !== i.key ? 'arrive' : ''}`, 'data-idea': i.key, inert: !top, style: `--r: ${wide}` }, top && [h('span', { className: 'stamp yes', 'aria-hidden': 'true' }, 'Yes!'), h('span', { className: 'stamp no', 'aria-hidden': 'true' }, 'Nope')], box,
+  const what = kindOf(p, i), a = p.album, other = top && (what === 'swap' ? i.out : what === 'cover' ? a.shots[0] : 0), plain = a.film && !inFilm(p, i.shot, 900), place = ['add', 'swap'].includes(what) && placeOf(i.shot);
+  const one = (s, cls, say) => h('figure', {}, shaped(h('div', { className: `ph ${cls}` }, picOf(p, s, 1620, top ? `${say || IDEAS[what][0]} ${info(s).name}` : '')), p, s), say && h('figcaption', { className: 'small' }, say));
+  // What is there now and what would take its place, side by side, so there is nothing to press to compare them.
+  const pics = other ? [one(other, '', what === 'cover' ? 'The cover now' : 'Goes out'), one(i.shot, 'coming', what === 'cover' ? 'The new cover' : 'Comes in')] : [one(i.shot, 'coming')], sum = (other ? sits(p, other).r : 0) + sits(p, i.shot).r;
+  const c = h('article', { className: `print ${top ? 'top' : ''} ${other ? 'pair' : ''} ${sum > 2 ? 'flat' : ''} ${top && lastPrint !== i.key + (i.out ?? '') ? 'arrive' : ''}`, 'data-idea': i.key, inert: !top, style: `--sum: ${sum}; --cols: ${other ? `${sits(p, other).r}fr ${sits(p, i.shot).r}fr` : '1fr'}` }, top && [h('span', { className: 'stamp yes', 'aria-hidden': 'true' }, 'Yes!'), h('span', { className: 'stamp no', 'aria-hidden': 'true' }, 'Nope')], h('div', { className: 'pics' }, pics),
     h('div', { className: 'cap' }, h('h2', {}, IDEAS[what][0]), h('p', {}, i.why), (place || plain) && h('p', { className: 'from' }, [place, plain && `shown without ${a.film} for now`].filter(Boolean).join(', '))));
   if (!top) return c;
-  lastPrint = i.key;
-  if (other) { const b = h('button', { className: 'peek', ariaPressed: 'false', onclick: () => { const on = b.ariaPressed !== 'true'; b.ariaPressed = String(on); now.classList.toggle('away', on); b.textContent = on ? 'Back to the new one' : 'See the one there now'; } }, 'See the one there now'); box.append(b); }
+  lastPrint = i.key + (i.out ?? '');
   let from = null, by = 0;
   const move = (v) => { by = v; c.style.setProperty('--x', `${v}px`); c.style.setProperty('--turn', `${v / 26}deg`); c.querySelector('.yes').style.opacity = Math.max(0, v / 110); c.querySelector('.no').style.opacity = Math.max(0, -v / 110); };
   const end = (keep) => { if (from === null) return; from = null; c.classList.remove('held'); const again = sorting?.again; sorting = null; if (keep && Math.abs(by) > 120) return toss(c, p, i, by > 0); move(0); if (again) draw(); };
@@ -1099,7 +1103,7 @@ function printCard(p, i, top) {
 let tossing = false; // a print is on its way off the pile
 /** Takes the idea on top, or leaves it. A photo that comes in flies to its place in the strip. */
 async function toss(c, p, i, yes) {
-  if (tossing) return; tossing = true; const a = p.album, what = kindOf(p, i), stays = yes && what !== 'cut', at = c.querySelector('.ph').getBoundingClientRect(), keys = document.activeElement === document.body || !!document.activeElement?.closest('.deck'), still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (tossing) return; tossing = true; const a = p.album, what = kindOf(p, i), stays = yes && what !== 'cut', at = c.querySelector('.ph.coming').getBoundingClientRect(), keys = document.activeElement === document.body || !!document.activeElement?.closest('.deck'), still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (!stays && !still) { c.classList.remove('arrive'); c.classList.add('gone'); c.style.setProperty('--x', `${yes ? 700 : -700}px`); c.style.setProperty('--turn', `${yes ? 25 : -25}deg`); await new Promise((r) => setTimeout(r, 260)); }
   const s = yes ? await dealt(p, () => change(what === 'add' ? { do: 'add', album: a.id, shot: i.shot } : what === 'swap' ? { do: 'swap', album: a.id, shot: i.shot, out: i.out } : what === 'cut' ? { do: 'cut', album: a.id, shot: i.shot } : { do: 'order', album: a.id, shots: [i.shot, ...a.shots.filter((x) => x !== i.shot)] }), () => change({ do: 'undo' }))
     : await dealt(p, () => sayNo(i.key, false), () => sayNo(i.key, true), false);
@@ -1113,25 +1117,31 @@ function flyIn(from, p, s) {
   const x = from.left + from.width / 2 - r.left - r.width / 2, y = from.top + from.height / 2 - r.top - r.height / 2, k = from.width / r.width;
   f.animate([{ transform: `translate(${x}px, ${y}px) scale(${k})` }, { transform: `translate(${x * .35}px, ${y * .5 - 60}px) scale(${1 + (k - 1) * .45}) rotate(5deg)`, offset: .5 }, { transform: 'none' }], { duration: 620, easing: 'cubic-bezier(.4, 0, .2, 1)' }).finished.finally(() => { f.remove(); to.style.visibility = ''; });
 }
-/** The album as small prints, in order. Drag one to another place, or move the one that has the focus with the arrow keys. What an idea is about has a ring, and one to add has a place kept for it. */
+/** Takes a photo out of the album, the same as cutting it on Narrow down. Undo puts it back in its place. */
+async function outOfStrip(e, p, s, n) {
+  const box = e.currentTarget.closest('.prints'), keys = e.detail === 0; for (const b of box.querySelectorAll('.off')) b.disabled = true;
+  if (!await dealt(p, () => change({ do: 'cut', album: p.album.id, shot: s }), () => change({ do: 'undo' }))) return where().page === 'review' && draw();
+  if (keys) { const all = document.querySelectorAll('.prints .off'); (all[Math.min(n, all.length - 1)] ?? document.querySelector('.deck .acts .main'))?.focus({ preventScroll: true }); }
+}
+/** The album as small prints, in order. The cross on each takes it out, except for the last one. Drag one to another place, or move the one that has the focus with the arrow keys. What an idea is about has a ring, and one to add has a place kept for it. */
 function prints(p, i, over) {
   const a = p.album, what = i && kindOf(p, i), hot = what === 'swap' ? i.out : what === 'cut' || what === 'cover' ? i.shot : 0, sorts = !over && a.shots.length > 1;
-  const list = h('ol', { className: `prints ${sorts ? 'order' : ''}`, 'aria-label': `${p.title}, in order` }, a.shots.map((s, n) => { const b = shaped(photo(s, a.shots, { size: 360 }), p, s), film = inFilm(p, s, 360); if (film) b.querySelector('img').src = film; b.setAttribute('aria-label', `${n + 1}: ${info(s).name}${n ? '' : ', the cover'}${sorts ? '. The arrow keys move it' : ''}`); return h('li', { 'data-shot': s, className: s === hot ? 'hot' : '' }, b); }),
+  const list = h('ol', { className: `prints ${sorts ? 'order' : ''}`, 'aria-label': `${p.title}, in order` }, a.shots.map((s, n) => { const b = shaped(photo(s, a.shots, { size: 360 }), p, s), film = inFilm(p, s, 360); if (film) b.querySelector('img').src = film; b.setAttribute('aria-label', `${n + 1}: ${info(s).name}${n ? '' : ', the cover'}${sorts ? '. The arrow keys move it' : ''}`); return h('li', { 'data-shot': s, className: s === hot ? 'hot' : '' }, b, sorts && h('button', { className: 'off', 'aria-label': `Take ${info(s).name} out of ${p.title}`, title: 'Take it out', onclick: (e) => outOfStrip(e, p, s, n) }, '×')); }),
     what === 'add' && h('li', { className: 'slot', style: `--r: ${sits(p, i.shot).r}`, 'aria-hidden': 'true' })); // in the list, so it goes on in the last row
-  if (sorts) { sortable(list); list.addEventListener('keydown', (e) => { const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key], li = e.target.closest('li'), to = by < 0 ? li?.previousElementSibling : li?.nextElementSibling; if (!by || e.metaKey || e.ctrlKey || e.altKey) return; e.preventDefault(); if (!to?.dataset.shot) return; glideAlong(list, () => (by < 0 ? to.before(li) : to.after(li))); li.querySelector('.ph').focus(); saveOrder(list); }); }
+  if (sorts) { sortable(list); list.addEventListener('keydown', (e) => { const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key], li = e.target.closest('li'), to = by < 0 ? li?.previousElementSibling : li?.nextElementSibling; if (!by || !e.target.matches('.ph') || e.metaKey || e.ctrlKey || e.altKey) return; e.preventDefault(); if (!to?.dataset.shot) return; glideAlong(list, () => (by < 0 ? to.before(li) : to.after(li))); li.querySelector('.ph').focus(); saveOrder(list); }); }
   const box = h('div', { className: 'printrow' }, list, sorts && h('p', { className: 'small quiet' }, 'Drag to change the order. The first one is the cover.'));
   box.style.setProperty('--sum', sumOf(p, a.shots) + (what === 'add' ? sits(p, i.shot).r : 0)); box.style.setProperty('--many', a.shots.length + (what === 'add')); return box;
 }
 addEventListener('keydown', (e) => {
   const yes = { ArrowRight: true, ArrowLeft: false }[e.key], c = where().page === 'review' && document.querySelector('.print.top'); if (yes === undefined || !c || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || sorting || document.querySelector('dialog[open]') || e.target.closest?.('.prints, #side, #chat, #top, textarea, input')) return;
-  const p = album_(), i = S.review.result?.albums.find((x) => x.album === p?.id)?.ideas.find((x) => x.key === c.dataset.idea); if (!i) return; e.preventDefault(); toss(c, p, i, yes);
+  const p = album_(), i = S.review.result?.albums.find((x) => x.album === p?.id)?.ideas.find((x) => x.key === c.dataset.idea); if (!i) return; e.preventDefault(); toss(c, p, asPicked(p, i), yes);
 });
-/** You choose which photo makes room, so an album doesn't have to grow. The one Claude would take out is marked, when it has one. */
+/** You choose which photo makes room, so an album doesn't have to grow. The one Claude would take out is marked, when it has one. The print then shows the two side by side, and nothing has changed yet. */
 function pickSwap(p, i) {
   const box = $('swap'), a = p.album, hint = i.out ?? i.rather, close = () => box.close();
-  const take = async (out) => { for (const b of box.querySelectorAll('button')) b.disabled = true; const at = document.querySelector('.print.top .ph')?.getBoundingClientRect(), s = await dealt(p, () => change({ do: 'swap', album: a.id, shot: i.shot, out }), () => change({ do: 'undo' })); close(); if (s && at) flyIn(at, p, i.shot); if (!s) draw(); document.querySelector('.deck .main')?.focus({ preventScroll: true }); };
+  const take = (out) => { outs.set(outKey(i), out); close(); draw(); document.querySelector('.deck .main')?.focus({ preventScroll: true }); };
   const shown = shaped(h('span', { className: 'ph' }), p, i.shot), fig = h('figure', {}, shown); shown.append(h('img', { src: inFilm(p, i.shot, 900) || src(i.shot, 900), alt: '' }));
-  box.replaceChildren(h('header', {}, fig, h('div', {}, h('h2', { id: 'swaphead' }, 'Which one makes room?'), h('p', { className: 'quiet' }, `Press a photo of ${p.title}. This one takes its place.`)), h('button', { onclick: close }, 'Never mind')),
+  box.replaceChildren(h('header', {}, fig, h('div', {}, h('h2', { id: 'swaphead' }, 'Which one makes room?'), h('p', { className: 'quiet' }, `Press a photo of ${p.title}, and you see the two side by side.`)), h('button', { onclick: close }, 'Never mind')),
     h('div', { className: 'outs' }, a.shots.map((s, n) => { const b = shaped(h('button', { className: `ph ${s === hint ? 'rather' : ''}`, 'data-out': s, 'aria-label': `Take out ${info(s).name}${s === hint ? ', as Claude would' : ''}`, onclick: () => take(s) }, h('img', { src: inFilm(p, s, 900) || src(s, 900), alt: '' })), p, s); return h('div', {}, b, h('p', { className: 'small' }, s === hint ? h('strong', {}, "Claude's pick") : n ? n + 1 : '1, cover')); })));
   box.showModal(); box.scrollTop = 0;
 }
