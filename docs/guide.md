@@ -204,6 +204,8 @@ The raw photos come in with their film, brightness and crop already on, and the 
 
 JPEG, HEIC and DNG photos come in plain: the recipe says which ones, and what to do by hand. The film needs the RNI pack on your Mac. A folder copied before the app did this says "Needs copying again".
 
+Lightroom skips a photo it already has, even with new settings beside it. So if you copy an album again after adding it, delete its photos in Lightroom before you add them again. They can be restored there for 30 days, but tweaks you made to them don't come along. Because of the same rule, a photo that is in two albums would keep the film of the first. For Canon's CR3 files the app gets round it: each album's copy has 16 empty bytes at the end with the album's number, so Lightroom takes it as a photo of its own, and editing it in one album doesn't change it in the other. The picture is the same. With other raw files, a photo in two albums still gets one film in Lightroom.
+
 If you save edits in one of those `.xmp` files yourself, a new copy never replaces it. It stops and tells you to move the file first.
 
 **Changes.** If two albums look too alike, "Change film" shows that album in the other films you considered, and brings you back when you have picked one. Its photos, crops and order stay as they are. "Change photos" does the same for the photos: you see them in the album's film, cut some, bring others in or put them in a new order, and go back. A photo you add gets the film by itself, and shows without it until then. The page says which albums changed since they were copied, and the button copies those again.

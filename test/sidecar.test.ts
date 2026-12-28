@@ -59,6 +59,16 @@ test('copying an album puts its film and crop beside each raw photo, and never r
   assert.deepEqual(sides(), ['01 P0.xmp', '02 P1.xmp']); assert.ok(!readdirSync(p.dir).some((f) => /sheet\.jpg$/.test(f))); assert.match(read('contact-sheet.html'), /src="data:image\/jpeg;base64,/);
   assert.match(read('01 P0.xmp'), /CropLeft="0\.000000" crs:CropTop="0\.000000" crs:CropRight="0\.500000" crs:CropBottom="1\.000000"[\s\S]*Film A &amp; Co/); assert.match(read('02 P1.xmp'), /HasCrop/);
   assert.match(read('recipe.md'), /The film is already on, except on 03\./); assert.match(read('recipe.md'), /For 03, open Crop, choose 3 x 4/);
+  // Lightroom skips a file it already has, so each album's copy of a CR3 is a file of its own: the original and an empty box with the album's number. Others are exact copies.
+  const raw = (dir: string, f: string) => readFileSync(join(dir, f)), whole = raw(folder, 'P0.CR3'), copy = raw(p.dir, '01 P0.CR3');
+  act(db, { do: 'pick', proposal: Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?, 'Blue', 'colour', 1, 1, ?)").run(id, JSON.stringify(detail)).lastInsertRowid) }, rev(db));
+  assert.ok(copy.subarray(0, whole.length).equals(whole)); assert.equal(copy.subarray(whole.length).toString('hex'), `0000001066726565${album.toString(16).padStart(16, '0')}`); assert.ok(raw(p.dir, '03 P2.jpg').equals(raw(folder, 'P2.jpg')));
+  const second = pickerState(db, id).proposals.find((x) => x.title === 'Blue')!.album!.id; act(db, { do: 'add', album: second, shot: p.items[0].shot }, rev(db));
+  const two = (await planExport(db, run, out)).find((x) => x.id === second)!; await exportAlbum(log, run, two); assert.ok(!raw(two.dir, '01 P0.CR3').equals(copy)); assert.equal(raw(two.dir, '01 P0.CR3').length, copy.length); assert.equal(await how(), 'done');
+  // A copy from before the mark is replaced, also after a stop part-way and a new order.
+  writeFileSync(join(p.dir, '02 P1.CR3'), raw(folder, 'P1.CR3')); const had = manifest(); writeFileSync(join(p.dir, 'album.json'), JSON.stringify({ ...had, made: 3, files: had.files.map((f: { file: string; bytes: number }) => (/CR3$/.test(f.file) ? { ...f, bytes: f.bytes - 16 } : f)) }));
+  assert.equal(await how(), 'old'); act(db, { do: 'order', album, shots: [p.items[1], p.items[0], p.items[2]].map((i) => i.shot) }, rev(db)); await go(); assert.equal(await how(), 'done'); assert.equal(raw(p.dir, '01 P1.CR3').length, raw(folder, 'P1.CR3').length + 16);
+  act(db, { do: 'order', album, shots: p.items.map((i) => i.shot) }, rev(db)); await go(); assert.equal(await how(), 'done');
   // A moved crop gives a new one, and a new order takes the old ones along.
   const first = read('01 P0.xmp'); act(db, { do: 'crop', album, shot: p.items[0].shot, at: 1 }, rev(db)); await go(); assert.notEqual(read('01 P0.xmp'), first);
   act(db, { do: 'order', album, shots: p.items.map((i) => i.shot).reverse() }, rev(db)); await go(); assert.deepEqual(sides(), ['02 P1.xmp', '03 P0.xmp']); assert.equal(await how(), 'done');

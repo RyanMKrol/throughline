@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { constants, existsSync, readFileSync, statSync } from 'node:fs';
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
 import sharp, { type OverlayOptions } from 'sharp';
 import { config } from './config.ts';
@@ -27,8 +27,15 @@ export const safe = (s: string) => s.normalize('NFC').replace(/[/\\:*?"<>|\x00-\
 
 interface Item { shot: number; photo: string; name: string; ratio: number; at: number; light: Light | null; files: { path: string; fingerprint: string; bytes: number; to: string }[] }
 export interface AlbumPlan { id: number; title: string; film: string; shape: Shape; crops: string; lights: string; final: boolean; dir: string; items: Item[]; detail: Detail; problems: string[]; bytes: number; moveTo?: string } // moveTo is where its folder goes with the next copy, once you gave the album another title
-/** What a copy holds. Raise it when a new kind of file joins, so that albums copied before are offered again. 2 brought the film and crop beside each raw photo, 3 the brightness of the previews. */
-const MADE = 3;
+/** What a copy holds. Raise it when a new kind of file joins, so that albums copied before are offered again. 2 brought the film and crop beside each raw photo, 3 the brightness of the previews, 4 a mark in each CR3. */
+const MADE = 4;
+/**
+ * Lightroom knows a photo by its bytes. It skips one it already has, also when that is in another album or has other settings beside it,
+ * so a photo in two albums had the film of the first in both. A CR3 is a row of boxes, and an empty one at the end is allowed and ignored,
+ * so each copy gets one with its album's number. Not tried with other kinds of raw file, so those stay exact copies.
+ */
+const MARK = 16, marked = (f: { path: string }) => extname(f.path).toLowerCase() === '.cr3';
+function mark(album: number): Buffer { const b = Buffer.alloc(MARK); b.writeUInt32BE(MARK); b.write('free', 4, 'latin1'); b.writeBigUInt64BE(BigInt(album), 8); return b; }
 interface Manifest { tool: string; made?: number; album: number; trip: string; title: string; film: string; crops?: string; lights?: string; complete: boolean; edits?: { file: string; hash: string }[]; files: { file: string; from: string; bytes: number }[] }
 
 export function readManifest(dir: string): Manifest | null {
@@ -68,7 +75,7 @@ export async function planExport(db: Db, run: Run, home: string): Promise<AlbumP
         const s = await stat(f.path).catch(() => null);
         if (!s) problems.push(`${f.path} is missing. If you moved it, run prepare again on its new folder.`);
         else if (s.size !== f.bytes) problems.push(`${f.path} has changed since it was read.`);
-        files.push({ ...f, to: `${String(i + 1).padStart(2, '0')} ${safe(r.name)}${extname(f.path)}` });
+        files.push({ ...f, bytes: f.bytes + (marked(f) ? MARK : 0), to: `${String(i + 1).padStart(2, '0')} ${safe(r.name)}${extname(f.path)}` });
       }
       items.push({ ...r, light: base ? JSON.parse(base) : null, files });
     }
@@ -125,8 +132,9 @@ export async function exportAlbum(log: Log, run: Run, p: AlbumPlan, looks?: Look
   // Take away our own copies that no longer belong, but only if they are still as we left them.
   const same = (f: { file: string; from: string }) => wanted.some((w) => w.file === f.file && w.from === f.from), kept = [...ours.values()];
   for (const f of [...kept]) if (!same(f)) {
+    // One that was given its mark just before a stop is still written down without it.
     const at = join(p.dir, f.file), s = await stat(at).catch(() => null);
-    if (s && s.size !== f.bytes) throw new Error(`${at} was changed after it was exported. Move it somewhere else, then export again.`);
+    if (s && s.size !== f.bytes && s.size !== f.bytes + MARK) throw new Error(`${at} was changed after it was exported. Move it somewhere else, then export again.`);
     await rm(at, { force: true }); kept.splice(kept.indexOf(f), 1);
   }
   for (const at of stale) await rm(at, { force: true });
@@ -139,6 +147,7 @@ export async function exportAlbum(log: Log, run: Run, p: AlbumPlan, looks?: Look
     if ((await fingerprint(w.path)).id !== w.from) throw new Error(`${w.path} has changed since it was read`);
     // On a Mac this is an instant clone that takes no extra space until one of the two changes.
     await copyFile(w.path, `${to}.part`, constants.COPYFILE_FICLONE);
+    if (marked(w)) await appendFile(`${to}.part`, mark(p.id));
     await rename(`${to}.part`, to);
   }
   for (const x of xmps) await writeAtomic(join(p.dir, x.file), x.xmp);
