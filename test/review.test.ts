@@ -45,7 +45,7 @@ const pretend = (over: Record<string, unknown> = {}) => new Claude(log, async (a
   const codes = c.slice(1).map((x: any) => files.get(x.source.data)), name = schema.see ? 'scout' : schema.ideas ? 'album' : 'together', roofs = text.includes('"Roofs"'); asked.push({ name, text, codes });
   const all: Record<string, unknown> = { scout: { see: roofs ? [code(6)] : [] },
     album: roofs ? { say: `Calm, and ${code(0)} opens it well.`, ideas: [{ what: 'add', photo: code(4), instead_of: '', worth: 9, why: 'Stop 3 has a roof too' }, { what: 'swap', photo: code(6), instead_of: code(1), worth: 8, why: 'Stronger  shape' }, { what: 'cut', photo: code(2), instead_of: '', worth: 5, why: 'A bit soft' }] } : { say: 'Good to go.', ideas: [] },
-    together: { say: 'Warm.', order: [b.p], covers: [{ album: a.p, number: 3, worth: 8, why: 'Reads small' }, { album: b.p, number: 1, worth: 9, why: 'It is the cover' }], notes: [{ what: 'film', albums: [a.p, b.p], worth: 8, why: 'One warm, one cold' }, { what: 'mix', albums: [a.p], worth: 3, why: 'x' }], missing: [{ theme: 'Rainy streets', photos: [2, 3, 4, 5].map(code), worth: 8, why: 'Nothing wet yet' }] } };
+    together: { say: 'Warm.', order: [b.p], covers: [{ album: a.p, number: 3, worth: 8, why: 'Reads small' }, { album: b.p, number: 1, worth: 9, why: 'It is the cover' }], notes: [{ what: 'film', albums: [a.p, b.p], worth: 8, why: 'One warm, one cold' }, { what: 'mix', albums: [a.p], worth: 3, why: 'x' }], adds: [{ album: b.p, photo: code(5), worth: 8, why: 'No other door like it' }, { album: a.p, photo: code(4), worth: 8, why: 'Said already' }, { album: a.p, photo: code(0), worth: 9, why: 'It is in there' }, { album: b.p, photo: code(3), worth: 5, why: 'A bit more' }] } };
   return { stdout: reply({ codes_seen: codes, ...(over[name] ?? all[name]) as object }), stderr: '', code: 0 };
 });
 
@@ -75,12 +75,13 @@ test('Claude reads about every photo, sees the ones that count, and only suggest
   assert.equal(JSON.stringify([of(a).shots, of(b).shots, rev(db)]), was); assert.deepEqual(readdirSync(paths.copies()).filter((f) => f.startsWith('strip-last-')), []);
   const s = now(), roofs = s.result!.albums.find((x) => x.album === a.p)!; assert.deepEqual(s.result!.order, [b.p, a.p]); assert.equal(roofs.say, 'Calm, and Roof 0 opens it well.'); // a code never reaches the page
   assert.deepEqual(roofs.ideas.map((i) => [i.what, i.shot, i.out, i.why]), [['add', ids[4], undefined, 'Stop 3 has a roof too'], ['swap', ids[6], ids[1], 'Stronger shape'], ['cover', ids[2], undefined, 'Reads small']]); // the small gain is left out
-  assert.deepEqual(s.result!.albums.find((x) => x.album === b.p)!.ideas, []); assert.equal(s.result!.notes.length, 1); assert.equal(s.open, 4); assert.equal(s.changed, false);
+  assert.deepEqual(s.result!.albums.find((x) => x.album === b.p)!.ideas.map((i) => [i.what, i.shot]), [['add', ids[5]]]); // a gap that shows only with all of them in view
+  assert.equal(s.result!.notes.length, 1); assert.equal(s.open, 4); assert.equal(s.changed, false);
   assert.equal(reviewDue(db, trip()), false); assert.match(planReview(db, trip()).problem!, /nothing has changed/);
 });
 
 test('taking an idea or leaving it: one press, one undo, and a no is remembered', async () => {
-  const idea = (what: string) => now().result!.albums.flatMap((x) => x.ideas).find((i) => i.what === what);
+  const idea = (what: string) => now().result!.albums.filter((x) => x.album === a.p).flatMap((x) => x.ideas).find((i) => i.what === what);
   const swap = idea('swap')!, was = of(a).shots; act(db, { do: 'swap', album: a.album, shot: swap.shot, out: swap.out! }, rev(db));
   assert.deepEqual(of(a).shots, [ids[0], ids[6], ids[2]]); assert.ok(of(a).cut.includes(ids[1])); assert.equal(of(a).final, true); assert.equal(idea('swap')!.state, 'taken'); assert.equal(now().changed, true); assert.equal(planReview(db, trip()).problem, undefined); assert.equal(reviewDue(db, trip()), false);
   assert.throws(() => act(db, { do: 'swap', album: a.album, shot: ids[6], out: ids[0] }, rev(db)), /already in/); assert.throws(() => act(db, { do: 'swap', album: a.album, shot: ids[4], out: ids[1] }, rev(db)), /not in this album/);

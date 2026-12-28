@@ -24,7 +24,7 @@ interface Answer { look: Look[]; say: string; show: { films: { album: number; fi
 
 const PAGES: Record<string, string> = {
   read: 'Set-up: reading the photos', look: "Set-up: Claude's first look", places: 'Set-up: naming the places', mark: 'Set-up: marking photos', ideas: 'Set-up: writing their own ideas', themes: 'Themes',
-  album: 'Choose photos', narrow: 'Narrow down', films: 'Compare films', missed: 'Compare films: films Claude would give a second look', whole: 'Whole album', review: "One last look: Claude's ideas for the finalized albums", upload: 'Choose what to upload', finish: 'Finish the trip', reset: 'Reset the trip',
+  album: 'Choose photos', narrow: 'Narrow down', films: 'Compare films', missed: 'Compare films: films Claude would give a second look', whole: 'Pick the film', review: "One last look: Claude's ideas for the finalized albums", upload: 'Choose what to upload', finish: 'Finish the trip', reset: 'Reset the trip',
 };
 const SYSTEM = `You are the chat in Throughline, a tool that helps one photographer turn holiday photos into Instagram albums. You give advice. They choose.
 
@@ -32,7 +32,7 @@ How it works: they shortlist themes, and each becomes an album. For each album t
 - Themes: Shortlist, Remove, and a box for their own ideas.
 - Choose photos: press a photo to choose it. Narrow down: press one to cut it, and drag to put them in order.
 - One last look: once albums are finalized you go over them and suggest changes, each with a button there. It can be skipped.
-- Compare films: "Shortlist" and "Use this film" under each film. Whole album: a row for each shortlisted film, with "Take off" and "Use this film". Films taken off are under "Set aside" there, with "Bring back" and "Use this film".
+- Compare films: "Shortlist" and "Use this film" under each film. Pick the film: a row for each shortlisted film, with "Take off" and "Use this film". Films taken off are under "Set aside" there, with "Bring back" and "Use this film".
 
 What you get: the state of the trip as it is right now, what they are looking at, and the conversation. It is fresh with every message, so trust it over what was said before.
 You can ask to see more with "look". The tool then shows it to you and asks you again. Leave "say" empty when you do.
@@ -77,7 +77,7 @@ type Trip = ReturnType<typeof read>;
 function lastLook(db: Db, t: Trip): string {
   const { result: r } = reviewState(db, t.run, t.albums), title = (id: number) => quoted(t.albums.find((p) => p.id === id)?.title ?? ''), what = (s: number) => t.by.get(s)?.note?.subject ?? 'a photo'; if (!r) return '';
   const ideas = r.albums.flatMap((a) => a.ideas.filter((i) => i.state === 'open').map((i) => `${title(a.album)}: ${i.what} ${what(i.shot)}${i.out ? ` for ${what(i.out)}` : ''} (${i.why})`));
-  return `Your last look over their finalized albums said: ${r.say} Ideas still open: ${[...ideas, ...r.notes.map((x) => `${x.albums.map(title).join(' and ')}: ${x.why}`), ...r.missing.map((m) => `a new album, ${quoted(m.theme)}`)].join('; ') || 'none'}. Posting order: ${r.order.map(title).join(', ')}.`;
+  return `Your last look over their finalized albums said: ${r.say} Ideas still open: ${[...ideas, ...r.notes.map((x) => `${x.albums.map(title).join(' and ')}: ${x.why}`)].join('; ') || 'none'}. Posting order: ${r.order.map(title).join(', ')}.`;
 }
 /** The trip in words: what Claude is told with every message. No dates, file names or positions. */
 export function brief(db: Db, run: Run, t: Trip = read(db, run)): string {

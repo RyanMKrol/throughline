@@ -19,7 +19,6 @@ export interface Review {
   /** How albums sit together. */
   notes: { what: 'film' | 'photos' | 'mix'; albums: number[]; why: string }[];
   /** Albums that could still be made from the photos in none. theme says it in words, to ask Claude for more like it. */
-  missing: { theme: string; why: string; shots: number[] }[];
 }
 interface Row { seen: string; result: string; off: string; done: number }
 type Theme = ReturnType<typeof pickerState>['proposals'][number];
@@ -62,7 +61,6 @@ export function saveReview(db: Db, run: number, seen: Record<string, string>, re
 }
 
 const ideaKey = (album: number, i: Idea) => [i.what, album, i.shot, ...(i.out ? [i.out] : [])].join(':');
-const missingKey = (m: { shots: number[] }) => `new:${[...m.shots].sort((a, b) => a - b).join('-')}`;
 /** What you said no to. It stays away, also after another look. */
 export const turnedDown = (db: Db, run: number): string[] => JSON.parse(rowOf(db, run)?.off ?? '[]') as string[];
 export function turnDown(db: Db, run: number, key: string, back: boolean): void {
@@ -92,8 +90,7 @@ export function reviewState(db: Db, run: Run, themes: Theme[]) {
   const albums = r.albums.filter((a) => by.has(a.album)).map((a) => ({ ...a, ideas: a.ideas.flatMap((i) => {
     const key = ideaKey(a.album, i), state = ideaState(i, by.get(a.album)!.shots); return state && !off.has(key) ? [{ ...i, key, state }] : [];
   }) }));
-  const missing = r.missing.map((m) => ({ ...m, key: missingKey(m) })).filter((m) => !off.has(m.key));
-  return { result: { say: r.say, order: r.order.filter((id) => by.has(id)), albums, notes: r.notes.filter((x) => x.albums.every((id) => by.has(id))), missing }, final, open: albums.reduce((n, a) => n + a.ideas.filter((i) => i.state === 'open').length, 0) + missing.length, changed: changed(db, run.id, row), done: !!row.done };
+  return { result: { say: r.say, order: r.order.filter((id) => by.has(id)), albums, notes: r.notes.filter((x) => x.albums.every((id) => by.has(id))) }, final, open: albums.reduce((n, a) => n + a.ideas.filter((i) => i.state === 'open').length, 0), changed: changed(db, run.id, row), done: !!row.done };
 }
 export type ReviewState = ReturnType<typeof reviewState>;
 

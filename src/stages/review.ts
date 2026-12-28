@@ -7,7 +7,6 @@ import { brief } from '../chat.ts';
 import { int, list, obj, oneOf, str, strs, type Claude, type Picture } from '../claude.ts';
 import { config, paths } from '../config.ts';
 import { getRun, runShots, type Db, type Shot } from '../db.ts';
-import { gate } from '../ideas.ts';
 import { codeFor, previewPath, strip, STRIP, writeAtomic } from '../images.ts';
 import { pool as each, type Log } from '../log.ts';
 import { pickerState, pool } from '../picker.ts';
@@ -125,10 +124,10 @@ why: in 8 to 22 words. For a photo to bring in, say what it gives the album that
       }
       const inAny = new Set(albums.flatMap((a) => a.album.shots)), likes = { YES: 0, 'LIKELY YES': 1 } as Record<string, number>;
       const unused = all.filter((s) => !inAny.has(s.id) && s.tier in likes && !s.note?.clear_failure).sort((x, y) => likes[x.tier] - likes[y.tier] || (y.predicted ?? 50) - (x.predicted ?? 50)).slice(0, config.review.unused);
-      const ids = new Set(albums.map((a) => a.id)), hidden = gate(db, runId).hidden, one = albums.length === 1;
-      const got = await claude.ask<{ say: string; order: number[]; covers: { album: number; number: number; worth: number; why: string }[]; notes: { what: 'film' | 'photos' | 'mix'; albums: number[]; worth: number; why: string }[]; missing: { theme: string; photos: string[]; worth: number; why: string }[] }>({
+      const ids = new Set(albums.map((a) => a.id)), told = [...results.flatMap((r) => r.ideas.map((i) => `${codeFor(i.shot)} for album ${r.album}`)), ...off.flatMap((x) => { const [what, id, s] = x.split(':'); return what !== 'cut' && what !== 'cover' && by.has(Number(s)) ? [`${codeFor(Number(s))} for album ${id}`] : []; })].sort(), one = albums.length === 1;
+      const got = await claude.ask<{ say: string; order: number[]; covers: { album: number; number: number; worth: number; why: string }[]; notes: { what: 'film' | 'photos' | 'mix'; albums: number[]; worth: number; why: string }[]; adds: { album: number; photo: string; worth: number; why: string }[] }>({
         name: 'last-look-together', model: config.claude.strong, effort: 'medium', system: SYSTEM, pictures: [...sheets, ...await fit(unused, 384)],
-        schema: obj({ say: str, order: list(int(0, 1e9)), covers: list(obj({ album: int(0, 1e9), number: int(1, 100), worth: int(0, 10), why: str })), notes: list(obj({ what: oneOf('film', 'photos', 'mix'), albums: list(int(0, 1e9)), worth: int(0, 10), why: str })), missing: list(obj({ theme: str, photos: strs, worth: int(0, 10), why: str })) }),
+        schema: obj({ say: str, order: list(int(0, 1e9)), covers: list(obj({ album: int(0, 1e9), number: int(1, 100), worth: int(0, 10), why: str })), notes: list(obj({ what: oneOf('film', 'photos', 'mix'), albums: list(int(0, 1e9)), worth: int(0, 10), why: str })), adds: list(obj({ album: int(0, 1e9), photo: str, worth: int(0, 10), why: str })) }),
         text: `${brief(db, getRun(db, String(runId)))}
 
 Every photo of the trip, in words:
@@ -142,18 +141,23 @@ say: that, in at most 45 words.${one ? '' : " What makes the set strong, and the
 order: the album numbers in the order to post them, first one first. Think of which opens the trip, and of covers side by side in the grid. List every finalized album once.
 covers: a photo that would make a better cover than number 1, by album and by its number on the sheet. At most one an album, and only when it is clearly better in a small grid or next to the other covers.
 notes: up to 4 about how albums sit together. what is film (the looks clash, or one feels out of place), photos (two albums read as the same post) or mix (the set leans too much one way). albums holds the ones it is about. Films that are alike are fine, and often good for a set, so only bring up a film when it costs the set something you can see. Only name a film from their pack that suits, and say it is worth trying, because you haven't seen it on these photos.
-missing: up to 2 albums this trip could still have, from photos in none of these albums. theme is the idea in 3 to 12 words, photos the codes of 4 to 12 photos for it. Only when it would add something the set doesn't have. Most trips need none.${hidden ? ' Leave this list empty.' : ''}
+adds: photos they like that are in none of these albums, and that one of the albums is really missing. album is its number, photo the code. You have the whole set in view now, so look for gaps you couldn't see album by album. At most ${config.review.ideas}, each once. Don't suggest new albums: they have the ones they want.${told.length ? ` You suggested or they turned down these already, so leave them out: ${told.join('; ')}.` : ''}
 ${WORTH}
 why: 8 to 25 words, saying what you see. Empty lists are fine answers.`,
-        check: (x) => ([...x.order, ...x.covers.map((c) => c.album), ...x.notes.flatMap((c) => c.albums)].some((id) => !ids.has(id)) ? 'it named an album that is not there' : x.covers.some((c) => !first.get(c.album)![c.number - 1]) || x.missing.some((m) => m.photos.some((c) => !at.has(c))) ? 'it named a photo that is not there' : undefined),
+        check: (x) => ([...x.order, ...x.covers.map((c) => c.album), ...x.adds.map((c) => c.album), ...x.notes.flatMap((c) => c.albums)].some((id) => !ids.has(id)) ? 'it named an album that is not there' : x.covers.some((c) => !first.get(c.album)![c.number - 1]) || x.adds.some((c) => !at.has(c.photo)) ? 'it named a photo that is not there' : undefined),
       });
       const good = <T extends { worth: number }>(xs: T[]) => xs.filter((x) => x.worth >= config.review.gate).sort((x, y) => y.worth - x.worth);
       for (const c of good(got.covers)) { const r = results.find((x) => x.album === c.album)!, shot = first.get(c.album)![c.number - 1].id; if (c.number > 1 && !r.ideas.some((i) => i.what === 'cover' || (i.shot === shot && i.what === 'cut') || i.out === shot)) r.ideas.push({ what: 'cover', shot, why: words(c.why) }); }
+      const placed = new Set<number>();
+      for (const c of good(got.adds).slice(0, config.review.ideas)) {
+        const a = albums.find((x) => x.id === c.album)!, r = results.find((x) => x.album === c.album)!, shot = at.get(c.photo)!.id;
+        if (placed.has(shot) || r.ideas.some((i) => i.shot === shot) || off.includes(`add:${a.id}:${shot}`) || !leftOut(all, a.album.shots, a.album.shape).some((s) => s.id === shot)) continue;
+        placed.add(shot); r.ideas.push({ what: 'add', shot, why: words(c.why) });
+      }
       const order = [...new Set([...got.order, ...albums.map((a) => a.id)])];
       saveReview(db, runId, seen, {
         say: words(got.say), order, albums: order.flatMap((id) => results.find((r) => r.album === id) ?? []),
         notes: good(got.notes).slice(0, 4).map((x) => ({ what: x.what, albums: [...new Set(x.albums)], why: words(x.why) })),
-        missing: hidden ? [] : good(got.missing).slice(0, 2).map((m) => ({ theme: words(m.theme), why: words(m.why), shots: [...new Set(m.photos.map((c) => at.get(c)!.id))].slice(0, 12) })).filter((m) => m.shots.length >= 4),
       });
     });
   } finally { for (const f of made) await rm(f, { force: true }); }
