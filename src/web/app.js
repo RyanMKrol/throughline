@@ -886,7 +886,7 @@ function ordering(p, a) {
   number(list); sortable(list);
   return [h('p', { className: 'quiet small hint' }, a.shots.length > 1 ? 'Drag a photo to where you want it. The first one is the cover.' : 'Just the one, so it is the cover.'), h('div', { className: 'spread' }, h('div', {}, post45(p, ordered)), list)];
 }
-const shotsIn = (list) => [...list.children].map((x) => Number(x.dataset.shot));
+const shotsIn = (list) => [...list.children].filter((x) => x.dataset.shot).map((x) => Number(x.dataset.shot));
 function number(list) { if (list.matches('.prints')) return; [...list.children].forEach((x, i, all) => { x.querySelector('strong').textContent = i ? i + 1 : '1, cover'; x.querySelector('[data-by="-1"]').disabled = i === 0; x.querySelector('[data-by="1"]').disabled = i === all.length - 1; }); }
 /** Changes the list and lets every photo slide from where it was. */
 function glideAlong(list, go) {
@@ -940,7 +940,7 @@ function sortable(list) {
   const follow_ = () => { d.copy.style.transform = `translate(${d.x - d.dx}px, ${d.y - d.dy}px)`; };
   /** The place under the pointer: first the row, then the photo in it. Worked out from the layout, because the photos themselves may still be sliding. */
   const place = () => {
-    const o = list.getBoundingClientRect(), x = d.x - o.left + list.offsetLeft, y = d.y - o.top + list.offsetTop, off = (v, from, size) => Math.max(from - v, v - from - size, 0), all = [...list.children];
+    const o = list.getBoundingClientRect(), x = d.x - o.left + list.offsetLeft, y = d.y - o.top + list.offsetTop, off = (v, from, size) => Math.max(from - v, v - from - size, 0), all = [...list.children].filter((x) => x.dataset.shot);
     const row = Math.min(...all.map((c) => off(y, c.offsetTop, c.offsetHeight))), to = all.filter((c) => off(y, c.offsetTop, c.offsetHeight) === row).reduce((a, b) => (off(x, b.offsetLeft, b.offsetWidth) < off(x, a.offsetLeft, a.offsetWidth) ? b : a));
     if (to !== d.li) glideAlong(list, () => (all.indexOf(to) > all.indexOf(d.li) ? to.after(d.li) : to.before(d.li)));
   };
@@ -1116,9 +1116,10 @@ function flyIn(from, p, s) {
 /** The album as small prints, in order. Drag one to another place, or move the one that has the focus with the arrow keys. What an idea is about has a ring, and one to add has a place kept for it. */
 function prints(p, i, over) {
   const a = p.album, what = i && kindOf(p, i), hot = what === 'swap' ? i.out : what === 'cut' || what === 'cover' ? i.shot : 0, sorts = !over && a.shots.length > 1;
-  const list = h('ol', { className: `prints ${sorts ? 'order' : ''}`, 'aria-label': `${p.title}, in order` }, a.shots.map((s, n) => { const b = shaped(photo(s, a.shots, { size: 360 }), p, s), film = inFilm(p, s, 360); if (film) b.querySelector('img').src = film; b.setAttribute('aria-label', `${n + 1}: ${info(s).name}${n ? '' : ', the cover'}${sorts ? '. The arrow keys move it' : ''}`); return h('li', { 'data-shot': s, className: s === hot ? 'hot' : '' }, b); }));
-  if (sorts) { sortable(list); list.addEventListener('keydown', (e) => { const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key], li = e.target.closest('li'), to = by < 0 ? li?.previousElementSibling : li?.nextElementSibling; if (!by || e.metaKey || e.ctrlKey || e.altKey) return; e.preventDefault(); if (!to) return; glideAlong(list, () => (by < 0 ? to.before(li) : to.after(li))); li.querySelector('.ph').focus(); saveOrder(list); }); }
-  const box = h('div', { className: 'printrow' }, h('div', { className: 'lay' }, list, what === 'add' && h('span', { className: 'slot', style: `--r: ${sits(p, i.shot).r}`, 'aria-hidden': 'true' })), sorts && h('p', { className: 'small quiet' }, 'Drag to change the order. The first one is the cover.'));
+  const list = h('ol', { className: `prints ${sorts ? 'order' : ''}`, 'aria-label': `${p.title}, in order` }, a.shots.map((s, n) => { const b = shaped(photo(s, a.shots, { size: 360 }), p, s), film = inFilm(p, s, 360); if (film) b.querySelector('img').src = film; b.setAttribute('aria-label', `${n + 1}: ${info(s).name}${n ? '' : ', the cover'}${sorts ? '. The arrow keys move it' : ''}`); return h('li', { 'data-shot': s, className: s === hot ? 'hot' : '' }, b); }),
+    what === 'add' && h('li', { className: 'slot', style: `--r: ${sits(p, i.shot).r}`, 'aria-hidden': 'true' })); // in the list, so it goes on in the last row
+  if (sorts) { sortable(list); list.addEventListener('keydown', (e) => { const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key], li = e.target.closest('li'), to = by < 0 ? li?.previousElementSibling : li?.nextElementSibling; if (!by || e.metaKey || e.ctrlKey || e.altKey) return; e.preventDefault(); if (!to?.dataset.shot) return; glideAlong(list, () => (by < 0 ? to.before(li) : to.after(li))); li.querySelector('.ph').focus(); saveOrder(list); }); }
+  const box = h('div', { className: 'printrow' }, list, sorts && h('p', { className: 'small quiet' }, 'Drag to change the order. The first one is the cover.'));
   box.style.setProperty('--sum', sumOf(p, a.shots) + (what === 'add' ? sits(p, i.shot).r : 0)); box.style.setProperty('--many', a.shots.length + (what === 'add')); return box;
 }
 addEventListener('keydown', (e) => {
