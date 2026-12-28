@@ -5,7 +5,7 @@ import { Refused } from './picker.ts';
 import type { Step } from './plans.ts';
 
 export interface Job {
-  step: Step | 'tidy'; trip: number | null; name: string; folder: string | null; album?: number; title?: string; kind?: 'three' | 'whole' | 'ideas'; looks?: string[]; half?: boolean; albumsToo?: boolean; early?: boolean; before?: boolean; shots?: number[]; films?: number; photos?: number; // early is for previews nobody asked for yet, before says it was early until they were asked for, films and photos are how many it works on, and shots the photos those go on; album is the theme's number, title its title; looks are the films for a whole album, or the one for photos the last look brings up (kind ideas); half says that a last look ended to wait for those, and carries on after
+  step: Step | 'tidy'; trip: number | null; name: string; folder: string | null; album?: number; title?: string; kind?: 'three' | 'whole' | 'ideas'; looks?: string[]; half?: boolean; albumsToo?: boolean; early?: boolean; before?: boolean; shots?: number[]; frames?: string[]; films?: number; photos?: number; // early is for previews nobody asked for yet, before says it was early until they were asked for, films and photos are how many it works on, and shots the photos those go on; album is the theme's number, title its title; looks are the films for a whole album, or the one for photos the last look brings up (kind ideas); half says that a last look ended to wait for those, and carries on after
   state: 'running' | 'done' | 'paused' | 'stopped' | 'interrupted';
   stage: string; done: number; total: number; started: string; error: string; logs: string;
   since?: number; from?: number; // when this stage first said how far it was, and how far that was. The pages work out from these how long is left
@@ -26,9 +26,9 @@ export class Jobs {
   onEnd: (job: Job) => void = () => {};
   constructor(private log: Log) {}
 
-  start(what: { step: Job['step']; trip: number | null; name: string; folder?: string; album?: number; title?: string; kind?: Job['kind']; looks?: string[]; albumsToo?: boolean; early?: boolean; shots?: number[] }): Job {
+  start(what: { step: Job['step']; trip: number | null; name: string; folder?: string; album?: number; title?: string; kind?: Job['kind']; looks?: string[]; albumsToo?: boolean; early?: boolean; shots?: number[]; frames?: string[] }): Job {
     if (this.child) throw new Refused(`Wait for ${this.current!.name} to finish first, or stop it.`);
-    const args = what.step === 'prepare' ? ['prepare', what.folder!, `--name=${what.name}`] : what.step === 'tidy' ? ['tidy'] : [what.step, `--trip=${what.trip}`, ...(what.album ? [`--album=${what.album}`] : []), ...(what.looks ? ['--whole', `--films=${what.looks.join(',')}`] : []), ...(what.kind === 'ideas' ? [`--shots=${what.shots!.join(',')}`] : []), ...(what.early ? ['--early'] : []), ...(what.step === 'finish' ? ['--sure'] : []), ...(what.albumsToo ? ['--albums-too'] : [])];
+    const args = what.step === 'prepare' ? ['prepare', what.folder!, `--name=${what.name}`] : what.step === 'tidy' ? ['tidy'] : [what.step, `--trip=${what.trip}`, ...(what.album ? [`--album=${what.album}`] : []), ...(what.looks ? ['--whole', `--films=${what.looks.join(',')}`] : []), ...(what.kind === 'ideas' ? [`--shots=${what.shots!.join(',')}`, ...(what.frames?.length ? [`--frames=${what.frames.join(',')}`] : [])] : []), ...(what.early ? ['--early'] : []), ...(what.step === 'finish' ? ['--sure'] : []), ...(what.albumsToo ? ['--albums-too'] : [])];
     this.last = this.current;
     const job: Job = this.current = { ...what, folder: what.folder ?? null, state: 'running', stage: 'starting', done: 0, total: 0, started: new Date().toISOString(), error: '', logs: '' };
     const child = this.child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', ...args, '--go'], { cwd: ROOT, env: { ...process.env, ALBUMS_FROM_PAGE: '1' }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'], detached: true });

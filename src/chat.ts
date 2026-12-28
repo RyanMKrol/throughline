@@ -76,7 +76,7 @@ type Trip = ReturnType<typeof read>;
 /** What came of the last look over the finalized albums, so a question about it can be answered. */
 function lastLook(db: Db, t: Trip): string {
   const { result: r } = reviewState(db, t.run, t.albums), title = (id: number) => quoted(t.albums.find((p) => p.id === id)?.title ?? ''), what = (s: number) => t.by.get(s)?.note?.subject ?? 'a photo'; if (!r) return '';
-  const ideas = r.albums.flatMap((a) => a.ideas.filter((i) => i.state === 'open').map((i) => `${title(a.album)}: ${i.what} ${what(i.shot)}${i.out ? ` for ${what(i.out)}` : ''} (${i.why})`));
+  const ideas = r.albums.flatMap((a) => a.ideas.filter((i) => i.state === 'open').map((i) => `${title(a.album)}: ${i.what === 'frame' ? 'use another frame of' : i.what} ${what(i.shot)}${i.out ? ` for ${what(i.out)}` : ''} (${i.why})`));
   return `Your last look over their finalized albums said: ${r.say} Ideas still open: ${[...ideas, ...r.notes.map((x) => `${x.albums.map(title).join(' and ')}: ${x.why}`)].join('; ') || 'none'}. Posting order: ${r.order.map(title).join(', ')}.`;
 }
 /** The trip in words: what Claude is told with every message. No dates, file names or positions. */

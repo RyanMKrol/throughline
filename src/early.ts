@@ -3,13 +3,13 @@ import { getRun, runShots, stagesDone, type Db } from './db.ts';
 import type { Job, Jobs } from './jobs.ts';
 import { findLooks, saveLooks } from './looks.ts';
 import { pool } from './picker.ts';
-import { contrasting, filmState, isSetUp, lacking, lacks, looksFound, lookNamed, setFilmPhotos, standIns, untried, wholeLooks } from './previews.ts';
+import { contrasting, filmState, isSetUp, lacking, lacks, looksFound, lookNamed, setFilmPhotos, standIns, untried, untriedFrames, wholeLooks } from './previews.ts';
 import type { FilmQueue, Kind } from './queue.ts';
 import type { Preparer } from './ready.ts';
 import { filmWants } from './review.ts';
 
 /** ideas is for photos the last look wants to bring into an album, in that album's film, and for more like those that you are looking at. waits says that Claude can't go on without them. */
-interface Want { album: number; waits?: boolean; kind: Kind | 'ideas'; looks: string[]; title: string; trip: number; shots: number[]; chosen: number[]; missing: boolean; own: boolean; due: number }
+interface Want { album: number; waits?: boolean; kind: Kind | 'ideas'; looks: string[]; title: string; trip: number; shots: number[]; frames?: string[]; chosen: number[]; missing: boolean; own: boolean; due: number }
 const settled = (w: Want) => Date.now() >= w.due;
 const same = <T>(a: T[] = [], b: T[] = []) => a.length === b.length && a.every((x) => b.includes(x));
 /** Which of an album's two kinds of previews are left until you ask, as film_early.off holds it. */
@@ -54,8 +54,8 @@ export class Early {
       const since = this.changed.get(r.album) ?? -Infinity, due = chosen.length ? since + config.lightroom.settleMs : -Infinity, of = { album: r.album, title: r.title, trip: r.trip, chosen, due };
       const film = this.shown.has(r.album) && lookNamed(this.db, r.film), mine = [...(film ? [{ album: r.album, look: film.id, shots: this.shown.get(r.album)!, waits: false }] : []), ...wants.get(r.trip)!.filter((w) => w.album === r.album)];
       if (mine.length) {
-        const look = mine[0].look, left = (w: typeof mine) => w.flatMap((x) => x.shots).filter((s) => byId.has(s) && !this.given.has(`${r.album} ${look} ${s}`)), shots = [...new Set(left(mine))];
-        if (shots.length) ideas.push({ ...of, due: -Infinity, kind: 'ideas', looks: [look], shots, missing: untried(this.db, shots, [look]), own: true, waits: untried(this.db, [...new Set(left(mine.filter((w) => w.waits)))], [look]) });
+        const look = mine[0].look, left = (w: typeof mine) => w.flatMap((x) => x.shots).filter((s) => byId.has(s) && !this.given.has(`${r.album} ${look} ${s}`)), shots = [...new Set(left(mine))], framed = (w: typeof mine) => untriedFrames(this.db, [...new Set(w.flatMap((x) => ('frames' in x && x.frames) || []))].filter((f) => !this.given.has(`${r.album} ${look} ${f}`)), look), frames = framed(mine), must = mine.filter((w) => w.waits);
+        if (shots.length || frames.length) ideas.push({ ...of, due: -Infinity, kind: 'ideas', looks: [look], shots, frames, missing: frames.length > 0 || untried(this.db, shots, [look]), own: true, waits: framed(must).length > 0 || untried(this.db, [...new Set(left(must))], [look]) });
       }
       if (r.whole) { const kept = r.narrowed ? wholeLooks(this.db, r.album, r.film, looks) : []; whole.push({ ...of, since: r.since ?? Infinity, kind: 'whole', looks: kept, shots: chosen, missing: untried(this.db, chosen, kept), own: true, due: Math.max(since, this.kept.get(r.album) ?? -Infinity) + config.lightroom.keepMs }); } // once narrowed down, only a photo or two gets added
       if (!r.three) continue;
@@ -102,7 +102,7 @@ export class Early {
     if (!w || this.problem || this.queue.held || this.queue.list().some((q) => !q.problem)) return;
     if (this.lightroom.busy) { if (this.lightroom.current!.step === 'ready') this.lightroom.stop(); return; } // this runs again once it has stopped
     const about = { step: 'films' as const, trip: w.trip, name: getRun(this.db, String(w.trip)).name, album: w.album, title: w.title, early: true };
-    if (w.kind === 'ideas') return void this.lightroom.start({ ...about, kind: 'ideas', looks: w.looks, shots: w.shots.filter((s) => untried(this.db, [s], w.looks)) });
+    if (w.kind === 'ideas') return void this.lightroom.start({ ...about, kind: 'ideas', looks: w.looks, shots: w.shots.filter((s) => untried(this.db, [s], w.looks)), ...(w.frames?.length && { frames: w.frames }) });
     // Settled on now, so choosing more photos doesn't change them. You still can.
     if (w.chosen.length >= config.lightroom.photos && w.shots.every((s) => w.chosen.includes(s))) setFilmPhotos(this.db, w.album, w.chosen, w.shots);
     this.lightroom.start({ ...about, kind: 'three', shots: w.shots });
@@ -139,11 +139,11 @@ export class Early {
   settle(album: number): void { const p = this.db.prepare('SELECT proposal_id id FROM album WHERE id = ?').get(album) as { id: number } | undefined; if (p) { this.changed.delete(p.id); this.kept.delete(p.id); } }
   /** Leaves an album until you ask, after you stopped it or took it out of the queue. */
   leave(album: number, kind: Want['kind'] = 'three'): void {
-    if (kind === 'ideas') { for (const w of this.list()) if (w.album === album && w.kind === 'ideas') this.giveUp(album, w.looks[0], w.shots); return; }
+    if (kind === 'ideas') { for (const w of this.list()) if (w.album === album && w.kind === 'ideas') this.giveUp(album, w.looks[0], w.shots, w.frames); return; }
     this.db.prepare('INSERT INTO film_early (proposal_id, off) VALUES (?,?) ON CONFLICT DO UPDATE SET off = off | excluded.off').run(album, BIT[kind]);
   }
   /** The last look shows these without the film, until the tool restarts. */
-  private giveUp(album: number, look: string, shots: number[]): void { for (const s of shots) if (untried(this.db, [s], [look])) this.given.add(`${album} ${look} ${s}`); }
+  private giveUp(album: number, look: string, shots: number[], frames: string[] = []): void { for (const f of untriedFrames(this.db, frames, look)) this.given.add(`${album} ${look} ${f}`); for (const s of shots) if (untried(this.db, [s], [look])) this.given.add(`${album} ${look} ${s}`); }
   /** You asked for this album, picked it again, or put another film on its shortlist. */
   clear(album: number, kind: Kind = 'three'): void {
     this.db.prepare('UPDATE film_early SET off = off & ~? WHERE proposal_id = ?').run(BIT[kind], album);
@@ -168,7 +168,7 @@ export class Early {
     if (job.state === 'interrupted' || quit(job)) return; // made way, or was dropped
     if (job.state !== 'done' && job.stage === 'open Lightroom') { this.problem = job.error || 'Lightroom could not be opened.'; return; }
     // One that ends without all its pictures would start again and again.
-    if (job.kind === 'ideas') return this.giveUp(job.album!, job.looks![0], job.shots!);
+    if (job.kind === 'ideas') return this.giveUp(job.album!, job.looks![0], job.shots!, job.frames);
     const w = this.list().find((x) => x.album === job.album && x.kind === 'three'), short = job.state === 'done' && w?.missing && same(w.shots, job.shots);
     if (job.state !== 'done' || short) this.db.prepare('INSERT INTO film_early (proposal_id, problem, logs) VALUES (?,?,?) ON CONFLICT DO UPDATE SET problem = excluded.problem, logs = excluded.logs').run(job.album, job.error || 'Lightroom did not make all the pictures.', job.logs);
   }

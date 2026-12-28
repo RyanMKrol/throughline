@@ -74,9 +74,9 @@ export function planAdvise(db: Db, r: Run): Plan {
   return { lines: left.length ? [`Would show Claude the film previews of ${left.map((a) => a.title).join(', ')}, with small copies of the photos in ${left.length === 1 ? 'it' : 'them'}, and ask which films you shouldn't miss. ${n(left.length, 'call')}, on your plan.`] : [], problem: left.length ? undefined : 'No album is waiting for this. It needs to be narrowed down, with its film previews made and no film chosen yet.' };
 }
 
-export function planReview(db: Db, r: Run): Plan & { calls: number } {
-  const albums = (db.prepare('SELECT p.title FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? AND a.final = 1 ORDER BY a.id').all(r.id) as { title: string }[]).map((a) => a.title), calls = albums.length * 2 + 1;
-  return { calls, lines: [`Would show Claude ${n(albums.length, 'finalized album')} (${albums.join(', ')}) as you would post them, with the photos you left out, and ask what it would still change. ${n(calls, 'call')}, on your plan, and one more for an album where nothing it wants to add looks good in the film.`, ...(isSetUp() ? ["Lightroom Classic puts the photos it considers in each album's film first, in the background. It works on copies."] : []), 'It only suggests. Your albums stay as they are.'], problem: reviewProblem(db, r) };
+export function planReview(db: Db, r: Run, only = 0): Plan & { calls: number } {
+  const albums = (db.prepare('SELECT p.title FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? AND a.final = 1 AND (? = 0 OR p.id = ?) ORDER BY a.id').all(r.id, only, only) as { title: string }[]).map((a) => a.title), calls = albums.length * 3 + (only ? 0 : 1);
+  return { calls, lines: [`Would show Claude ${n(albums.length, 'finalized album')} (${albums.join(', ')}) as you would post them, with the photos you left out and other versions of the ones you picked, and ask what it would still change. ${n(calls, 'call')}, on your plan, and one more for an album where nothing it wants to add looks good in the film.`, ...(isSetUp() ? ["Lightroom Classic puts the photos it considers in each album's film first, in the background. It works on copies."] : []), 'It only suggests. Your albums stay as they are.'], problem: reviewProblem(db, r, only) };
 }
 
 export async function planFilmPreviews(db: Db, r: Run, proposal: number, only?: string[]): Promise<Plan> {

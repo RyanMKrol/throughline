@@ -13,7 +13,7 @@ import { adviseDue } from './tips.ts';
 /** The steps that can wait for their turn. Finishing or resetting a trip can't: those put things in the Bin, so they only happen while you are there. */
 export const WAITS = ['prepare', 'look', 'suggest', 'gather', 'steer', 'review'] as const;
 export type Waits = (typeof WAITS)[number];
-export interface Asked { id: number; step: Waits; trip: number | null; name: string; folder: string; problem: string; about: string[] } // trip is null for a new trip; about is the themes or directions it is for
+export interface Asked { id: number; step: Waits; trip: number | null; name: string; folder: string; problem: string; album: number; about: string[] } // album is the theme's number when it is for one album, or 0. trip is null for a new trip; about is the themes or directions it is for
 
 /** How a trip's first search for themes ended, when it didn't finish. It waits for you then. */
 export type Held = Pick<Job, 'state' | 'error' | 'logs'>;
@@ -61,30 +61,32 @@ export class AskedQueue {
   async makeWay(): Promise<void> { if (!this.working) return; const gone = new Promise<void>((ok) => this.halted.push(ok)); this.yield(); await gone; }
   private yield(): void { this.yielding = true; this.jobs.stop(); }
   list(): Asked[] {
-    const rows = this.db.prepare('SELECT q.id, q.step, q.run_id trip, COALESCE(r.name, q.name) name, q.folder, q.problem FROM asked q LEFT JOIN run r ON r.id = q.run_id ORDER BY q.id').all() as Omit<Asked, 'about'>[];
+    const rows = this.db.prepare('SELECT q.id, q.step, q.run_id trip, COALESCE(r.name, q.name) name, q.folder, q.problem, q.album FROM asked q LEFT JOIN run r ON r.id = q.run_id ORDER BY q.id').all() as Omit<Asked, 'about'>[];
     return rows.flatMap((q) => {
-      const about = q.step === 'gather' ? [...ungathered(this.db, q.trip!).map((x) => x.title), ...untitled(this.db, q.trip!).map((x) => titleOf(x.same))].filter((x, i, all) => all.indexOf(x) === i) : q.step === 'steer' ? unasked(this.db, q.trip!).map((x) => x.text) : [];
+      const about = q.step === 'gather' ? [...ungathered(this.db, q.trip!).map((x) => x.title), ...untitled(this.db, q.trip!).map((x) => titleOf(x.same))].filter((x, i, all) => all.indexOf(x) === i) : q.step === 'steer' ? unasked(this.db, q.trip!).map((x) => x.text) : q.album ? [this.title(q.album)] : [];
       return (q.step === 'gather' || q.step === 'steer') && !about.length ? [] : [{ ...q, about }]; // the theme was put away, or its photos are found
     });
   }
-  private doing(step: Waits, trip: number | null): boolean { const j = this.jobs.current; return this.jobs.busy && j!.step === step && j!.trip === trip && trip !== null; }
+  private title(album: number): string { return (this.db.prepare('SELECT title FROM proposal WHERE id = ?').get(album) as { title: string } | undefined)?.title ?? ''; }
+  /** Something for one album is covered by the same for all of them. */
+  private doing(step: Waits, trip: number | null, album = 0): boolean { const j = this.jobs.current; return this.jobs.busy && j!.step === step && j!.trip === trip && trip !== null && (step !== 'review' || !j!.album || j!.album === album); }
 
   /** Starts it, or puts it at the end when something is running. */
-  async ask(step: Waits, trip: number | null, name: string, folder = ''): Promise<void> {
+  async ask(step: Waits, trip: number | null, name: string, folder = '', album = 0): Promise<void> {
     if (step === 'suggest' && trip !== null && heldAt(getRun(this.db, String(trip)))) { // carrying on with the first search, which stays background work
       letGo(this.db, trip); this.spent = false;
       if (due(this.db, getRun(this.db, String(trip)))) return this.next();
     }
     // Its last look waits for Lightroom. It carries on by itself, and is what you asked for now.
-    if (step === 'review' && trip !== null && this.early.awaits(trip)) { const t = trying(getRun(this.db, String(trip))); if (t) return setTrying(this.db, trip, { ...t, early: false }); }
+    if (step === 'review' && trip !== null && this.early.awaits(trip)) { const t = trying(getRun(this.db, String(trip))); if (t && (!t.only || t.only === album)) return setTrying(this.db, trip, { ...t, early: false }); }
     const now = this.jobs.busy ? this.jobs.current! : null;
-    if (this.doing(step, trip)) { if (step === 'gather' || step === 'steer' || step === 'review') return; throw new Refused(`Wait for ${name} to finish first, or stop it.`); } // those two take up what is added
+    if (this.doing(step, trip, album)) { if (step === 'gather' || step === 'steer' || step === 'review') return; throw new Refused(`Wait for ${name} to finish first, or stop it.`); } // those two take up what is added
     if (trip !== null && now?.step === 'finish' && now.trip === trip) throw new Refused(`Wait for ${name} to finish first.`);
     if (trip === null && now?.step === 'prepare' && now.name.toLowerCase() === name.toLowerCase()) throw new Refused(`A trip called ${name} is being read now. Choose another name.`);
-    const was = this.list().find((q) => q.step === step && q.trip === trip && (trip !== null || q.name.toLowerCase() === name.toLowerCase()));
+    const was = this.list().find((q) => q.step === step && q.trip === trip && (!q.album || q.album === album) && (trip !== null || q.name.toLowerCase() === name.toLowerCase()));
     if (was && trip === null) throw new Refused(`A trip called ${name} is already waiting to be read. Choose another name.`);
-    if (!was) this.db.prepare('DELETE FROM asked WHERE step = ? AND run_id = ?').run(step, trip); // one that had nothing left to do
-    const id = was?.id ?? Number(this.db.prepare('INSERT INTO asked (step, run_id, name, folder) VALUES (?,?,?,?)').run(step, trip, name, folder).lastInsertRowid);
+    if (!was) this.db.prepare('DELETE FROM asked WHERE step = ? AND run_id = ? AND album = ?').run(step, trip, album); // one that had nothing left to do
+    const id = was?.id ?? Number(this.db.prepare('INSERT INTO asked (step, run_id, name, folder, album) VALUES (?,?,?,?,?)').run(step, trip, name, folder, album).lastInsertRowid);
     await this.go(id);
   }
   /** Starts this one ahead of the others when nothing is running, also after a problem or once the allowance is back. */
@@ -105,9 +107,11 @@ export class AskedQueue {
   }
   /** A last look that stopped for Lightroom, once its photos are in the film, or can't be. */
   private halfway() {
-    for (const r of this.db.prepare('SELECT * FROM run ORDER BY id DESC').all() as Run[]) { const t = trying(r); if (t && !stagesDone(r).finish && !this.early.awaits(r.id)) return { trip: r.id, name: r.name, t }; }
+    for (const r of this.db.prepare('SELECT * FROM run ORDER BY id DESC').all() as Run[]) { const t = trying(r); if (t && !stagesDone(r).finish && !this.early.awaits(r.id)) return { trip: r.id, name: r.name, ...this.one(t.only), t }; }
     return null;
   }
+  /** What a job for one album says about it. */
+  private one(album = 0) { return album ? { album, title: this.title(album) } : {}; }
   remove(id: number): void {
     const q = this.list().find((x) => x.id === id);
     this.db.prepare('DELETE FROM asked WHERE id = ?').run(id);
@@ -116,8 +120,9 @@ export class AskedQueue {
   /** Leaves a trip's first search until you ask, after you stopped it or it failed. */
   private leave(trip: number, { state, error, logs }: Held): void { if (!stagesDone(getRun(this.db, String(trip))).suggest) finishStage(this.db, trip, 'held', { state, error, logs }); }
 
-  /** Reading photos again needs the originals to itself. */
+  /** Reading photos again needs the originals to itself, and a trip has one last look at a time. */
   private blocked(q: Asked): boolean {
+    if (q.step === 'review') { const t = trying(getRun(this.db, String(q.trip))); if (t && (t.only ?? 0) !== q.album) return true; } // another last look at this trip is halfway, and goes on first
     const l = this.lightroom.busy ? this.lightroom.current! : null;
     return q.step === 'prepare' && q.trip !== null && (this.copying.busy || l?.step === 'films' && !l.early && l.trip === q.trip);
   }
@@ -138,14 +143,14 @@ export class AskedQueue {
       if (half) { const { t, ...of } = half; setTrying(this.db, of.trip, { ...t, go: true }); this.jobs.start({ step: 'review', ...of, ...(t.early && { early: true }) }); return; }
       const f = this.films(), l = f ? null : this.lastLook(), [a] = this.alone; if (f) this.jobs.start({ step: 'advise', ...f, early: true }); else if (l) this.jobs.start({ step: 'review', ...l, early: true }); else if (a) this.jobs.start({ step: 'suggest', ...a, early: true }); return; }
     // What was true when you asked may not be now.
-    const problem = q.step === 'suggest' ? planSuggest(this.db, getRun(this.db, String(q.trip))).problem : q.step === 'review' ? planReview(this.db, getRun(this.db, String(q.trip))).problem
+    const problem = q.step === 'suggest' ? planSuggest(this.db, getRun(this.db, String(q.trip))).problem : q.step === 'review' ? planReview(this.db, getRun(this.db, String(q.trip)), q.album).problem
       : q.trip === null && this.db.prepare('SELECT 1 FROM run WHERE name = ? COLLATE NOCASE').get(q.name) ? `You already have a trip called ${q.name}.` : undefined;
     if (problem) { this.db.prepare('UPDATE asked SET problem = ? WHERE id = ?').run(problem, q.id); return this.next(); }
     let started = false; this.starting = true;
     try {
       if (q.step === 'prepare' && q.trip !== null) { await this.preparer.halt(q.trip); await this.early.halt(q.trip); }
       if (this.jobs.busy || !this.list().some((x) => x.id === q!.id)) { if (this.preparer.hold === q.trip) this.preparer.hold = null; } // something else got in first, or you took it out
-      else { this.jobs.start({ step: q.step, trip: q.trip, name: q.name, folder: q.step === 'prepare' ? q.folder : undefined }); this.remove(q.id); started = true; }
+      else { this.jobs.start({ step: q.step, trip: q.trip, name: q.name, folder: q.step === 'prepare' ? q.folder : undefined, ...this.one(q.album) }); this.remove(q.id); started = true; }
     } finally { this.starting = false; }
     if (!started) await this.next();
   }
