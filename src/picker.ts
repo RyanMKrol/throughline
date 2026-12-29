@@ -64,6 +64,14 @@ function undo(db: Db): void {
   const now = new Map(albums(db).map((a) => [a.id, a]));
   before.album = (before.album ?? []).map((r) => ('narrowed' in r ? r : { ...r, target: now.get(Number(r.id))?.target ?? 0, narrowed: now.get(Number(r.id))?.narrowed ?? 0 }));
   before.album = before.album.map((r) => ('final' in r ? r : { ...r, final: now.get(Number(r.id))?.final ?? 0 })); // nor does one from before you finalized them
+  // A step holds every album there was, also those of a trip that is done by now. Those stay as they are.
+  const over = new Set((db.prepare("SELECT p.id FROM proposal p JOIN run r ON r.id = p.run_id WHERE json_extract(r.stages, '$.finish') IS NOT NULL").all() as { id: number }[]).map((p) => p.id));
+  if (over.size) {
+    const shut = new Set([...before.album, ...now.values()].filter((a) => over.has(Number(a.proposal_id))).map((a) => Number(a.id)));
+    for (const t of TABLES) { const of = (r: Record<string, unknown>) => shut.has(Number(t === 'album' ? r.id : r.album_id)); before[t] = [...(before[t] ?? []).filter((r) => !of(r)), ...(db.prepare(`SELECT * FROM ${t}`).all() as Record<string, unknown>[]).filter(of)]; }
+    const same = (rows: Record<string, unknown>[]) => rows.map((r) => JSON.stringify(Object.entries(r).sort())).sort().join();
+    if (TABLES.every((t) => same(before[t]) === same(db.prepare(`SELECT * FROM ${t}`).all() as Record<string, unknown>[]))) throw new Refused('There is nothing to undo.'); // it was a step of that trip
+  }
   for (const t of [...TABLES].reverse()) db.prepare(`DELETE FROM ${t}`).run();
   // A step can come from an older database, through a backup, with a column that is gone since.
   const has = (t: string) => (db.prepare('SELECT name FROM pragma_table_info(?)').all(t) as { name: string }[]).map((c) => c.name);

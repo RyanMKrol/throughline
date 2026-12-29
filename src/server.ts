@@ -17,7 +17,7 @@ import { Claude } from './claude.ts';
 import { backupFor, backupsOf, planRestore, saveBackup } from './backup.ts';
 import { AskedQueue, WAITS, type Waits } from './asked.ts';
 import { Early } from './early.ts';
-import { planFinish } from './finish.ts';
+import { boxed, planFinish, returned } from './finish.ts';
 import { addDirection, addTheme, compare, directions, gate, renameTheme, reopen, settle, shortlisted, unasked } from './ideas.ts';
 import { markingOrder } from './marking.ts';
 import { act, pickerState, Refused, rev, setFrame, setVerdict, Stale, ungathered } from './picker.ts';
@@ -35,6 +35,9 @@ import { pageVersion } from './update.ts';
 
 const FILES: Record<string, [string, string]> = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'], '/headline.woff2': ['headline.woff2', 'font/woff2'] };
 const SIZES = [360, 900, config.prepare.previewPx];
+
+/** What a trip whose originals went to the Bin still answers to: showing its folders, saving a backup, and the two ways back. Everything else about it is over. */
+const BOXED = ['open', 'backup', 'prepare', 'reset'];
 
 /** The pages. Answers only to this Mac, and only to requests its own pages make. */
 export function serve(db: Db, log: Log, port: number = config.port, jobs = new Jobs(log), seen = { change: 0 }, copying = new Jobs(log), lightroom = new Jobs(log), claude: Pick<Claude, 'ask'> = new Claude(log)): Promise<Server> {
@@ -155,6 +158,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       if (what === 'asked') { if (b.remove) asked.remove(Number(b.remove)); else await asked.go(Number(b.start)); return send(200, { job: jobs.current, ...films(Number(b.trip) || undefined) }); }
       const run = getRun(db, String(b.trip));
       if (leaving === run.id) throw new Refused(`${run.name} is being reset.`);
+      if (stagesDone(run).finish && !(BOXED.includes(what) || ['plan', 'run'].includes(what) && BOXED.includes(b.step))) throw new Stale(boxed(run));
       if (what === 'chat') {
         if (b.do === 'ask') chat.ask(run, b.text, b.spot); else if (b.do === 'again') chat.again(run); else if (b.do === 'stop') await chat.stop(run.id); else if (b.do === 'clear') await chat.clear(run.id); else if (b.do === 'restore') chat.restore(run.id); else throw new Refused('Unknown action.');
         log.event('change', { what, do: b.do }); return send(200, chat.state(run.id)); // the words stay out of the log
@@ -198,6 +202,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         if (what === 'run' && step === 'advise') { await asked.retry(); return send(200, { job: jobs.current, ...films(run.id) }); }
         if (what === 'run' && step === 'reset') return send(200, { job: await reset(run, b.albumsToo === true), ...films() });
         if (what === 'run' && step === 'finish' && copying.busy) throw new Refused('Wait until the album being copied is finished.');
+        if (what === 'run' && step === 'finish' && posts.writing.some((x) => x.trip === run.id)) throw new Refused('Wait until Claude has written the text for your posts.'); // nothing can be written once the trip is done
         if (what === 'run' && step === 'finish' && lightroom.busy && lightroom.current!.step === 'films' && !lightroom.current!.early && lightroom.current!.trip === run.id) throw new Refused('Wait until the film previews being made are finished, or stop them first.');
         if (what === 'run' && step === 'export') {
           if (jobs.busy && ['finish', 'prepare'].includes(jobs.current!.step)) throw new Refused(`Wait for ${jobs.current!.name} to finish first.`);
@@ -208,7 +213,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
         if (what === 'run' && step === 'finish') {
           asked.hold = true; // so that nothing takes its place once Claude's own search has stopped
           try {
-            await asked.makeWay();
+            await asked.makeWay(); await chat.stop(run.id);
             if (!jobs.busy) { await preparer.halt(run.id); await early.halt(run.id); }
             return send(200, { job: jobs.start({ step, trip: run.id, name: run.name, albumsToo: b.albumsToo === true }) });
           } finally { asked.hold = false; if (!jobs.busy) wake(); }
@@ -305,7 +310,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       placeList: names.state(db, run.id),
       places: readOutings(db, run.id).map((o) => { const t = o.shots.map((s) => shots.find((x) => x.id === s)?.taken ?? null).filter((x) => x !== null); return { ...o, near: offers.get(o.start)?.near ?? [], meant: offers.get(o.start)?.meant ?? null, from: when(t[0] ?? null), to: when(t.at(-1) ?? null) }; }),
       marking: { ask: order.ask, order: order.order, marks: Object.fromEntries(shots.filter((s) => s.mark).map((s) => [s.id, s.mark])) },
-      picker: { ...picker, proposals: picker.proposals.map((p) => ({ ...p, album: p.album && { ...p.album, copy: at.get(p.album.id) ?? null } })) }, review: reviewState(db, run, picker.proposals, early.shown), gate: g, shortlisted: shortlisted(db, run.id), search: asked.search(run), compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), home: homeOf(run), canOpen: finder.can, rev: rev(db),
+      picker: { ...picker, proposals: picker.proposals.map((p) => ({ ...p, album: p.album && { ...p.album, copy: at.get(p.album.id) ?? null } })) }, review: reviewState(db, run, picker.proposals, early.shown), gate: g, shortlisted: shortlisted(db, run.id), search: asked.search(run), compare: g.revealed ? compare(db, run.id) : [], directions: directions(db, run.id), home: homeOf(run), backup: existsSync(backupsOf(run)) ? backupsOf(run) : null, returned: !!stagesDone(run).finish && returned(db, run), canOpen: finder.can, rev: rev(db),
     };
   }
 

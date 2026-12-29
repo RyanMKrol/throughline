@@ -23,6 +23,15 @@ export const bin = {
   }),
 };
 
+/** Why nothing in a finished trip can be changed. */
+export const boxed = (run: Run) => `${run.name} is boxed up, so nothing in it changes any more. To go on with it, put its originals back and open it again.`;
+
+/** Whether every original of a finished trip is back in its place. The trip stays done until the owner opens it again: they may only want to look. */
+export const returned = (db: Db, run: Run): boolean => {
+  const all = db.prepare('SELECT f.path FROM photo_file f JOIN shot_photo s ON s.photo_id = f.photo_id JOIN run_shot x ON x.shot_id = s.shot_id WHERE x.run_id = ?').all(run.id) as { path: string }[];
+  return all.length > 0 && all.every((f) => existsSync(f.path));
+};
+
 interface File { path: string; fingerprint: string; bytes: number }
 const LITTER = /^(\.DS_Store|\.localized|\._.*|Thumbs\.db)$/i;
 
@@ -65,10 +74,10 @@ export async function planFinish(db: Db, run: Run): Promise<Plan & { files: File
       !files.length ? `The originals are no longer in ${run.folder}, so there is nothing to move.` : `Goes to the Bin: ${whole ? `the folder ${run.folder}, with ` : ''}${n(files.length, 'original file')} (${gb(bytes)})${whole ? '' : ` from ${run.folder}`}. You can put them back until you empty the Bin.`,
       ...(others.length ? [`Stays in that folder: ${n(others.length, 'file')} this trip didn't read, or that changed since, such as ${others.slice(0, 3).map((o) => o.slice(run.folder.length + 1)).join(', ')}.`] : []),
       ...(never.length ? [`Not finalized, so never copied to a folder: ${never.map((p) => p.title).join(', ')}. ${never.length === 1 ? 'Its' : 'Their'} photos, order and film stay listed here, but the originals go with the rest.`] : []),
-      `Is kept here: your marks, themes, notes, albums and film choices, Claude's answers, a ${config.prepare.previewPx} pixel picture of ${n(k.previews, 'photo')}${k.films ? ` and ${n(k.films, 'film preview')}` : ''}. That is about ${gb(k.bytes)}. New trips go on learning from it, and you can still open this one.`,
+      `Is kept here: your marks, themes, notes, albums and film choices, Claude's answers, a ${config.prepare.previewPx} pixel picture of ${n(k.previews, 'photo')}${k.films ? ` and ${n(k.films, 'film preview')}` : ''}. That is about ${gb(k.bytes)}. New trips go on learning from it.`,
       ...(files.length && ['Desktop', 'Documents'].some((d) => run.folder.startsWith(join(homedir(), d) + sep)) ? ['If your Desktop and Documents are in iCloud Drive, they go from there and from your other devices too. Photos is separate.'] : []),
       `First, a backup goes in ${backupsOf(run)}: one text file with everything decided, by photo name. With it and the photos, the trip can be made again from nothing.`,
-      'After this, the trip can\'t make new film previews or album copies, because those need the originals.',
+      'After this, the trip is closed: you can see its albums and copy the text of the posts, but change nothing. With its originals back in their folder it can be opened again.',
     ],
     problem: stagesDone(run).finish ? 'This trip is already finished.'
       : queued ? `${queued.title} is waiting for film previews, which need the originals. Let them finish, or take it out of the queue first.`

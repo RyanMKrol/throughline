@@ -7,7 +7,7 @@ import { config, paths } from './config.ts';
 import { finishStage, getRun, openDb, runShots, stagesDone } from './db.ts';
 import { exportAlbum } from './export.ts';
 import { findLooks } from './looks.ts';
-import { finishTrip, planFinish } from './finish.ts';
+import { boxed, finishTrip, planFinish } from './finish.ts';
 import { importAnswers, readAnswers } from './import.ts';
 import { Jobs } from './jobs.ts';
 import { Log } from './log.ts';
@@ -136,6 +136,7 @@ async function main(): Promise<void> {
     return;
   }
   const r = getRun(db, o.trip);
+  if (stagesDone(r).finish && !['backup', 'finish', 'reset'].includes(command)) throw new Error(boxed(r));
   const albumNamed = () => {
     const albums = db.prepare('SELECT p.id, p.title, a.film FROM album a JOIN proposal p ON p.id = a.proposal_id WHERE p.run_id = ? ORDER BY a.id').all(r.id) as { id: number; title: string; film: string }[];
     const a = albums.find((x) => String(x.id) === o.album || x.title.toLowerCase() === o.album?.toLowerCase());

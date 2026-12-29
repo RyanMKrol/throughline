@@ -1,6 +1,6 @@
 import { fakeClaude, home, photo } from './helpers.ts';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
@@ -759,4 +759,30 @@ test('a photo dragged to another place stays there: however it is held, whatever
     assert.equal(await page.locator('#big').isVisible(), false); await its.first().locator('.ph').click(); await page.locator('#big').waitFor(); await page.keyboard.press('Escape'); // a press still opens it
   }
   assert.equal(refused, 0); assert.equal(wrong.join('\n'), '');
+});
+
+test('a trip that is done has one page: every address leads there, and nothing on it changes the trip', { skip: chromium ? false : 'Playwright is not installed' }, async () => {
+  const db = openDb(), log = new Log('test', true), folder = join(home, 'done'), out = join(home, 'done out'); mkdirSync(folder); for (let i = 0; i < 4; i++) await photo(join(folder, `D${i}.jpg`), { seed: 3000 + i * 9, minute: i * 70 });
+  const run = await prepare(db, log, folder, 'A finished trip'), shots = runShots(db, run), ids = ['Red doors', 'Quiet water'].map((t) => Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?, ?, 'colour', 1, 1, '{\"films\":[],\"fixes\":[]}')").run(run, t).lastInsertRowid));
+  for (const [i, proposal] of ids.entries()) { act(db, { do: 'pick', proposal }, rev(db)); const album = pickerState(db, run).proposals.find((p) => p.id === proposal)!.album!.id; for (const s of shots.slice(i, i + 3)) act(db, { do: 'add', album, shot: s.id }, rev(db)); act(db, { do: 'shape', album, shape: i ? 'landscape' : 'portrait' }, rev(db)); act(db, { do: 'narrowed', album }, rev(db)); act(db, { do: 'film', album, film: 'Some film' }, rev(db)); act(db, { do: 'final', album, on: true }, rev(db)); }
+  for (const id of ids) db.prepare("INSERT INTO post (proposal_id, text, stats, openings, at, shots) VALUES (?, 'Red, all the way down.', '{}', '[]', 0, '[]')").run(id);
+  for (const s of ['look', 'suggest', 'reveal', 'themes'] as const) finishStage(db, run, s); for (const p of await planExport(db, getRun(db, String(run)), out)) await exportAlbum(log, getRun(db, String(run)), p); finishStage(db, run, 'export', { home: out });
+  class Never extends Jobs { start(what: any) { return this.current = { ...what, folder: null, state: 'done', stage: '', done: 0, total: 0, started: new Date().toISOString(), error: '', logs: '' }; } } // nothing here may start Claude
+  const server = await serve(db, log, 0, new Never(log), undefined, undefined, undefined, new Claude(log, fakeClaude().send)), browser = await chromium.launch(), at = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, page = await browser.newPage({ viewport: { width: 1530, height: 1210 } }), wrong: string[] = []; page.setDefaultTimeout(8000); page.on('pageerror', (e: Error) => wrong.push(e.message));
+  try {
+    await page.goto(`${at}#upload/${run}`); await page.getByRole('button', { name: 'See what goes' }).waitFor(); await page.evaluate("localStorage.setItem('chat', 'on')");
+    finishStage(db, run, 'finish', { files: 4 }); db.prepare('DELETE FROM post WHERE proposal_id = ?').run(ids[1]); // an album may have no text
+    // A page that was open from before finds out as soon as anything is pressed there.
+    await page.getByRole('button', { name: 'Remove Red doors' }).click(); await page.waitForURL(/#boxed/); await page.getByRole('heading', { name: 'All boxed up' }).waitFor(); assert.equal(pickerState(db, run).proposals.filter((p) => p.album).length, 2);
+    for (const name of ['home', 'setup', 'read', 'look', 'places', 'mark', 'ideas', 'themes', 'album', 'narrow', 'films', 'missed', 'whole', 'done', 'review', 'upload', 'finish']) { await page.goto(`${at}#trips`); await page.getByRole('heading', { name: 'Your trips' }).waitFor(); await page.goto(`${at}#${name}/${run}/${ids[0]}`); await page.waitForURL(/#boxed/); await page.getByRole('heading', { name: 'All boxed up' }).waitFor(); }
+    for (const x of ['#side', '#chat', '#bar', '#unfold', '.asks']) assert.equal(await page.locator(`${x}:visible`).count(), 0, x);
+    assert.deepEqual(await page.locator('.keepsakes h2').allInnerTexts(), ['Red doors', 'Quiet water']); renameSync(folder, `${folder} away`); await page.reload(); await page.locator('.keepsakes').waitFor(); assert.equal(await page.locator('main :is(a, button):visible').count(), 2); // on to the next trip, and the one text there is
+    await page.locator('summary').click(); await page.getByText('Put the originals back in').waitFor(); assert.equal(await page.getByRole('button', { name: 'Open it again' }).count(), 0);
+    renameSync(`${folder} away`, folder); await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+    await page.locator('.unpack').getByText('The originals are back').waitFor(); await page.getByRole('button', { name: 'Save a backup' }).click(); await page.getByText('Saved, and tried out').waitFor(); await page.getByRole('button', { name: 'Open it again' }).waitFor(); await page.getByRole('link', { name: 'Clear this trip' }).click(); await page.getByRole('heading', { name: 'Clear this trip?' }).waitFor(); assert.equal(await page.locator('#side:visible').count(), 0); await page.getByRole('link', { name: 'Never mind' }).click(); await page.waitForURL(/#boxed/);
+    for (const width of [390, 820, 1000, 1530, 2200]) { await page.setViewportSize({ width, height: 900 }); assert.ok(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'), `${width} wide`); }
+    // Opened again, it has all its pages back.
+    db.prepare("UPDATE run SET stages = json_remove(stages, '$.finish') WHERE id = ?").run(run); await page.goto(`${at}#trips`); await page.goto(`${at}#boxed/${run}`); await page.waitForURL(/#(?!boxed|trips)/); await page.locator('.albums, .flow').first().waitFor();
+    assert.deepEqual(wrong, []);
+  } finally { await browser.close(); server.closeAllConnections(); server.close(); }
 });

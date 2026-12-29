@@ -92,3 +92,28 @@ test('finish: the page has to say the albums are in Lightroom', async () => {
     assert.equal(r.status, 400); assert.match(((await r.json()) as { error: string }).error, /in Lightroom first/); assert.equal(jobs.busy, false);
   } finally { s.closeAllConnections(); s.close(); }
 });
+
+test('finish: a trip that is done takes no more changes, but can be opened again, cleared and shown', async () => {
+  const t = await trip('shut', 600); await t.copy(); await finishTrip(db, log, t.id, false); const was = last;
+  const next = await trip('next', 700), jobs = new Jobs(log), s = await serve(db, log, 0, jobs), port = (s.address() as { port: number }).port;
+  const ask = async (what: string, body: object) => { const r = await fetch(`http://127.0.0.1:${port}/api/${what}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trip: t.id, ...body }) }); return { code: r.status, ...(await r.json()) as { error?: string; lines?: string[]; file?: string } }; };
+  const all = () => JSON.stringify(['album', 'album_shot', 'taste', 'proposal', 'verdict', 'asked', 'post', 'chat'].map((x) => db.prepare(`SELECT * FROM ${x}`).all())), before = all(), theme = pickerState(db, t.id).proposals[0].id;
+  try {
+    for (const [what, body] of [['mark', { shot: t.shots[0].id, mark: 'yes' }], ['album', { rev: rev(db), action: { do: 'cut', album: t.album, shot: t.shots[0].id } }], ['theme', { text: 'a new idea of mine' }], ['verdict', { proposal: theme, verdict: 'no' }], ['place', { edit: {} }], ['chat', { do: 'ask', text: 'Hello?' }], ['post', { do: 'write', album: theme }], ['film-keep', { proposal: theme, look: 'x', keep: true }], ['review', { done: true }], ...['look', 'suggest', 'gather', 'review', 'films', 'export', 'finish'].map((step) => ['run', { step, sure: true, album: theme }])] as [string, object][]) {
+      const r = await ask(what, body); assert.equal(r.code, 409, `${what} ${JSON.stringify(body)}`); assert.match(r.error!, /shut is boxed up/);
+    }
+    assert.equal(all(), before); assert.equal(jobs.busy, false);
+    assert.ok((await ask('plan', { step: 'reset' })).lines!.length); assert.equal((await ask('backup', {})).code, 200);
+    assert.equal((await ask('mark', { trip: next.id, shot: next.shots[0].id, mark: 'yes' })).code, 200); // another trip goes on as ever
+  } finally { s.closeAllConnections(); s.close(); }
+  // Other photos under the same number of files aren't its originals.
+  mkdirSync(t.folder); for (let i = 0; i < 3; i++) await photo(join(t.folder, `F${i}.jpg`), { seed: 800 + i, minute: i }); await assert.rejects(prepare(db, log, t.folder, 'shut'), /3 of this trip's photos aren't in that folder/); assert.ok(stagesDone(t.run()).finish); assert.deepEqual(runShots(db, t.id).map((x) => x.id), t.shots.map((x) => x.id));
+  renameSync(t.folder, join(trash, 'others')); renameSync(was, t.folder); await prepare(db, log, t.folder, 'shut'); assert.equal(stagesDone(t.run()).finish, undefined); assert.equal(pickerState(db, t.id).proposals[0].album!.shots.length, 2);
+});
+
+test('finish: undoing a step elsewhere never changes a trip that is done', async () => {
+  const other = await trip('goes on', 900), t = await trip('stays', 1000); await t.copy(); await finishTrip(db, log, t.id, false);
+  const albumOf = (x: { id: number }) => pickerState(db, x.id).proposals[0].album!, was = JSON.stringify(albumOf(t));
+  assert.throws(() => act(db, { do: 'undo' }, rev(db)), /nothing to undo/); assert.equal(JSON.stringify(albumOf(t)), was); // the last step was one of its own
+  act(db, { do: 'add', album: other.album, shot: other.shots[2].id }, rev(db)); act(db, { do: 'undo' }, rev(db)); assert.equal(albumOf(other).shots.length, 2); assert.equal(JSON.stringify(albumOf(t)), was);
+});
