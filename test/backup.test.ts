@@ -220,7 +220,8 @@ test('backup: one is saved in the trip\'s folder, not twice when nothing changed
 test('backup: cleaning up and resetting each save one first, and the trip comes back from it', async () => {
   const r = getRun(db, 'Trip'), there = readdirSync(backupsOf(r)).length; db.prepare('DELETE FROM film_queue').run(); db.prepare('DELETE FROM verdict WHERE note = ?').run('changed');
   const keep = join(home, 'keep'); cpSync(folder, keep, { recursive: true }); const now = dump(db), seen = await pages(db, run); // as it is just before
-  await finishTrip(db, log, run, true); assert.ok(!existsSync(folder)); assert.equal(readdirSync(backupsOf(r)).length, there + 1); const file = (await backupFor(keep))!; assert.ok(file);
+  db.prepare('UPDATE photo SET lens = NULL').run(); // as with photos read before lenses were kept, which Clean up fills in
+  await finishTrip(db, log, run, true); assert.ok(!existsSync(folder)); assert.ok(db.prepare("SELECT 1 FROM photo WHERE lens = 'A 35mm'").get()); assert.equal(readdirSync(backupsOf(r)).length, there + 1); const file = (await backupFor(keep))!; assert.ok(file); assert.equal((await readBackup(file)).d.check, JSON.parse(backupText(db, run)).check);
   await resetTrip(db, log, run, false); assert.ok(existsSync(file)); assert.equal((db.prepare('SELECT COUNT(*) n FROM photo').get() as { n: number }).n, 0);
   cpSync(keep, folder, { recursive: true }); pack(db); const id = await restoreTrip(db, log, file, folder); assert.equal(id, run); assert.deepEqual(dump(db), now);
   const back = await pages(db, id); for (const p of [...back.state.picker.proposals, ...seen.state.picker.proposals]) if (p.album) p.album.copy = null; // the copied folders went to the Bin too
