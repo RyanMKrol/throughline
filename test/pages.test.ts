@@ -684,12 +684,14 @@ const CHECK = `async ([size, place, over, sheet]) => {
     if (sheet) x.scrollIntoView({ block: 'nearest', behavior: 'instant' }); // all jobs scrolls by itself
     const r = box(x);
     if (x.closest('#side') && r.bottom > innerHeight) continue; // the panel scrolls
+    const who = document.querySelector('#side .who'); if (who && x.closest('#side') && !who.contains(x) && x.closest('#side').scrollTop > 0 && r.top < box(who).bottom) continue; // on a phone all of it does, under the name of the trip
     if (x.closest('.tools') && getComputedStyle(x.closest('.tools')).position === 'static' && r.top < box(document.getElementById('top')).bottom) continue; // in a narrow window the controls scroll away
     const chat = document.getElementById('chat'); if (innerWidth <= 900 && !chat.hidden && x.closest('main') && r.bottom > Math.min(box(chat).top, box(document.getElementById('bar')).top || innerHeight)) continue; // below the chat, or the bar above it, until you scroll
     const foot = document.getElementById('bar'); if (x.closest('.kindbar') && (r.top < box(document.querySelector('.tools')).bottom || r.bottom > (foot.hidden ? innerHeight : box(foot).top))) continue; // scrolled past, pushed out by the next kind, or still to come
     if (x.closest('.rows') && (r.bottom > (foot.hidden ? innerHeight : box(foot).top) || r.top < Math.max(box(document.querySelector('.tools')).bottom, box(document.getElementById('top')).bottom))) continue; // and the rows do, under the controls
     if (['#said', '#side .items', '#side .flow', '#side #status'].some((q) => { const part = x.closest(q); if (!part) return false; const b = box(part); return r.top < b.top - 1 || r.bottom > b.bottom + 1; })) continue; // and so do its parts
-    if (x.scrollWidth > x.clientWidth + 1 && !x.matches('select, .trayPile')) out.push(name(x) + ' has text cut off');
+    const strip = x.closest('.filmtabs, .tray'); if (strip && getComputedStyle(strip).overflowX === 'auto' && (r.left < 0 || r.right > innerWidth)) continue; // on a phone the names of the films and the photos in the tray scroll sideways
+    if (x.scrollWidth > x.clientWidth + 1 && !x.matches('select, .trayPile') && !(x.id === 'jobsay' && getComputedStyle(x).textOverflow === 'ellipsis')) /* on a phone the panel has the rest of the status */ out.push(name(x) + ' has text cut off');
     if (r.left < 0 || r.right > innerWidth) out.push(name(x) + ' is cut off');
     if (r.top < innerHeight) for (const [px, py] of [[.5, .5], [.1, .2], [.9, .2], [.1, .8], [.9, .8]]) {
       if (place === 0 && x.closest('.outline') && r.top + r.height * py > (foot.hidden ? innerHeight : box(foot).top)) continue; // it stays in sight only once the controls are at the top
@@ -791,4 +793,39 @@ test('a trip that is done has one page: every address leads there, and nothing o
     db.prepare("UPDATE run SET stages = json_remove(stages, '$.finish') WHERE id = ?").run(run); await page.goto(`${at}#trips`); await page.goto(`${at}#boxed/${run}`); await page.waitForURL(/#(?!boxed|trips)/); await page.locator('.albums, .flow').first().waitFor();
     assert.deepEqual(wrong, []);
   } finally { await browser.close(); server.closeAllConnections(); server.close(); }
+});
+
+test('on a phone: the photos get the room, a finger scrolls until it holds, and what floats over the page closes', { skip: chromium ? false : 'Playwright is not installed' }, async (t) => {
+  const db = openDb(), log = new Log('test', true), folder = join(home, 'pocket'); mkdirSync(folder);
+  for (let i = 0; i < 5; i++) await photo(join(folder, `P${i}.jpg`), { seed: 3700 + i * 9, minute: i * 70, ...(i < 3 ? { orientation: 6 } : {}) });
+  const run = await prepare(db, log, folder, 'A pocket trip'), shots = runShots(db, run).map((s) => s.id), id = Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?, 'A Rather Long Name for an Album of Lanterns', 'colour', 1, 0, ?)").run(run, JSON.stringify({ strangerSaid: [], same: 'x', different: '', films: [], fixes: [], spares: [], scores: {} })).lastInsertRowid);
+  act(db, { do: 'pick', proposal: id }, rev(db)); for (const s of ['suggest', 'reveal', 'themes'] as const) finishStage(db, run, s);
+  const album = pickerState(db, run).proposals[0].album!.id, mine = () => pickerState(db, run).proposals[0].album!; for (const shot of shots) act(db, { do: 'add', album, shot }, rev(db)); act(db, { do: 'shape', album, shape: 'landscape' }, rev(db));
+  class Never extends Jobs { start(what: any) { return this.current = { ...what, folder: null, state: 'done', stage: '', done: 0, total: 0, started: '', error: '', logs: '' }; } }
+  const server = await serve(db, log, 0, new Never(log)), browser = await chromium.launch(), context = await browser.newContext({ viewport: { width: 390, height: 664 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' }), page = await context.newPage(); t.after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
+  const wrong: string[] = [], at = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, cdp = await context.newCDPSession(page); page.on('pageerror', (e: Error) => wrong.push(e.message));
+  const go = async (hash: string) => { await page.goto(`${at}#${hash}`); await page.reload(); await page.waitForSelector('main > :not(.quiet)'); await page.waitForTimeout(300); };
+  /** A finger that waits this long before it moves. */
+  const finger = async (x: number, y: number, dx: number, dy: number, waits: number) => { const say = (type: string, touchPoints: object[]) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints }); await say('touchStart', [{ x, y }]); await page.waitForTimeout(waits); for (let i = 1; i <= 8; i++) { await say('touchMove', [{ x: x + dx * i / 8, y: y + dy * i / 8 }]); await page.waitForTimeout(16); } await say('touchEnd', []); await page.waitForTimeout(500); };
+
+  for (const [width, height] of [[390, 664], [360, 640], [844, 390]]) for (const name of ['themes', 'album', 'narrow', 'upload']) {
+    await page.setViewportSize({ width, height }); await go(name === 'themes' || name === 'upload' ? `${name}/${run}` : `${name}/${run}/${id}`);
+    for (const place of [0, .5, 1]) wrong.push(...(await page.evaluate(`(${CHECK})([0, ${place}])`) as string[]).map((f) => `${name}, ${width} by ${height}, scrolled ${place}: ${f}`));
+    const [top, foot] = await page.evaluate("['top', 'bar'].map((x) => document.getElementById(x).getBoundingClientRect().height)"); if (top + foot > height * .42) wrong.push(`${name}, ${width} by ${height}: ${Math.round(top + foot)} pixels are pinned`);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/phone-${name}-${width}.png` });
+  }
+
+  await page.setViewportSize({ width: 390, height: 664 }); await go(`narrow/${run}/${id}`);
+  await page.locator('#unfold').tap(); await page.locator('#side').waitFor(); await page.touchscreen.tap(384, 300); await page.locator('#side').waitFor({ state: 'hidden' }); assert.match(page.url(), /#narrow/); // the page beside the panel closes it, and nothing under it is pressed
+  assert.equal(mine().shots.length, 5);
+
+  // An upright photo in a landscape album has a crop that moves up and down, the way the page scrolls.
+  const middle = async () => { const n = await page.locator('main .pick').evaluateAll((x: any[]) => x.findIndex((e) => e.offsetHeight > e.offsetWidth)); assert.ok(n >= 0); const it = page.locator('main .pick').nth(n); await it.evaluate((e: any) => e.scrollIntoView({ block: 'center', behavior: 'instant' })); await page.waitForTimeout(200); const b = (await it.boundingBox())!; return [b.x + b.width / 2, b.y + b.height / 2] as const; };
+  const crops = () => JSON.stringify(db.prepare('SELECT * FROM album_crop').all()), down = () => page.evaluate('scrollY') as Promise<number>, was = crops();
+  let [x, y] = await middle(), from = await down(); await finger(x, y, 0, -60, 0); assert.notEqual(await down(), from); assert.equal(crops(), was);
+  [x, y] = await middle(); from = await down(); await finger(x, y, 0, -40, 450); assert.equal(await down(), from); assert.notEqual(crops(), was); assert.equal(mine().shots.length, 5);
+
+  await go(`narrow/${run}/${id}`); await page.locator('.larger').first().tap(); const says = () => page.locator('#big .about').innerText() as Promise<string>, first = await says();
+  await finger(300, 250, -200, 5, 0); assert.notEqual(await says(), first); await finger(90, 250, 200, 5, 0); assert.equal(await says(), first);
+  assert.equal(wrong.join('\n'), '');
 });

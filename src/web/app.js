@@ -287,10 +287,19 @@ function view(list, at, choose, id) {
       h('button', { onclick: () => step(1), disabled: at === list.length - 1 }, 'Next'), h('button', { onclick: () => box.close() }, 'Close')));
   };
   const step = (d) => { at = Math.max(0, Math.min(list.length - 1, at + d)); paint(); };
+  swipes(box, step);
   box.onkeydown = (e) => { if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1); };
   paint(); box.showModal();
 }
 const photo = (s, list, extra = {}) => h('button', { className: 'ph', type: 'button', onclick: () => view(list, list.indexOf(s), null, extra.album), 'aria-label': `Open ${info(s).name}` }, bigImg(s, extra.size));
+
+/** On a touch screen a swipe goes to the next or the previous one. Not while the picture is pinched larger, nor on something that scrolls sideways itself. */
+function swipes(box, step) {
+  let from = null;
+  box.ontouchstart = (e) => { from = e.touches.length === 1 && (visualViewport?.scale ?? 1) < 1.05 && !e.target.closest('.filmtabs, input') ? e.touches[0] : null; };
+  box.ontouchend = (e) => { if (!from) return; const to = e.changedTouches[0], x = to.clientX - from.clientX, y = to.clientY - from.clientY; from = null; if (Math.abs(x) > 50 && Math.abs(x) > 2 * Math.abs(y)) step(x < 0 ? 1 : -1); };
+  box.ontouchcancel = () => { from = null; };
+}
 
 /** An album as a post: one large photo at a time, swiped in order, in the album's shape. Until it has one, tall photos are trimmed to 4:5 and wide ones have bands. Its place is kept when the page redraws. */
 function post45(p, list, { draw = (s) => bigImg(s, 1620), open = (i) => view(list, i), key = 'reel', start = 0, moved = () => {} } = {}) {
@@ -893,14 +902,17 @@ function saveCrop(s, wait = 0) { clearTimeout(cropping?.timer); const go = () =>
 /** Dragging a photo you chose moves its crop. Without a drag it is a press, which chooses the photo or takes it out. */
 function drag(pick, s) {
   let d = null, dragged = false;
-  pick.addEventListener('pointerdown', (e) => { dragged = false; const x = sits(album_(), s); if (e.button || !x.cut || (e.pointerType === 'touch' && !x.side)) return; d = { ...x, x: e.clientX, y: e.clientY, from: x.at, on: album_().album.shots.includes(s), box: pick.getBoundingClientRect() }; });
+  pick.addEventListener('pointerdown', (e) => { dragged = false; const x = sits(album_(), s); if (e.button || !x.cut) return; d = { ...x, touch: e.pointerType === 'touch', waits: e.pointerType === 'touch' && !x.side, held: false, x: e.clientX, y: e.clientY, from: x.at, on: album_().album.shots.includes(s), box: pick.getBoundingClientRect() }; if (d.touch && d.on) d.hold = setTimeout(() => { d.held = dragged = true; pick.setPointerCapture(e.pointerId); pick.classList.add('held'); }, 300); });
   pick.addEventListener('pointermove', (e) => {
-    if (!d) return;
+    if (!d || d.waits && !d.held) return;
     const by = d.side ? e.clientX - d.x : e.clientY - d.y;
     if (!dragged) { if (Math.hypot(e.clientX - d.x, e.clientY - d.y) <= 6) return; dragged = true; pick.setPointerCapture(e.pointerId); }
     if (d.on) moveCrop(s, d.from + by / ((1 - d.keep) * (d.side ? d.box.width : d.box.height)));
   });
-  const end = () => { if (d && dragged) { if (d.on) saveCrop(s); setTimeout(() => { dragged = false; }); } d = null; };
+  // Up and down is also how the page scrolls, so there a finger holds the photo first.
+  pick.addEventListener('touchmove', (e) => { if (d?.held) e.preventDefault(); }, { passive: false });
+  pick.addEventListener('contextmenu', (e) => { if (d?.touch) e.preventDefault(); });
+  const end = () => { clearTimeout(d?.hold); pick.classList.remove('held'); if (d && dragged) { if (d.on) saveCrop(s); setTimeout(() => { dragged = false; }); } d = null; };
   pick.addEventListener('pointerup', end); pick.addEventListener('pointercancel', end);
   pick.addEventListener('click', (e) => { if (dragged) { dragged = false; e.stopImmediatePropagation(); return; } choose(s); });
   pick.addEventListener('keydown', (e) => {
@@ -995,7 +1007,7 @@ function choosing(p, a) {
   const timed = remember('wall-order') === 'time', nth = timed && new Map(S.picker.order.map((s, i) => [s, i])), sorted = (list) => (timed ? [...list].sort((x, y) => nth.get(x) - nth.get(y)) : list); // the trip's own order is the order the photos were taken in
   const strong = sorted(flat ? a.strong.filter(wide) : a.strong), loose = sorted(flat ? a.loose.filter(wide) : a.loose), tall = sorted(flat ? [...a.strong, ...a.loose].filter((s) => !wide(s)) : []), rest = sorted(flat ? [...others.filter(wide), ...others.filter((s) => !wide(s))] : others);
   const by = (time, label) => h('button', { ariaPressed: String(timed === time), onclick: () => { remember('wall-order', time ? 'time' : 'fit'); draw(); } }, label);
-  const hint = h('p', { className: 'quiet small hint' }, `${count(strong.length, flat ? 'wide photo' : 'photo')} that ${strong.length === 1 ? 'fits' : 'fit'}, ${timed ? 'in the order you took them' : 'closest first'}. ${a.shape && !flat ? ' Drag the bright part of one you chose to set its crop.' : ''}`);
+  const hint = h('p', { className: 'quiet small hint' }, `${count(strong.length, flat ? 'wide photo' : 'photo')} that ${strong.length === 1 ? 'fits' : 'fit'}, ${timed ? 'in the order you took them' : 'closest first'}. ${a.shape && !flat ? ` ${dragging} the bright part of one you chose to set its crop.` : ''}`);
   const grid = (list) => h('div', { className: `wall ${flat ? 'flat' : ''}` }, list.map((s) => cell(p, s, list)), h('i'));
   const part = (label, list, open, set, note) => { const box = h('details', { className: 'section', open, ontoggle: () => { set(box.open); if (box.open && !box.querySelector('.wall')) box.append(grid(list)); } }, h('summary', {}, label), note && h('p', { className: 'quiet small' }, note), open && grid(list)); return list.length > 0 && box; };
   return [h('p', { className: 'small quiet', id: 'wayssay' }, waysSay(a)), h('div', { className: 'row tools' }, photoSize(), h('div', { className: 'row', role: 'group', 'aria-label': 'Sort by' }, h('span', { 'aria-hidden': 'true' }, 'Sort by'), by(false, 'Best fit'), by(true, 'Time taken')), a.standouts.length > 0 && h('label', { className: 'row' }, labels, star(), `Claude's standouts (${a.standouts.length})`)),
@@ -1010,6 +1022,8 @@ function choosing(p, a) {
 
 /** Marks a photo Claude would start with. It is only a hint, so it stays clear of the circle that says what you chose. */
 const standout = (p, s) => p.album.standouts.includes(s), star = (title) => h('span', { className: 'star', ...(title && { title }), 'aria-hidden': 'true' }, h('i'));
+/** What moves a photo or its crop: a finger has to hold it first, because a swipe scrolls. */
+const touch = matchMedia('(pointer: coarse)').matches, dragging = touch ? 'Hold, then drag' : 'Drag';
 /** One photo in the wall. Pressing it chooses it; the corner button shows it larger. */
 function cell(p, s, list) {
   const x = info(s), box = h('div', { className: 'cell', 'data-shot': s });
@@ -1063,7 +1077,7 @@ function bar(p) {
   if (returning(p)) return backFoot(p, h('a', { className: 'btn', href: narrowLink(p) }, 'Narrow down'));
   $('bar').hidden = false;
   $('bar').replaceChildren(a.shots.length ? photoTray(p) : h('div', { className: 'tray' }, h('span', { className: 'quiet' }, 'Nothing chosen yet')),
-    h('div', { className: 'row' }, S.picker.undo && h('button', { onclick: () => change({ do: 'undo' }), title: `Undo ${S.picker.undo}` }, 'Undo'), h('span', {}, `${a.shots.length} chosen`), !a.shots.length ? null : a.narrowed ? h('a', { className: `btn ${candidate(p) ? '' : 'main'}`, href: filmLink(p) }, 'Compare films') : h('a', { className: 'btn main', href: narrowLink(p) }, 'Narrow down')));
+    h('div', { className: 'row' }, S.picker.undo && h('button', { onclick: () => change({ do: 'undo' }), title: `Undo ${S.picker.undo}` }, 'Undo'), a.shots.length > 0 && h('span', {}, `${a.shots.length} chosen`), !a.shots.length ? null : a.narrowed ? h('a', { className: `btn ${candidate(p) ? '' : 'main'}`, href: filmLink(p) }, 'Compare films') : h('a', { className: 'btn main', href: narrowLink(p) }, 'Narrow down')));
 }
 
 // ---- narrow down ----
@@ -1075,7 +1089,7 @@ function narrowPage() {
   const a = p.album;
   if (!a.shots.length && !a.cut.length) return show(h('h1', {}, 'Nothing to narrow down yet'), h('p', { className: 'quiet' }, 'Choose every photo you might want first.'), h('a', { className: 'btn main', href: albumLink(p) }, 'Choose photos'));
   const step = (d, label) => h('button', { 'data-aim': d, 'aria-label': label, onclick: () => aim(p, d) }, d < 0 ? '−' : '+');
-  show(h('header', { className: 'question' }, h('div', {}, h('h1', { id: 'tocut', 'aria-live': 'polite' }), h('p', { className: 'quiet' }, `Press a photo to cut it.${a.shape ? ' Drag the bright part to set its crop.' : ''}${a.shots.length > 1 ? ' Drag the small ones below to change the order.' : ''}`)),
+  show(h('header', { className: 'question' }, h('div', {}, h('h1', { id: 'tocut', 'aria-live': 'polite' }), h('p', { className: 'quiet' }, `Press a photo to cut it.${a.shape ? ` ${dragging} the bright part to set its crop.` : ''}${a.shots.length > 1 ? ` ${dragging} the small ones below to change the order.` : ''}`)),
       h('div', { className: 'row corner' }, !a.shape && a.shots.length > 0 && shapeBox(p, a), h('div', { className: 'dial', role: 'group', 'aria-label': 'How many photos to aim for' }, h('span', {}, 'Aim for'), step(-1, 'Aim for one fewer'), h('strong', { id: 'aimed' }), step(1, 'Aim for one more')))),
     h('div', { className: 'row tools' }, photoSize('narrow-size', 200, 300)),
     [h('div', { className: 'wall narrow' }, a.shots.map((s) => cell(p, s, a.shots)), h('i')),
@@ -1099,7 +1113,7 @@ function narrowSays(p) {
 }
 function narrowTray(p, a, n, over, most) {
   if (returning(p)) return backFoot(p, h('a', { className: 'btn', href: albumLink(p) }, 'Choose more'), n > 0 && photoTray(p, true));
-  trayOf(over > 0 && a.narrowed ? `Keeping all ${n}` : over > 0 ? `${over} more to cut${n > most ? `. Instagram takes ${most} at most.` : ''}` : n ? 'These are the ones' : 'Bring some back, or choose others', n > 0 && photoTray(p, true), S.picker.undo && h('button', { onclick: () => change({ do: 'undo' }), title: `Undo ${S.picker.undo}` }, 'Undo'), h('a', { className: 'btn', href: albumLink(p) }, 'Choose more'),
+  trayOf(over > 0 && a.narrowed ? `Keeping all ${n}` : over > 0 ? `${over} more to cut${n > most ? `. Instagram takes ${most} at most.` : ''}` : n ? 'These are the ones' : 'Bring some back, or choose others', n > 0 && photoTray(p, true), S.picker.undo && h('button', { onclick: () => change({ do: 'undo' }), title: `Undo ${S.picker.undo}` }, 'Undo'), h('a', { className: 'btn spare', href: albumLink(p) }, 'Choose more'),
     n > 0 && (a.narrowed ? h('a', { className: `btn ${candidate(p) ? '' : 'main'}`, href: filmLink(p) }, 'Compare films') : h('button', { id: 'narrowed', className: over > 0 ? '' : 'main', onclick: () => (over > 0 ? askSure(p) : narrowed(p)) }, over > 0 ? `Keep all ${n}` : 'Done, compare films')));
 }
 const narrowed = (p) => change({ do: 'narrowed', album: p.album.id }).then((s) => { if (s) location.hash = filmLink(p); });
@@ -1413,7 +1427,7 @@ function prints(p, i) {
   const list = h('ol', { className: `prints ${sorts ? 'order' : ''}`, 'aria-label': `${p.title}, in order` }, a.shots.map((s, n) => { const b = shaped(photo(s, a.shots, { size: 360, album: p.id }), p, s), film = inFilm(p, s, 360); if (film) b.querySelector('img').src = film; b.setAttribute('aria-label', `${n + 1}: ${info(s).name}${n ? '' : ', the cover'}${sorts ? '. The arrow keys move it' : ''}`); return h('li', { 'data-shot': s, className: s === hot ? 'hot' : '' }, b, sorts && h('button', { className: 'off', 'aria-label': `Take ${info(s).name} out of ${p.title}`, title: 'Take it out', onclick: (e) => outOfStrip(e, p, s, n) }, '×')); }),
     what === 'add' && h('li', { className: 'slot', style: `--r: ${sits(p, i.shot).r}`, 'aria-hidden': 'true' })); // in the list, so it goes on in the last row
   if (sorts) { sortable(list); byArrows(list); }
-  const box = h('div', { className: 'printrow' }, list, h('div', { className: 'printhint' }, h('strong', { className: 'many' }, count(a.shots.length, 'photo')), sorts && h('p', { className: 'small quiet' }, 'Drag to change the order. The first one is the cover.'), h('button', { id: 'seebig', onclick: () => openSpread(p, hot && { shot: hot, what }) }, 'See it big')));
+  const box = h('div', { className: 'printrow' }, list, h('div', { className: 'printhint' }, h('strong', { className: 'many' }, count(a.shots.length, 'photo')), sorts && h('p', { className: 'small quiet' }, `${dragging} to change the order. The first one is the cover.`), h('button', { id: 'seebig', onclick: () => openSpread(p, hot && { shot: hot, what }) }, 'See it big')));
   box.style.setProperty('--sum', sumOf(p, a.shots) + (what === 'add' ? sits(p, i.shot).r : 0)); box.style.setProperty('--many', a.shots.length + (what === 'add')); return box;
 }
 /** The whole album over the window, big enough to compare its photos, in its film and your crops. What you do here is done to the album, so the page below follows. */
@@ -1433,7 +1447,7 @@ function paintSpread() {
   const list = h('ol', { className: sorts ? 'order' : '', 'aria-label': `${p.title}, in order` }, a.shots.map((s, n) => shaped(h('li', { 'data-shot': s, className: s === spreadHot?.shot ? 'hot' : '' }, h('button', { className: 'ph', type: 'button', 'aria-label': `${n + 1}: ${info(s).name}${n ? '' : ', the cover'}${about(s, n)}. Open it larger${sorts ? ', or move it with the arrow keys' : ''}`, onclick: () => view(a.shots, n, null, p.id) }, pic(s)), sorts && h('button', { className: 'off', 'aria-label': `Take ${info(s).name} out of ${p.title}`, title: 'Take it out', onclick: (e) => outOfStrip(e, p, s, n) }, '×'), h('span', { className: 'small' }, n ? n + 1 : '1, the cover', about(s, n))), p, s)));
   if (sorts) { sortable(list); byArrows(list); }
   room.replaceChildren(h('header', {}, h('div', {}, h('h2', { id: 'spreadhead' }, p.title), h('p', { className: 'small' }, `${count(a.shots.length, 'photo')}${a.film ? ` in ${a.film}` : ''}`)), h('label', { htmlFor: 'spreadsize' }, 'Photo size'), size,
-    h('button', { id: 'spreadundo', disabled: !(canUndo() && undoing.album === p.id), onclick: undoIt }, 'Undo'), h('button', { id: 'spreaddone', className: 'main', onclick: () => box.close() }, 'Done')), sorts && h('p', { className: 'small how' }, 'Press a photo to see it larger, or drag it to another place.'), list);
+    h('button', { id: 'spreadundo', disabled: !(canUndo() && undoing.album === p.id), onclick: undoIt }, 'Undo'), h('button', { id: 'spreaddone', className: 'main', onclick: () => box.close() }, 'Done')), sorts && h('p', { className: 'small how' }, touch ? 'Press a photo to see it larger. Hold it, then drag, to move it.' : 'Press a photo to see it larger, or drag it to another place.'), list);
   box.scrollTop = y; if (at) (at.shot ? room.querySelector(`[data-shot="${at.shot}"] .ph`) : at.id && $(at.id))?.focus({ preventScroll: true });
 }
 $('spread').addEventListener('close', () => $('seebig')?.focus({ preventScroll: true }));
@@ -1860,6 +1874,7 @@ function filmView(id, list, at) {
       h('span', { className: 'row' }, filmButtons(p, l)),
       h('button', { onclick: () => step(1), disabled: at === list.length - 1 }, 'Next'), h('button', { onclick: () => box.close() }, 'Close')));
   };
+  swipes(box, step);
   box.onkeydown = (e) => { if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1); };
   box.addEventListener('close', () => { filmView.paint = null; }, { once: true });
   paint(); box.showModal();
@@ -1918,7 +1933,7 @@ function wholePage() {
       readyHere(p, w.photos), h('div', { className: 'row' }, h('button', { className: 'main', onclick: () => enqueue(p, looks) }, untried(w) ? 'Make them' : 'Try those again'))] : null;
   const anything = coming(p) || w.photos.some((x) => x.done.length), side = wholeSide && looks.length > 1, flip = (on) => { wholeSide = on; remember('whole-side', on ? 'on' : 'off'); draw(); };
   show(asks_(p.album.film ? `In ${p.album.film}` : looks.length > 1 ? 'Last film standing' : 'How does it look?', `Your whole album${looks.length > 1 ? ' in each film. Take off the ones you rule out' : ''}. The real edit is yours, in Lightroom.`), box && h('div', { className: 'found' }, box),
-    anything && [h('div', { className: 'row tools' }, looks.length > 1 && h('div', { className: 'row', role: 'group', 'aria-label': 'Show' }, h('button', { ariaPressed: String(!side), onclick: () => flip(false) }, 'One film'), h('button', { ariaPressed: String(side), onclick: () => flip(true) }, 'All films')), side ? rowTools() : filmTabs(looks), offSwitch(), h('a', { className: 'btn', href: filmLink(p) }, 'Find more films'), news(p).length > 0 && h('a', { className: 'btn', href: missedLink(p) }, `${news(p).length} more from Claude`), !side && h('span', { id: 'wholeuse', className: 'row' })),
+    anything && [h('div', { className: 'row tools' }, looks.length > 1 && h('div', { className: 'row', role: 'group', 'aria-label': 'Show' }, h('button', { ariaPressed: String(!side), onclick: () => flip(false) }, 'One film'), h('button', { ariaPressed: String(side), onclick: () => flip(true) }, 'All films')), side ? rowTools() : filmTabs(looks), offSwitch(), h('a', { className: 'btn spare', href: filmLink(p) }, 'Find more films'), news(p).length > 0 && h('a', { className: 'btn', href: missedLink(p) }, `${news(p).length} more from Claude`), !side && h('span', { id: 'wholeuse', className: 'row' })),
       side ? albumRows(p, w) : oneFilm(p, w)], setAside(p, w));
   setWhole(wholeFilm); fit();
 }
@@ -1971,6 +1986,7 @@ function wholeView(p, at, film = wholeFilm) {
     box.replaceChildren(h('div', { className: 'fitted' }, filmStack(w.photos[at], [...w.looks, ...more])), h('div', { className: 'row' }, h('button', { onclick: () => step(-1), disabled: at === 0 }, 'Previous'), h('span', {}, `${at + 1} of ${last + 1}`), filmTabs([...w.looks, ...more]), offSwitch(), h('span', { className: 'row' }, h('button', { onclick: () => step(1), disabled: at === last }, 'Next'), h('button', { onclick: () => box.close() }, 'Close'))));
     setWhole(wholeFilm);
   };
+  swipes(box, step);
   box.onkeydown = (e) => { if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1); };
   box.addEventListener('close', () => { const { looks } = (album_() ?? p).album.whole; if (looks.length && !looks.includes(wholeFilm)) setWhole(looks[0]); document.querySelector('.whole.one .reel')?.scrollTo({ left: at * document.querySelector('.whole.one .reel').clientWidth, behavior: 'instant' }); }, { once: true });
   paint(); box.showModal();
@@ -2001,6 +2017,8 @@ function landing(page) {
 
 // The side panel. In a wide window it stays until you hide it, and that is remembered. In a narrow one it opens over the page and closes once you choose something.
 const narrow = matchMedia('(max-width: 900px)');
+// Its page lies under a shade meanwhile, which is the body's own. A press there closes the panel.
+addEventListener('click', (e) => { if (e.target === document.body && narrow.matches && drawer) fold(true); });
 let drawer = false;
 const tight = matchMedia('(max-width: 1240px)'); // no room for the trip and the chat beside the page: the chat takes the trip's place
 const folded = () => shut() || (narrow.matches ? !drawer : remember('panel') === 'off' || tight.matches && chatting());
@@ -2281,17 +2299,17 @@ function jobWords() {
   if (n > albums) return { busy: false, say: `${WAITS[asked()[0].step]} waiting${albums ? `, and ${count(albums, 'album')}` : ''}` };
   if (n) return { busy: !queue.held, say: queue.held ? `Queue stopped, ${n} waiting` : `${count(n, 'album')} waiting` };
   if (queue.tidying) return { busy: true, back: true, say: 'Tidying up in Lightroom' };
-  if (r?.state === 'done') return { busy: s?.state === 'working', back: true, say: `✓ Films ready${s?.state === 'working' ? `, spare photos ${s.done} of ${s.total}` : ''}` };
-  return r && r.state !== 'off' ? { busy: r.state === 'waiting', back: true, say: `Ready for films: ${r.done} of ${r.total} photos${{ paused: ', paused', stopped: ', stopped' }[r.state] ?? ''}` } : { busy: false, say: 'Nothing is running' };
+  if (r?.state === 'done') return { busy: s?.state === 'working', back: true, none: s?.state !== 'working', say: `✓ Films ready${s?.state === 'working' ? `, spare photos ${s.done} of ${s.total}` : ''}` };
+  return r && r.state !== 'off' ? { busy: r.state === 'waiting', back: true, say: `Ready for films: ${r.done} of ${r.total} photos${{ paused: ', paused', stopped: ', stopped' }[r.state] ?? ''}` } : { busy: false, none: true, say: 'Nothing is running' };
 }
 /** The top of the page: the album's steps, and a way back to the panel when it is hidden. */
 function header(page) {
   const p = ALBUM[page] && album_(), on = p && standing(p), closed = shut(), hidden = page !== 'trips' && folded(), now = hidden && (!closed || busy_() || copying() || making_() || waiting().length || asked().length) && jobWords();
-  $('nav').replaceChildren(...[hidden && !closed && h('button', { id: 'unfold', className: 'small', onclick: () => fold(false) }, 'Show trip'), p && h('h1', {}, p.title), p && renameButton(p),
+  $('nav').replaceChildren(...[hidden && !closed && h('button', { id: 'unfold', className: 'small', onclick: () => fold(false) }, 'Show trip'), p && h('h1', { className: 'title', title: p.title }, p.title), p && renameButton(p),
     p && h('ol', { className: 'albumsteps', 'aria-label': 'Steps of this album' }, STEPS.map((x, i) => { const done = x.done(p.album), words = [h('span', { 'aria-hidden': 'true' }, done ? '✓' : i + 1), x.t], cls = done ? 'done' : on.at === x.id && ['work', 'queued'].includes(on.kind) ? 'work' : '';
       return h('li', {}, x.auto ? h('div', { className: cls, title: 'This happens by itself.' }, words) : h('a', { href: x.to(p), className: cls, 'aria-current': ALBUM[page] === x.id ? 'step' : null }, words)); })),
     hidden && !closed && !chatting() && chatButton(),
-    now && h('button', { id: 'jobsay', className: `plain small ${now.busy ? 'machine' : ''} ${now.back ? 'back' : ''}`, 'aria-haspopup': 'dialog', title: 'All jobs', onclick: openJobs }, now.say)].filter(Boolean));
+    now && h('button', { id: 'jobsay', className: `plain small ${now.busy ? 'machine' : ''} ${now.back ? 'back' : ''} ${now.none ? 'quietly' : ''}`, 'aria-haspopup': 'dialog', title: 'All jobs', onclick: openJobs }, now.say)].filter(Boolean));
   const bar = document.querySelector('.albumsteps'), here = bar?.querySelector('[aria-current]'); if (here) bar.scrollLeft = here.offsetLeft + here.offsetWidth - bar.offsetLeft - bar.clientWidth + 20;
   $('top').hidden = !$('nav').children.length && $('fresh').hidden;
   main.style.setProperty('--top', `${$('top').offsetHeight}px`);
@@ -2307,7 +2325,7 @@ const chatButton = () => h('button', { className: `asks ${unread ? 'unread' : ''
 function openChat(on) {
   const at = document.querySelector('.tools') ? filmAt() : null;
   remember('chat', on ? 'on' : 'off'); if (on) { unread = false; if (narrow.matches) drawer = false; }
-  frameUp(); fit(); goToFilm(at); (on ? $('say') : [...document.querySelectorAll('.asks')].at(-1))?.focus({ preventScroll: true });
+  frameUp(); fit(); goToFilm(at); ((on ? !touch && $('say') : [...document.querySelectorAll('.asks')].at(-1)) || null)?.focus({ preventScroll: true });
 }
 tight.addEventListener('change', () => { if (S) { frameUp(); fit(); } });
 /** Opens or closes the chat to match, and builds it once for each trip. */
