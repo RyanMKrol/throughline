@@ -50,6 +50,8 @@ The pages only answer on your own Mac. If you use [Tailscale](https://tailscale.
 
 There is no password, and anyone who can open that address can do everything you can, including moving a trip's photos to the Bin. Use `serve` and never `funnel`, which would put your photos on the open internet. The Mac has to be awake. Buttons that open a folder or ask you to choose one do that on the Mac's screen.
 
+On a phone the same pages rearrange themselves to fit, upright or sideways. The button with three lines at the top left opens the side panel, and a tap beside the panel closes it. The numbers at the top are the album's steps. To move a crop or change the order of photos, hold a photo for a moment and then drag it, so that you can still scroll with your finger on a photo. In a large view, swipe to the next photo or film.
+
 ## Where everything is
 
 The tool works out of one folder, `Throughline` in Pictures. Each trip has a folder in it:
