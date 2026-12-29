@@ -172,7 +172,7 @@ export class AskedQueue {
     // A theme or direction added in its last moments.
     if (job.state === 'done' && job.trip !== null && (job.step === 'gather' && ungathered(this.db, job.trip).length || job.step === 'steer' && unasked(this.db, job.trip).length) && !this.list().some((q) => q.step === job.step && q.trip === job.trip))
       this.db.prepare('INSERT INTO asked (step, run_id, name) VALUES (?,?,?)').run(job.step, job.trip, job.name);
-    // Its originals are in the Bin, so there is nothing to read again.
-    if (job.step === 'finish' && job.trip != null && stagesDone(getRun(this.db, String(job.trip))).finish) this.db.prepare("DELETE FROM asked WHERE run_id = ? AND step = 'prepare'").run(job.trip);
+    // Its originals are in the Bin and it is done, so nothing that waited for it is of use.
+    if (job.step === 'finish' && job.trip != null && stagesDone(getRun(this.db, String(job.trip))).finish) this.db.prepare('DELETE FROM asked WHERE run_id = ?').run(job.trip);
   }
 }

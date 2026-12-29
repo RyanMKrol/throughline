@@ -69,6 +69,12 @@ export async function prepare(db: Db, log: Log, folder: string, name: string): P
   }, (n) => progress(n, found.photos.length)));
   if (failed.length > found.photos.length * config.prepare.maxUnreadable) throw new Error(`${failed.length} of ${found.photos.length} photos could not be read. The first: ${failed[0].file}: ${failed[0].error}`);
 
+  // The same number of files can still be other ones. Only photos that were in no other trip count, because those would be lost.
+  if (had?.finish) {
+    const there = new Set(ids), gone = (db.prepare('SELECT s.photo_id id FROM run_shot x JOIN shot_photo s ON s.shot_id = x.shot_id WHERE x.run_id = ? AND x.shot_id NOT IN (SELECT shot_id FROM run_shot WHERE run_id <> ?)').all(before!.id, before!.id) as { id: string }[]).filter((p) => !there.has(p.id)).length;
+    if (gone) throw new Refused(`${gone} of this trip's photos ${gone === 1 ? "isn't" : "aren't"} in that folder, or ${gone === 1 ? 'was' : 'were'} exported again. Nothing was changed. Put the originals back from the Bin, or clear the trip and use its backup with a new one.`);
+  }
+
   const photos = [...new Set(ids.filter((x) => x !== null))].map((id) => db.prepare('SELECT id, name, taken, lat, lon, facts FROM photo WHERE id = ?').get(id) as { id: string; name: string; taken: number | null; lat: number | null; lon: number | null; facts: string });
   photos.sort((a, b) => (a.taken ?? Infinity) - (b.taken ?? Infinity) || a.name.localeCompare(b.name));
   const groups = await log.stage('group near-identical photos', (progress) => groupPhotos(photos.map((p) => ({ id: p.id, taken: p.taken, path: previewPath(p.id) })), undefined, progress));

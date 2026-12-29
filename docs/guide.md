@@ -214,6 +214,10 @@ If you save edits in one of those `.xmp` files yourself, a new copy never replac
 
 **Clean up?** This is at the bottom of the page, and there's no rush. Once your albums are in Lightroom, it moves the trip's originals to the Bin, where you can still put them back. It needs you to have them somewhere else, such as Photos. "See what goes" shows the list first, and nothing moves until you tick that they are safe and press the button below it. It checks that every finalized album was copied, saves a [backup](#backups), and leaves any file it didn't read.
 
+**After that the trip is closed.** It has one page left, "All boxed up", and every old link to it leads there. You see its albums and can still copy the text of each post, but the steps, the chat and everything else that could change it are gone. The tool refuses changes from an old tab or Terminal as well. New trips go on learning from what you liked.
+
+"Need it back?" at the bottom of that page has the ways back. Put all the originals back in their folder and "Open it again" appears there: the trip then carries on where you left it. It never opens by itself. You can also save another backup, or clear the trip. Clear it first if you exported the photos again, because those are other files: a new trip with them then offers the backup.
+
 Your marks, themes, notes and film previews stay, with a 1620 pixel picture of every photo, so new trips go on learning from this one.
 
 ## Ask Claude
