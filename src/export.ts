@@ -27,8 +27,8 @@ export const safe = (s: string) => s.normalize('NFC').replace(/[/\\:*?"<>|\x00-\
 
 interface Item { shot: number; photo: string; name: string; ratio: number; at: number; light: Light | null; files: { path: string; fingerprint: string; bytes: number; to: string }[] }
 export interface AlbumPlan { id: number; title: string; film: string; shape: Shape; crops: string; lights: string; final: boolean; dir: string; items: Item[]; detail: Detail; problems: string[]; bytes: number; moveTo?: string } // moveTo is where its folder goes with the next copy, once you gave the album another title
-/** What a copy holds. Raise it when a new kind of file joins, so that albums copied before are offered again. 2 brought the film and crop beside each raw photo, 3 the brightness of the previews, 4 a mark in each CR3. */
-const MADE = 4;
+/** What a copy holds. Raise it when a new kind of file joins, so that albums copied before are offered again. 2 brought the film and crop beside each raw photo, 3 the brightness of the previews, 4 a mark in each CR3, 5 the lens fixes. */
+const MADE = 5;
 /**
  * Lightroom knows a photo by its bytes. It skips one it already has, also when that is in another album or has other settings beside it,
  * so a photo in two albums had the film of the first in both. A CR3 is a row of boxes, and an empty one at the end is allowed and ignored,
@@ -103,7 +103,7 @@ async function edits(p: AlbumPlan, looks: Look[]): Promise<{ files: { file: stri
     if (!takes(f)) continue; const ext = extname(f.path).toLowerCase();
     const c = crop(i.ratio, p.shape, i.at), box = c && onSensor(c, lies((await fingerprint(f.path)).head, ext)), xmp = sidecar(profile, box, i.light);
     set.set(i.shot, { film: !!profile, light: !!i.light, crop: !c || !!box });
-    if (xmp) files.push({ file: `${f.to.slice(0, -ext.length)}.xmp`, hash: hashOf(xmp), xmp });
+    files.push({ file: `${f.to.slice(0, -ext.length)}.xmp`, hash: hashOf(xmp), xmp });
   }
   return { files, set };
 }
@@ -184,9 +184,10 @@ export function recipe(p: AlbumPlan, set: Ready = new Map()): string {
   const left = (what: 'film' | 'crop' | 'light') => p.items.flatMap((i, n) => ((what === 'film' ? p.film : what === 'light' || crop(i.ratio, p.shape)) && !set.get(i.shot)?.[what] ? [String(n + 1).padStart(2, '0')] : []));
   const films = left('film'), crops = left('crop'), dark = left('light'), all = (l: string[]) => l.length === p.items.length, aspect = p.shape && SHAPES[p.shape].name.replace(':', ' x ');
   const steps = [
-    `In Lightroom on your computer, make an album and click it. Choose File > Add Photos, pick this folder, and press Review for Import and then Add Photos. It then syncs to your iPad.${set.size ? ' The .xmp files are the film, brightness and crop, so keep them beside the photos.' : ''}`,
+    `In Lightroom on your computer, make an album and click it. Choose File > Add Photos, pick this folder, and press Review for Import and then Add Photos. It then syncs to your iPad.${set.size ? ' The .xmp files are the film, brightness, crop and lens fixes, so keep them beside the photos.' : ''}`,
     ...(!p.film || all(films) ? ['Apply the film to the first photo. Copy its settings to all the others, so they look like one roll.'] : films.length ? [`The film is already on, except on ${films.join(', ')}. Put it on those by hand.`] : ['The film is already on.']),
     ...(dark.length < p.items.length ? [`The brightness is what Lightroom's own Auto made of each photo, as in the previews you chose the film from.${dark.length ? ` It isn't on ${dark.join(', ')}: press Auto there.` : ''}`] : []),
+    ...(set.size ? ['Both lens fixes under Optics are already on: Remove Chromatic Aberration and Enable Lens Corrections.'] : []),
     'Make the small fixes below, so the photos match. The film doesn\'t move these sliders.',
     'If the film looks too strong, lower its Amount. Use the same Amount on every photo.',
     'Look at all of them together in the grid. If one stands out, fix that one, not the film.',

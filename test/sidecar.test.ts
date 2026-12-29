@@ -31,13 +31,15 @@ test('a crop is counted on the picture as it lies on the sensor', async () => {
   assert.equal(onSensor(seen, 5), null); assert.equal(onSensor(seen, undefined), null); assert.equal(lies(Buffer.from('nothing'), '.cr3'), undefined); assert.equal(lies(cr3(Buffer.from([0xff, 0xd8]), 6, ''), '.CR3'), 6);
 });
 
-test('a sidecar holds the film, the crop, both or nothing', () => {
+test('a sidecar holds the film, the crop or both, and always the lens fixes', () => {
   const box = { l: 0, t: 0.25, r: 1, b: 0.75 }, both = sidecar(film, box);
   assert.match(both, /crs:HasCrop="True" crs:CropLeft="0\.000000" crs:CropTop="0\.250000" crs:CropRight="1\.000000" crs:CropBottom="0\.750000"/);
   assert.match(both, /<crs:Look><rdf:Description crs:Name="Film A &amp; Co" crs:Amount="1" crs:UUID="A1" crs:Cluster="RNI" crs:SupportsAmount="True">/);
   // A table that can't be read keeps the file's own name, and the text goes over as it was.
   assert.match(both, /crs:Shadows2012="\+30"/); assert.match(both, /crs:RGBTable="AB12"\n crs:Table_AB12="x&lt;y"/); assert.match(both, /<crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 0<\/rdf:li>/);
-  assert.ok(!/PresetType/.test(both)); assert.ok(!/HasCrop/.test(sidecar(film, null))); assert.ok(!/crs:Look/.test(sidecar(null, box))); assert.equal(sidecar(null, null), '');
+  assert.ok(!/PresetType/.test(both)); assert.ok(!/HasCrop/.test(sidecar(film, null))); assert.ok(!/crs:Look/.test(sidecar(null, box)));
+  // Without these Lightroom leaves both off, and the corners come out darker than in the previews.
+  for (const x of [both, sidecar(null, null)]) assert.match(x, /crs:AlreadyApplied="False" crs:AutoLateralCA="1" crs:LensProfileEnable="1" crs:LensProfileSetup="LensDefaults"/);
   // The brightness of the previews, written the way Lightroom writes it. Nothing else of Auto goes along.
   const light = sidecar(film, null, { Exposure2012: 0.349999, Highlights2012: -40, Shadows2012: 25, Whites2012: 0, Blacks2012: -3, Vibrance: 9 });
   assert.match(light, /crs:Exposure2012="\+0\.35" crs:Highlights2012="-40" crs:Shadows2012="\+25" crs:Whites2012="0" crs:Blacks2012="-3">/); assert.ok(!/Vibrance/.test(light)); assert.ok(!/Exposure2012/.test(both)); assert.match(sidecar(null, null, { Exposure2012: -0.001 }), /Exposure2012="0\.00"/);
