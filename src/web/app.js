@@ -475,7 +475,7 @@ const theBox = () => h('div', { className: 'box' }, h('div', { className: 'tag' 
 let unpacking = false; // whether the part about getting the trip back is open
 async function lookAgain() { const was = S?.returned; if (document.hidden || !shut() || where().page !== 'boxed') return; await load(); if (S.returned !== was || !shut()) draw(); }
 document.addEventListener('visibilitychange', lookAgain); // the originals may have been put back meanwhile
-/** The only page of a trip whose originals went to the Bin. It is done, so there are no steps, no chat and nothing to change. What is left is the text of each post, which you may still need, and the way back. */
+/** The only page of a trip whose originals went to the Bin. It is done, so there are no steps, no chat and nothing to change. What is left is each album as its post, with the text to read and copy, and the way back. */
 function boxedPage() {
   const d = S.done.finish, said = S.review.result?.order ?? [], at = (p) => (said.includes(p.id) ? said.indexOf(p.id) : said.length), list = albumsNow().filter((p) => p.album.shots.length).sort((a, b) => b.album.final - a.album.final || at(a) - at(b)), copies = list.some((p) => p.album.copy && p.album.copy.state !== 'none');
   // Without its originals there is nothing to open, so there is no button either.
@@ -483,9 +483,10 @@ function boxedPage() {
   show(h('section', { className: 'wrapped' }, h('div', {}, h('h1', {}, 'All boxed up'),
     h('p', { className: 'lead' }, `${S.trip.name} is done. ${d.files ? `${count(d.files, 'original')} went` : 'Its originals went'} to the Bin on ${new Date(d.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' })}. What you liked is remembered for your next trip.`),
     h('a', { className: 'btn main', href: '#trips' }, 'On to the next one')), h('div', { className: 'boxed', 'aria-hidden': 'true' }, theBox())),
-  list.length > 0 && h('ul', { className: 'keepsakes', 'aria-label': 'The albums' }, list.map((p) => { const a = p.album, text = captions.by[p.id]?.text;
-    return h('li', { style: `--ground: ${groundOfTheme(p)}` }, shaped(h('div', { className: 'keepsake' }, picOf(p, a.shots[0], 900)), p, a.shots[0]), h('h2', {}, p.title), h('p', { className: 'small quiet' }, [count(a.shots.length, 'photo'), a.film].filter(Boolean).join(' · ')),
-      text && h('button', { className: 'small', 'aria-label': `Copy the text for ${p.title}`, onclick: () => copyWords(text.trim(), 'Copied. Paste it into Instagram.') }, 'Copy text')); })),
+  list.length > 0 && h('ul', { className: 'keepsakes', 'aria-label': 'The albums' }, list.map((p) => { const a = p.album, text = captions.by[p.id]?.text?.trim();
+    return h('li', { className: 'keepsake' }, post45(p, a.shots, { key: 'post', draw: (s) => picOf(p, s, 900, info(s).name), open: (i) => view(a.shots, i, null, p.id) }),
+      h('div', { className: 'under' }, h('div', {}, h('h2', {}, p.title), h('p', { className: 'small quiet' }, [count(a.shots.length, 'photo'), a.film].filter(Boolean).join(' · '))),
+        text && [h('p', { className: 'words' }, text), h('button', { 'aria-label': `Copy the text for ${p.title}`, onclick: () => copyWords(text, 'Copied. Paste it into Instagram.') }, 'Copy text')])); })),
   h('details', { className: 'unpack', open: unpacking || opening, ontoggle: (e) => { unpacking = e.target.open; } }, h('summary', {}, 'Need it back?'), h('ul', {},
     row('Open it again', S.returned ? ['The originals are back in ', folderWords(S.trip.folder), '. The trip stays closed until you open it, and then carries on where you left it.'] : ['Put the originals back in ', folderWords(S.trip.folder), ', then come back here. A button shows up that carries on where you left it.'], opening && runner('prepare', 'Open it again', { look: '' })),
     row('The backup', S.backup ? ['One text file with everything you decided, in ', folderWords(S.backup), '.'] : 'One text file with everything you decided, by photo name.', S.backup && S.canOpen && h('button', { onclick: () => post('open', { backups: true }) }, 'Show in Finder'), h('button', { onclick: async (e) => { e.target.disabled = true; const r = await post('backup', {}); if (!r) return void (e.target.disabled = false); await load(); draw(); toast(r.fresh ? 'Saved, and tried out: it brings everything back.' : 'Nothing changed since your last backup.'); } }, 'Save a backup')),
