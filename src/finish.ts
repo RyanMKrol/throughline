@@ -82,13 +82,13 @@ export async function planFinish(db: Db, run: Run): Promise<Plan & { files: File
 export async function finishTrip(db: Db, log: Log, runId: number, albumsToo: boolean): Promise<void> {
   const run = getRun(db, String(runId)), p = await log.stage('check', () => planFinish(db, run));
   if (p.problem) throw new Refused(p.problem);
-  await backupStage(db, log, run); // nothing moves without one
   // Look inside every file once more: only what was read, and has a picture here, may go. A post can still be drafted afterwards, so its lens is kept.
   const keepLens = async (f: File, head: Buffer) => { if (db.prepare('SELECT 1 FROM photo p JOIN photo_file f ON f.photo_id = p.id WHERE f.fingerprint = ? AND COALESCE(p.lens, \'\') = \'\'').get(f.fingerprint)) db.prepare('UPDATE photo SET lens = ? WHERE id = (SELECT photo_id FROM photo_file WHERE fingerprint = ?)').run(await lensOf(f.path, head), f.fingerprint); };
   const sure: File[] = [];
   await log.stage('check every original', async (progress) => {
     for (const [i, f] of p.files.entries()) { const { id, head } = await fingerprint(f.path); if (id === f.fingerprint) { sure.push(f); await keepLens(f, head); } else { p.others.push(f.path); log.event('left', { file: f.path, why: 'changed since it was read' }); } progress(i + 1, p.files.length); }
   });
+  await backupStage(db, log, run); // nothing moves without one. It comes after the lenses, so that it has those too
   if (sure.length) await log.stage('move to the Bin', async (progress) => {
     if (wholeFolder(run.folder, p.others)) { log.event('binning', { folder: run.folder, files: sure.length }); await bin.move([run.folder]); }
     else for (let i = 0; i < sure.length; i += 50) { const some = sure.slice(i, i + 50).map((f) => f.path); log.event('binning', { files: some }); await bin.move(some); progress(i + some.length, sure.length); }
