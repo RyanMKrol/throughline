@@ -34,9 +34,10 @@ test('update: films make way for it, but not twice in a row, and nothing else is
 test('start at login: on writes one file with a clean path, off removes it', async () => {
   const mac = join(home, 'mac & me'), file = join(mac, 'Library/LaunchAgents/com.photo-album-picker.plist');
   assert.equal(startsAtLogin(mac), false);
-  await setStartAtLogin(true, mac, { PATH: '/x/node_modules/.bin:/opt/bin:/usr/bin:/opt/bin', ALBUMS_HOME: '/a & b', ANTHROPIC_API_KEY: 'secret' });
+  await setStartAtLogin(true, mac, { PATH: '/x/node_modules/.bin:/opt/bin:/usr/bin:/opt/bin', ALBUMS_HOME: '/a & b', ALBUMS_ADDRESS: 'https://mac.example.ts.net', ANTHROPIC_API_KEY: 'secret' });
   assert.equal(startsAtLogin(mac), true);
   const text = readFileSync(file, 'utf8');
   assert.match(text, /<string>\/opt\/bin:\/usr\/bin<\/string>/); assert.ok(text.includes('/a &amp; b')); assert.ok(!text.includes('secret'));
+  assert.ok(text.includes('<key>ALBUMS_ADDRESS</key><string>https://mac.example.ts.net</string>')); assert.match(text, /<key>KeepAlive<\/key><true\/>/);
   await setStartAtLogin(false, mac); assert.equal(startsAtLogin(mac), false); await setStartAtLogin(false, mac);
 });
