@@ -98,13 +98,13 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
   const server = createServer(async (req, res) => {
     const send = (code: number, body: unknown) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(body)); };
     try {
-      const own = (server.address() as { port: number }).port, hosts = [`127.0.0.1:${own}`, `localhost:${own}`];
+      const own = (server.address() as { port: number }).port, at = [`http://127.0.0.1:${own}`, `http://localhost:${own}`, ...(config.address ? [new URL(config.address).origin] : [])];
       // A website you visit could point its own name at this Mac. Checking the name it asked for stops that.
-      if (!hosts.includes(req.headers.host ?? '')) return send(403, { error: 'This page only works from this Mac.' });
+      if (!at.some((a) => new URL(a).host === req.headers.host)) return send(403, { error: 'This page only works from this Mac, or the address set in ALBUMS_ADDRESS.' });
       res.setHeader('content-security-policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'");
       res.setHeader('x-content-type-options', 'nosniff');
       res.setHeader('cross-origin-resource-policy', 'same-origin');
-      const url = new URL(req.url ?? '/', `http://${hosts[0]}`);
+      const url = new URL(req.url ?? '/', at[0]);
       if (req.method === 'GET') {
         const page = FILES[url.pathname];
         if (page) { res.writeHead(200, { 'content-type': page[1], 'cache-control': 'no-cache' }); return void res.end(readFileSync(new URL(`./web/${page[0]}`, import.meta.url))); }
@@ -128,7 +128,7 @@ export function serve(db: Db, log: Log, port: number = config.port, jobs = new J
       }
       if (req.method !== 'POST' || !url.pathname.startsWith('/api/')) return send(405, { error: 'Not allowed' });
       const origin = req.headers.origin;
-      if ((origin && !hosts.some((h) => origin === `http://${h}`)) || !req.headers['content-type']?.startsWith('application/json')) return send(403, { error: 'Not allowed' });
+      if ((origin && !at.includes(origin)) || !req.headers['content-type']?.startsWith('application/json')) return send(403, { error: 'Not allowed' });
       seen.change = Date.now();
       const b = await readJson(req), what = url.pathname.slice(5);
       if (what === 'login') { if (process.platform !== 'darwin') throw new Refused('This only works on a Mac.'); await setStartAtLogin(b.on === true); log.event('change', { what, on: b.on === true }); return send(200, { atLogin: startsAtLogin() }); }

@@ -39,7 +39,16 @@ Hide the panel to give the photos the full width.
 
 One press starts a step. The button says what it does, and beside it is what it uses of your Claude plan or how long Lightroom needs. Each step shows how far it is, and can be stopped and carried on. Only resetting and finishing show you a list first and ask, because they move things to the Bin.
 
-To have it running whenever you're logged in, tick "Start this tool when I log in to my Mac" at the bottom of the first page.
+To have it running whenever you're logged in, tick "Start this tool when I log in to my Mac" at the bottom of the first page. From your next login macOS starts it, and starts it again if it ever stops. If your Mac restarts, it is back once you have logged in. To stop a copy macOS started, run `launchctl bootout gui/$(id -u)/com.photo-album-picker`.
+
+### From your phone or another computer
+
+The pages only answer on your own Mac. If you use [Tailscale](https://tailscale.com), you can open them from your other devices too, wherever you are:
+
+1. Run `tailscale serve --bg --https=4850 http://127.0.0.1:4850` on the Mac. It prints the address, which only devices on your Tailscale network can open.
+2. Start the tool with that address in `ALBUMS_ADDRESS`, such as `ALBUMS_ADDRESS=https://your-mac.your-network.ts.net:4850`. Then untick and tick the login box, so it is remembered.
+
+There is no password, and anyone who can open that address can do everything you can, including moving a trip's photos to the Bin. Use `serve` and never `funnel`, which would put your photos on the open internet. The Mac has to be awake. Buttons that open a folder or ask you to choose one do that on the Mac's screen.
 
 ## Where everything is
 

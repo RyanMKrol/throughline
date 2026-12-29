@@ -16,13 +16,13 @@ export const startsAtLogin = (home = homedir()) => existsSync(file(home));
 
 /**
  * Turns that on or off with a file macOS reads at login. The copy that is running now is left alone either way.
- * It is told where node and claude are, because macOS starts it without your Terminal's settings.
+ * A copy macOS started is started again if it stops. It is told where node and claude are, because macOS starts it without your Terminal's settings.
  */
 export async function setStartAtLogin(on: boolean, home = homedir(), env = process.env): Promise<void> {
   if (!on) return rm(file(home), { force: true });
   // npm adds folders of its own to the path while it runs something. They don't belong in here.
   const path = [...new Set((env.PATH ?? '').split(delimiter).filter((p) => p && !p.includes('node_modules') && !p.includes('node-gyp-bin')))].join(delimiter);
-  const vars = Object.entries({ PATH: path, ALBUMS_HOME: env.ALBUMS_HOME, ALBUMS_PORT: env.ALBUMS_PORT }).filter(([, v]) => v), log = join(paths.logs(), 'serve-background.log');
+  const vars = Object.entries({ PATH: path, ALBUMS_HOME: env.ALBUMS_HOME, ALBUMS_PORT: env.ALBUMS_PORT, ALBUMS_ADDRESS: env.ALBUMS_ADDRESS }).filter(([, v]) => v), log = join(paths.logs(), 'serve-background.log');
   await writeAtomic(file(home), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -31,6 +31,8 @@ export async function setStartAtLogin(on: boolean, home = homedir(), env = proce
   <key>WorkingDirectory</key><string>${xml(ROOT)}</string>
   <key>EnvironmentVariables</key><dict>${vars.map(([k, v]) => `<key>${k}</key><string>${xml(v!)}</string>`).join('')}</dict>
   <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
   <key>ProcessType</key><string>Interactive</string>
   <key>StandardOutPath</key><string>${xml(log)}</string>
   <key>StandardErrorPath</key><string>${xml(log)}</string>

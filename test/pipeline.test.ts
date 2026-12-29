@@ -6,6 +6,7 @@ import { request } from 'node:http';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { promisify } from 'node:util';
+const { config } = await import('../src/config.ts');
 const { Claude, PlanLimit } = await import('../src/claude.ts');
 const { getRun, openDb, runShots } = await import('../src/db.ts');
 const { copies, exportAlbum, planExport } = await import('../src/export.ts');
@@ -211,6 +212,13 @@ test('the pages answer only to this Mac and their own requests', async () => {
   assert.equal((await get(`/photo/${shot}/360`)).type, 'image/jpeg'); assert.equal((await get(`/photo/${shot}/99999`)).code, 404);
   assert.equal((await mark({ 'content-type': 'text/plain' })).code, 403); assert.equal((await mark({ 'content-type': 'application/json', origin: 'http://evil.example' })).code, 403);
   assert.equal((await mark({ 'content-type': 'application/json', origin: `http://localhost:${port}` })).code, 200); assert.equal(runShots(db, run)[0].mark, 'no');
+  // One more address can be let in, and only that one, exactly as it was given.
+  const away = { host: 'mac.example.ts.net:4850' }, json = { 'content-type': 'application/json' }; assert.equal((await get('/', { headers: away })).code, 403);
+  Object.assign(config, { address: 'https://mac.example.ts.net:4850/' }); after(() => { Object.assign(config, { address: '' }); });
+  assert.equal((await get('/', { headers: away })).code, 200); assert.equal((await get('/')).code, 200);
+  for (const host of ['mac.example.ts.net', 'mac.example.ts.net:4851', 'other.example.ts.net:4850', 'evil.example']) assert.equal((await get('/', { headers: { host } })).code, 403, host);
+  assert.equal((await mark({ ...json, ...away, origin: 'https://mac.example.ts.net:4850' })).code, 200);
+  for (const origin of ['http://mac.example.ts.net:4850', 'https://evil.example', 'null']) assert.equal((await mark({ ...json, ...away, origin })).code, 403, origin);
 });
 
 test('the originals were never touched', () => { for (const [f, t] of before) if (existsSync(join(folder, f as string))) assert.equal(statSync(join(folder, f as string)).mtimeMs, t); });

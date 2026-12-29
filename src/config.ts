@@ -18,6 +18,8 @@ export const config = {
   folder,
   oldAlbums: before.albums, // copied albums that are still here stay in use
   port: Number(process.env.ALBUMS_PORT ?? 4850),
+  /** One more address the pages answer at, such as a private one from Tailscale. It has to pass requests on to the port above. */
+  address: process.env.ALBUMS_ADDRESS ?? '',
   updateGapMs: 600_000, // while Lightroom works, an update restarts the pages this long after the last start at the earliest
   claudeBin: process.env.ALBUMS_CLAUDE_BIN ?? 'claude',
 
