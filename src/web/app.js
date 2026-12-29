@@ -137,13 +137,15 @@ function toast(text, undo) {
 
 /** The address holds the page and the trip, such as #albums/3, so reloading and Back keep your place. */
 const where = () => { const [page, trip, id, from] = location.hash.slice(1).split('/'); return { page: PAGES[page] ? page : 'trips', trip, id: Number(id), from }; };
+let edits = 0; // what the page has changed so far. What was read before the last of it is out of date
 const link = (page, trip = S?.trip?.id) => (page === 'trips' ? '#trips' : `#${page}/${trip}`);
 async function load() {
   await saving;
   const { page, trip } = where();
   if (page === 'trips') { T = await (await fetch('/api/trips')).json(); job = T.job; filming = T.filming; queue = T.queue; copy = null; }
   else {
-    const r = await fetch(`/api/state${trip ? `?trip=${encodeURIComponent(trip)}` : ''}`), s = await r.json();
+    const seen = edits, r = await fetch(`/api/state${trip ? `?trip=${encodeURIComponent(trip)}` : ''}`), s = await r.json();
+    if (seen !== edits) return load(); // it would undo on the page what you did meanwhile, and refuse what you do next
     if (!r.ok || !s.trip) { location.replace('#trips'); return load(); }
     if (S?.trip?.id !== s.trip.id) { markAt = null; markMore = null; idea = ''; asking = null; openThemes.clear(); }
     S = s; job = s.job; filming = s.filming; queue = s.queue; copy = s.copy;
@@ -157,7 +159,7 @@ async function post(what, body) {
     data = await r.json();
   } catch { toast('The tool is not running. Start it again with: npm run albums -- serve'); return null; }
   if (!r.ok) { toast(data.error); if (r.status === 409) { await load(); draw(); } return null; }
-  return data;
+  edits++; return data;
 }
 
 // ---- running a step ----
@@ -1096,7 +1098,8 @@ function aim(p, d) {
 }
 
 /* Putting the album in order: in the tray on Narrow down, and in the strip of the last look. There a drag moves the photo itself, and never its crop. */
-let saves = 0;    // orders on their way to be saved. Until the last one is, the page is ahead of what comes back
+let saves = 0;    // orders on their way to be saved. Until the last one is, the page is ahead of what comes back, and isn't drawn again
+let owed = false; // it was asked to be, meanwhile
 const shotsIn = (list) => [...list.children].filter((x) => x.dataset.shot).map((x) => Number(x.dataset.shot));
 /** Changes the list and lets every photo slide from where it was. */
 function glideAlong(list, go) {
@@ -1114,7 +1117,7 @@ async function saveOrder(list) {
   if (where().page === 'review') return saveStrip(list, was, shots);
   saves++; const ok = await change({ do: 'order', album: a.id, shots }); saves--; if (!ok) a.shots = was;
   if (where().page !== 'narrow' || saves) return;
-  if (ok) narrowAgain(); else draw();
+  if (ok && !owed) narrowAgain(); else draw();
 }
 /** The same from the strip of the last look, where the page is drawn again once the last one is saved. The focus stays on the photo that moved. */
 async function saveStrip(list, was, shots) {
@@ -1122,23 +1125,23 @@ async function saveStrip(list, was, shots) {
   saves++; const ok = await dealt(p, () => change({ do: 'order', album: p.album.id, shots }), () => change({ do: 'undo' })); saves--; if (!ok) p.album.shots = was;
   if (where().page !== 'review' || saves) return; draw(); if (on) root.querySelector(`ol [data-shot="${on}"] .ph`)?.focus({ preventScroll: true });
 }
-let sorting = null; // the photo being dragged to another place. The page isn't drawn again under it
-/** Dragging a photo moves it, and the others make room. A finger holds it first, because a swipe scrolls. Near the top or the bottom the page scrolls along. Esc puts it back. */
+let sorting = null; // the photo being pressed or dragged to another place. The page isn't drawn again under it
+/** Dragging a photo moves it, and the others make room. Where it goes is decided by the middle of the photo you see moving, not by the pointer: held by its edge, it would have to go nearly a whole photo too far. A finger holds it first, because a swipe scrolls. Near the top or the bottom the page scrolls along. Esc puts it back. */
 function sortable(list) {
   let d = null, dragged = false;
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const lift = () => {
     const { x, li } = d, pic = li.querySelector('.ph'), r = pic.getBoundingClientRect(), w = Math.min(r.width, 260), k = w / r.width, copy = pic.cloneNode(true);
     copy.className = 'ph lifted'; copy.tabIndex = -1; copy.ariaHidden = 'true'; Object.assign(copy.style, { width: `${w}px`, height: `${r.height * k}px` }); (list.closest('dialog') ?? document.body).append(copy);
-    Object.assign(d, { copy, dx: (x - r.left) * k, dy: (d.y - r.top) * k, was: [...list.children], up: true }); dragged = true;
+    Object.assign(d, { copy, dx: (x - r.left) * k, dy: (d.y - r.top) * k, midX: w / 2, midY: r.height * k / 2, was: [...list.children], up: true }); dragged = true;
     list.setPointerCapture(d.id); li.classList.add('gap'); document.body.classList.add('sorting');
-    sorting = { stop: () => end(false), again: false }; follow_(); d.frame = requestAnimationFrame(edge);
+    follow_(); d.frame = requestAnimationFrame(edge);
   };
   const follow_ = () => { d.copy.style.transform = `translate(${d.x - d.dx}px, ${d.y - d.dy}px)`; };
-  /** The place under the pointer: first the row, then the photo in it. Worked out from the layout, because the photos themselves may still be sliding. */
+  /** The place nearest to the middle of the dragged photo: first the row, then the photo in it. Worked out from the layout, because the photos themselves may still be sliding. */
   const place = () => {
-    const o = list.getBoundingClientRect(), x = d.x - o.left + list.offsetLeft + list.scrollLeft, y = d.y - o.top + list.offsetTop, off = (v, from, size) => Math.max(from - v, v - from - size, 0), all = [...list.children].filter((x) => x.dataset.shot);
-    const row = Math.min(...all.map((c) => off(y, c.offsetTop, c.offsetHeight))), to = all.filter((c) => off(y, c.offsetTop, c.offsetHeight) === row).reduce((a, b) => (off(x, b.offsetLeft, b.offsetWidth) < off(x, a.offsetLeft, a.offsetWidth) ? b : a));
+    const o = list.getBoundingClientRect(), x = d.x - d.dx + d.midX - o.left + list.offsetLeft + list.scrollLeft, y = d.y - d.dy + d.midY - o.top + list.offsetTop, all = [...list.children].filter((c) => c.dataset.shot);
+    const up = (c) => Math.abs(y - c.offsetTop - c.offsetHeight / 2), side = (c) => Math.abs(x - c.offsetLeft - c.offsetWidth / 2) - (c === d.li ? 4 : 0), row = Math.min(...all.map(up)), to = all.filter((c) => up(c) < row + 2).reduce((a, b) => (side(b) < side(a) ? b : a)); // where it is wins a tie, so it never flickers
     if (to !== d.li) glideAlong(list, () => (all.indexOf(to) > all.indexOf(d.li) ? to.after(d.li) : to.before(d.li)));
   };
   let then = 0;
@@ -1150,8 +1153,9 @@ function sortable(list) {
     then = now; d.frame = requestAnimationFrame(edge);
   };
   const end = (keep) => {
-    const was = d; d = null; if (!was) return; clearTimeout(was.hold); if (!was.up) return;
-    cancelAnimationFrame(was.frame); then = 0; const again = sorting.again; sorting = null; setTimeout(() => { dragged = false; });
+    const was = d; d = null; if (!was) return; clearTimeout(was.hold); const again = sorting?.again; sorting = null;
+    if (!was.up) return void (again && setTimeout(draw)); // after the press has done what it does
+    cancelAnimationFrame(was.frame); then = 0; setTimeout(() => { dragged = false; });
     if (!keep) glideAlong(list, () => list.append(...was.was));
     was.li.classList.remove('gap'); document.body.classList.remove('sorting');
     const pic = was.li.querySelector('.ph'), a = was.copy.getBoundingClientRect(), b = pic.getBoundingClientRect(); was.copy.remove();
@@ -1160,17 +1164,18 @@ function sortable(list) {
     if (again) Promise.resolve(saved).then(() => ['narrow', 'review'].includes(where().page) && draw());
   };
   list.addEventListener('pointerdown', (e) => {
-    if (d) return; dragged = false; const li = e.target.closest('.ph')?.closest('li'); if (!li || e.button || !e.isPrimary || list.children.length < 2) return;
+    if (d || sorting) return; dragged = false; const li = e.target.closest('.ph')?.closest('li'); if (!li || e.button || !e.isPrimary || list.children.length < 2) return;
     d = { li, id: e.pointerId, x: e.clientX, y: e.clientY, fromX: e.clientX, fromY: e.clientY, touch: e.pointerType === 'touch' }; if (d.touch) d.hold = setTimeout(lift, 300);
+    sorting = { stop: () => end(false), again: false }; addEventListener('pointerup', (u) => { if (u.pointerId === d?.id) end(false); }, { once: true }); // let go beside the photo
   });
   list.addEventListener('pointermove', (e) => {
-    if (!d || e.pointerId !== d.id) return; if (!d.up && !d.touch && !e.buttons) return void (d = null); // let go outside the photo before it was a drag
+    if (!d || e.pointerId !== d.id) return; if (!d.up && !d.touch && !e.buttons) return end(false); // let go outside the photo before it was a drag
     d.x = e.clientX; d.y = e.clientY;
     if (!d.up) { if (Math.hypot(d.x - d.fromX, d.y - d.fromY) <= 6) return; if (d.touch) return end(false); d.x = d.fromX; d.y = d.fromY; lift(); d.x = e.clientX; d.y = e.clientY; }
     follow_(); place();
   });
-  list.addEventListener('pointerup', (e) => { if (e.pointerId === d?.id) end(true); });
-  for (const k of ['pointercancel', 'lostpointercapture']) list.addEventListener(k, (e) => { if (e.pointerId === d?.id) end(false); });
+  // Only Esc, or the browser taking a finger over to scroll, puts it back.
+  for (const [k, keep] of [['pointerup', true], ['lostpointercapture', true], ['pointercancel', false]]) list.addEventListener(k, (e) => { if (e.pointerId === d?.id) end(keep); });
   list.addEventListener('touchmove', (e) => { if (d?.up) e.preventDefault(); }, { passive: false });
   list.addEventListener('contextmenu', (e) => { if (d?.touch) e.preventDefault(); });
   list.addEventListener('dragstart', (e) => e.preventDefault());
@@ -2360,6 +2365,8 @@ function draw() {
   const at = where().page;
   if (!PAGES[at][1]) return location.replace(landing(at));
   if (sorting) { if (draw.at === location.hash) return void (sorting.again = true); sorting.stop(); }
+  if (saves && draw.at === location.hash) return void (owed = true); // the last order saved draws it
+  owed = false;
   // Redrawing must not lose your place: keep the scroll of the page and of each photo strip, and the focus.
   const y = scrollY, kept = new Map([...document.querySelectorAll('[data-keep]')].map((x) => [x.dataset.keep, x.scrollLeft])), buttons = 'button, input, select, textarea, a', on = document.activeElement, part = on?.closest('#side, #top, main, #bar'), focus = part ? [...part.querySelectorAll(buttons)].indexOf(on) : -1, caret = (on?.id === 'idea' || on?.dataset?.name) && [on.selectionStart, on.selectionEnd], box = () => (on.id === 'idea' ? $('idea') : document.querySelector(`[data-name="${on.dataset.name}"]`));
   const spot = draw.at === location.hash && document.querySelector('.filmwall') && pinned() ? filmAt() : null; // films made since may come in above the one you are at
