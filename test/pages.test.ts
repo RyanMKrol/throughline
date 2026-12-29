@@ -730,3 +730,33 @@ test('the last page takes you into Lightroom: every name and location to paste, 
     assert.deepEqual(wrong, []);
   } finally { Object.assign(finder, was); await browser.close(); server.closeAllConnections(); server.close(); }
 });
+
+test('a photo dragged to another place stays there: however it is held, whatever the page is doing, and in the strip as well as big', { skip: chromium ? false : 'Playwright is not installed' }, async (t) => {
+  const db = openDb(), log = new Log('test', true), folder = join(home, 'sticky'); mkdirSync(folder);
+  for (let i = 0; i < 6; i++) await photo(join(folder, `D${i}.jpg`), { seed: 2700 + i * 9, minute: i * 70 });
+  const run = await prepare(db, log, folder, 'A dragged trip'), shots = runShots(db, run).map((s) => s.id), id = Number(db.prepare("INSERT INTO proposal (run_id, title, axis, passed, rank, detail) VALUES (?, 'Dragged', 'colour', 1, 0, ?)").run(run, JSON.stringify({ strangerSaid: [], same: 'x', different: '', films: [], fixes: [], spares: [], scores: {} })).lastInsertRowid);
+  act(db, { do: 'pick', proposal: id }, rev(db)); for (const s of ['suggest', 'reveal', 'themes'] as const) finishStage(db, run, s);
+  const album = pickerState(db, run).proposals[0].album!.id, saved = () => pickerState(db, run).proposals[0].album!.shots; for (const shot of shots) act(db, { do: 'add', album, shot }, rev(db));
+  act(db, { do: 'shape', album, shape: 'portrait' }, rev(db)); act(db, { do: 'narrowed', album }, rev(db)); act(db, { do: 'film', album, film: 'Made-up' }, rev(db)); act(db, { do: 'final', album, on: true }, rev(db));
+  db.prepare("INSERT INTO review (run_id, seen, result) VALUES (?, '{}', ?)").run(run, JSON.stringify({ say: 'x', order: [id], albums: [{ album: id, say: 'It reads well.', ideas: [] }], notes: [] }));
+  class Never extends Jobs { start(what: any) { return this.current = { ...what, folder: null, state: 'done', stage: '', done: 0, total: 0, started: '', error: '', logs: '' }; } }
+  const server = await serve(db, log, 0, new Never(log)), browser = await chromium.launch(), page = await browser.newPage({ viewport: { width: 1530, height: 1210 } }); t.after(async () => { await page.unrouteAll({ behavior: 'ignoreErrors' }); await browser.close(); server.closeAllConnections(); server.close(); });
+  const wrong: string[] = []; page.on('pageerror', (e: Error) => wrong.push(e.message)); let late = 0, refused = 0; page.on('response', (r: any) => { if (r.status() === 409) refused++; });
+  await page.route(/api\/state/, async (r: any) => { try { const s = await r.fetch(); await new Promise((k) => setTimeout(k, late)); await r.fulfill({ response: s }); } catch { /* the page went away */ } });
+  await page.route(/app\.js/, async (r: any) => { const a = await r.fetch(); await r.fulfill({ response: a, body: `${await a.text()}\nwindow.load = load; window.draw = draw;` }); }); // to have the page read and drawn at the worst moment
+  await page.goto(`http://127.0.0.1:${(server.address() as AddressInfo).port}/#review/${run}/${id}`); await page.locator('.prints').waitFor(); await page.waitForTimeout(800);
+  const moved = (o: number[], from: number, to: number) => { const a = [...o]; a.splice(to, 0, ...a.splice(from, 1)); return a; };
+  for (const where of ['.prints', '#spread']) {
+    if (where === '#spread') { await page.locator('#seebig').click(); await page.locator('#spreadsize').fill('300'); }
+    const its = page.locator(`${where} li`), on = () => its.evaluateAll((x: any[]) => x.map((e) => Number(e.dataset.shot))) as Promise<number[]>, at = async (n: number) => (await its.nth(n).locator('.ph').boundingBox())!;
+    /** Drags one until its picture covers this much of another. `held` is where in the photo, from 0 to 1. */
+    const drag = async (from: number, to: number, covers: number, held: number, pressed = async () => {}) => { await page.waitForTimeout(250); const a = await at(from), b = await at(to), x = a.x + a.width * held, y = a.y + a.height * .6, short = Math.sign(b.x - a.x) * (1 - covers) * a.width; await page.mouse.move(x, y); await page.mouse.down(); await pressed(); await page.mouse.move(x + b.x - a.x - short, y + b.y - a.y, { steps: 6 }); await page.mouse.up(); };
+    const stays = async (want: number[], why: string) => { await page.waitForTimeout(400 + late * 2); assert.deepEqual(await on(), want, `${where}: ${why}`); assert.deepEqual(saved(), want, `${where}: ${why}, saved`); };
+    for (const held of [.1, .9]) for (const [from, to] of [[1, 2], [2, 1], [0, 4]] as const) { const was = await on(); await drag(from, to, .65, held); await stays(moved(was, from, to), `held at ${held}, from ${from} to ${to}`); }
+    { const was = await on(); await drag(1, 2, .3, .5); await stays(was, 'a small move changes nothing'); }
+    { const was = await on(); await drag(0, 3, 1, .5, () => page.evaluate('draw()')); await stays(moved(was, 0, 3), 'the page wanted to be drawn while it was pressed'); }
+    { const was = await on(); late = 700; await page.evaluate('void load().then(draw)'); await page.waitForTimeout(100); await drag(0, 2, 1, .5); await stays(moved(was, 0, 2), 'what was read before it came in after it'); late = 0; await drag(4, 1, 1, .5); await stays(moved(moved(was, 0, 2), 4, 1), 'and the next one is not refused'); }
+    assert.equal(await page.locator('#big').isVisible(), false); await its.first().locator('.ph').click(); await page.locator('#big').waitFor(); await page.keyboard.press('Escape'); // a press still opens it
+  }
+  assert.equal(refused, 0); assert.equal(wrong.join('\n'), '');
+});
