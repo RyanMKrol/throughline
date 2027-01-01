@@ -65,10 +65,6 @@ export const config = {
     longest: 2_000, // characters in one question
     timeoutMs: 180_000, // nobody waits longer than this for a reply
   },
-  post: {
-    photos: 30, // photos of an album Claude sees when it writes about it
-    timeoutMs: 180_000,
-  },
   taste: {
     markTarget: 126,
     likelyYes: 70, // trial: 80 and up was right 19 times in 20

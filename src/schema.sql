@@ -178,7 +178,7 @@ CREATE TABLE IF NOT EXISTS film_tip (
   proposal_id INTEGER PRIMARY KEY REFERENCES proposal(id) ON DELETE CASCADE,
   photos TEXT NOT NULL, picks TEXT NOT NULL DEFAULT '[]', shown TEXT NOT NULL DEFAULT ''
 );
--- The post drafted for an album. text is yours to change. openings are the first lines Claude wrote (JSON), at the one in use, and shots the photos they are about.
+-- The post drafted for an album. text is yours to change. openings, at and shots are left from when Claude wrote the first lines: openings tells those apart from your own words, once.
 -- stats are the lines about film, lens, place and date as they were put in (JSON), so that those you didn't touch can follow the album.
 CREATE TABLE IF NOT EXISTS post (
   proposal_id INTEGER PRIMARY KEY REFERENCES proposal(id) ON DELETE CASCADE,
