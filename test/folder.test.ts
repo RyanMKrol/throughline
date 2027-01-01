@@ -63,3 +63,11 @@ test('folder: the page makes a trip folder, and naming an outing still works bes
   assert.equal((await post('place', { trip, edit: { do: 'name', start: start_shot, name: 'By the water' } })).status, 200);
   assert.deepEqual(db.prepare('SELECT name FROM outing WHERE run_id = ?').all(trip), [{ name: 'By the water' }]);
 });
+
+test('every file the page asks for is there, with the right type', async (t) => {
+  const s = await serve(db, log, 0); t.after(() => { s.closeAllConnections(); s.close(); });
+  const at = `http://127.0.0.1:${(s.address() as { port: number }).port}`, types = { css: 'text/css', js: 'text/javascript', png: 'image/png', svg: 'image/svg+xml', woff2: 'font/woff2' } as Record<string, string>;
+  const asked = [...(await (await fetch(at)).text()).matchAll(/(?:href|src)="(\/[^"]+)"/g)].map((m) => m[1]);
+  for (const f of ['/icon.svg', '/touch-icon.png']) assert.ok(asked.includes(f), f);
+  for (const f of asked) { const r = await fetch(at + f); assert.equal(r.status, 200, f); assert.ok(r.headers.get('content-type')!.startsWith(types[f.split('.').pop()!]), f); }
+});

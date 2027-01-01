@@ -33,7 +33,7 @@ import { showTips } from './tips.ts';
 import { Tidier } from './tidy.ts';
 import { pageVersion } from './update.ts';
 
-const FILES: Record<string, [string, string]> = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'], '/headline.woff2': ['headline.woff2', 'font/woff2'] };
+const FILES: Record<string, [string, string]> = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/style.css': ['style.css', 'text/css; charset=utf-8'], '/headline.woff2': ['headline.woff2', 'font/woff2'], '/icon.svg': ['icon.svg', 'image/svg+xml'], '/touch-icon.png': ['touch-icon.png', 'image/png'] };
 const SIZES = [360, 900, config.prepare.previewPx];
 
 /** What a trip whose originals went to the Bin still answers to: showing its folders, saving a backup, and the two ways back. Everything else about it is over. */
