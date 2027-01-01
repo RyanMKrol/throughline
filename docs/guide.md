@@ -205,7 +205,7 @@ The last page has everything you need to post. Every finalized album is there, o
 
 There is nothing to choose. An album you finalized is one you want to keep, so they all count. If you go off one, "Remove this album" takes it away, and **Undo** brings it back.
 
-**The text.** Claude writes a line or two from the photos in their film. Below that the tool lists the film look, the lenses, the towns and the months. The first time you open the page it does this for every album by itself, which uses a little of your Claude plan. Change what you like in place, ask for another opening, and press "Copy text" to paste it into Instagram. It's kept with the album, and if you change the film or the photos later, those lines follow. The tool never posts anything itself.
+**The text.** It starts with the word PLACEHOLDER, for you to replace with your own words: double-click it and type. Below that the tool lists the film look, the lenses, the towns and the months. Claude has no part in this. Change what you like in place, and press "Copy text" to paste it into Instagram. It's kept with the album, and if you change the film or the photos later, those lines follow. The tool never posts anything itself.
 
 **The folders.** One button in the tray copies every album that isn't in its folder yet: numbered copies of the originals, with a contact sheet and a short recipe of the film and fixes. Beside each raw photo lies a small `.xmp` file with the film and crop you chose, the brightness of the previews and both lens fixes, which Lightroom reads when you add the photo. The copies themselves are whole. The page then says where each album is, and "Open folder" shows it in Finder. The step gets its tick once every finalized album is in its folder.
 
@@ -302,7 +302,7 @@ That runs whatever is newest here without asking you, so it's off unless you tur
 ## What happens to your photos
 
 - Your originals are only ever read. Export makes copies. The one exception is "Clean up?" at the bottom of the last page, and only when you press it.
-- **Small copies of your photos are sent to Claude**, with all metadata removed. So are small copies of film previews: without the films' names when it looks for ones you missed, and in the chat or for a post when it needs to see them. In the last look it gets your finalized albums in their films, with the films' names. GPS positions stay on your Mac, but the names of places are sent.
+- **Small copies of your photos are sent to Claude**, with all metadata removed. So are small copies of film previews: without the films' names when it looks for ones you missed, and in the chat when it needs to see them. In the last look it gets your finalized albums in their films, with the films' names. GPS positions stay on your Mac, but the names of places are sent.
 - **A list of real places is downloaded once per country**, the first time you open the places page. It comes from [GeoNames](https://www.geonames.org) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)) and is kept on your Mac, where all the looking up happens. GeoNames sees which country's list was asked for, and nothing about your photos. The page offers the nearest places and suggests names as you type, also when they are misspelled. Your own words always work.
 - Everything else stays in `~/Library/Application Support/photo-album-picker`. The pages answer only to your own Mac.
 
@@ -341,4 +341,4 @@ Each command shows its plan and changes nothing until you add `--go`. If one sto
 
 ## Logs
 
-Every run keeps its logs in the data folder, under `logs`: `run.log` is what the screen showed, and `journal.jsonl` has one line per event. Claude's raw replies, which describe your photos, are in `claude-calls` next to it, and those from the chat and for posts in `chats`.
+Every run keeps its logs in the data folder, under `logs`: `run.log` is what the screen showed, and `journal.jsonl` has one line per event. Claude's raw replies, which describe your photos, are in `claude-calls` next to it, and those from the chat in `chats`.
