@@ -25,7 +25,7 @@ for (const o of readOutings(db, trip)) editPlace(db, trip, { do: 'name', start: 
 const get = async (p = new Posts(db)) => p.state(run(), id), fresh = () => db.prepare('DELETE FROM post').run();
 /** A text as it was left from when Claude wrote the first lines. */
 const older = (text: string, openings: string[]) => { fresh(); db.prepare("INSERT INTO post (proposal_id, text, stats, openings, at, shots) VALUES (?, ?, ?, ?, 1, '[1]')").run(id, text, JSON.stringify(OLD), JSON.stringify(openings)); };
-const FACTS = 'Film look: Kodak Portra 400\nLenses: 50mm f/1.8, 24-70mm f/2.8\nWhere: Farhaven\nWhen: June and July 2020', OLD = { film: 'Film look: Kodak Portra 400', lens: 'Lenses: 50mm f/1.8, 24-70mm f/2.8', where: 'Where: Farhaven', when: 'When: June and July 2020' };
+const FACTS = 'Film: Kodak Portra 400\nLenses: 50mm f/1.8, 24-70mm f/2.8\nWhere: Farhaven\nWhen: June and July 2020', OLD = { film: 'Film look: Kodak Portra 400', lens: 'Lenses: 50mm f/1.8, 24-70mm f/2.8', where: 'Where: Farhaven', when: 'When: June and July 2020' };
 
 test('post: films, lenses and months in plain words', () => {
   assert.deepEqual(['Kodak Portra 400 v2', 'Kodak Gold 200 v3 faded', 'Kodachrome Generic v4 muted faded', 'Kodak Portra 160 II', 'Agfa RSX II v2', 'Aerochrome 07', 'Kodak Ektar 100 v2 cool fade', 'Fuji Superia 200 v2 normalised HC', 'Agfa Scala 200 ++', 'Polaroid 669 terribly expired', 'Kodak Gold 800 soft red cast', 'Ilford HP5', 'Agfacolor XP160 normalised'].map(filmWords),
@@ -51,9 +51,9 @@ test('post: what Claude wrote in an older text makes way once, and your own word
 test('post: the facts follow the album, except where you changed them', async () => {
   fresh(); await get(); new Posts(db).save(id, `One.\n\n${FACTS.replace('Farhaven', 'by the sea')}`);
   act(db, { do: 'film', album, film: 'Kodak Gold 200 v3 faded (X Negative - Pro)' }, rev(db)); act(db, { do: 'remove', album, shot: shots[0].id }, rev(db));
-  assert.equal((await get()).text, 'One.\n\nFilm look: Kodak Gold 200, Faded\nLens: 50mm f/1.8\nWhere: by the sea\nWhen: June and July 2020');
-  // A line from before films were in title case follows too.
-  older('Mine.\n\nFilm look: Kodak Gold 200, faded', []); db.prepare('UPDATE post SET stats = ?').run(JSON.stringify({ film: 'Film look: Kodak Gold 200, faded' })); assert.equal((await get()).text, 'Mine.\n\nFilm look: Kodak Gold 200, Faded');
+  assert.equal((await get()).text, 'One.\n\nFilm: Kodak Gold 200, Faded\nLens: 50mm f/1.8\nWhere: by the sea\nWhen: June and July 2020');
+  // A line from before films were in title case, and were called a film look, follows too.
+  older('Mine.\n\nFilm look: Kodak Gold 200, faded', []); db.prepare('UPDATE post SET stats = ?').run(JSON.stringify({ film: 'Film look: Kodak Gold 200, faded' })); assert.equal((await get()).text, 'Mine.\n\nFilm: Kodak Gold 200, Faded');
   assert.equal(freshen('a\nLens: x', { lens: 'Lens: x' }, {}), 'a'); act(db, { do: 'add', album, shot: shots[0].id }, rev(db));
 });
 
@@ -68,7 +68,7 @@ const never = { ask: async (): Promise<any> => { throw new Error('Claude was ask
 test('post: over the page, every finalized album has a text, and a trip that is done gets no new one', async () => {
   fresh(); const s = await serve(db, log, 0, undefined, undefined, undefined, undefined, never), at = `http://127.0.0.1:${(s.address() as AddressInfo).port}/api/`; after(() => { s.closeAllConnections(); s.close(); });
   const post = (b: object) => fetch(`${at}post`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trip, album: id, ...b }) }), all = async () => (await fetch(`${at}posts?trip=${trip}`)).json() as Promise<any>;
-  assert.deepEqual(await all(), {}); act(db, { do: 'narrowed', album }, rev(db)); act(db, { do: 'final', album, on: true }, rev(db)); assert.match((await all())[id].text, /^PLACEHOLDER\n\nFilm look: /);
+  assert.deepEqual(await all(), {}); act(db, { do: 'narrowed', album }, rev(db)); act(db, { do: 'final', album, on: true }, rev(db)); assert.match((await all())[id].text, /^PLACEHOLDER\n\nFilm: /);
   assert.equal((await (await post({ do: 'save', text: 'Mine.\n\nRest' })).json() as any).text, 'Mine.\n\nRest'); assert.equal((await all())[id].text, 'Mine.\n\nRest');
   assert.equal((await post({ do: 'write' })).status, 400); assert.equal((await post({ do: 'save', text: 'x', album: 999 })).status, 400);
   const was = (db.prepare('SELECT stages FROM run WHERE id = ?').get(trip) as { stages: string }).stages; fresh(); finishStage(db, trip, 'finish', { files: 4 }); assert.equal((await all())[id].text, null); db.prepare('UPDATE run SET stages = ? WHERE id = ?').run(was, trip);
