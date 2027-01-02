@@ -205,7 +205,7 @@ The last page has everything you need to post. Every finalized album is there, o
 
 There is nothing to choose. An album you finalized is one you want to keep, so they all count. If you go off one, "Remove this album" takes it away, and **Undo** brings it back.
 
-**The text.** It starts with the word PLACEHOLDER, for you to replace with your own words: double-click it and type. Below that the tool lists the film look, the lenses, the towns and the months. Claude has no part in this. Change what you like in place, and press "Copy text" to paste it into Instagram. It's kept with the album, and if you change the film or the photos later, those lines follow. The tool never posts anything itself.
+**The text.** It starts with the word PLACEHOLDER, for you to replace with your own words: double-click it and type. Below that the tool lists the film, the lenses, the towns and the months. Claude has no part in this. Change what you like in place, and press "Copy text" to paste it into Instagram. It's kept with the album, and if you change the film or the photos later, those lines follow. The tool never posts anything itself.
 
 **The folders.** One button in the tray copies every album that isn't in its folder yet: numbered copies of the originals, with a contact sheet and a short recipe of the film and fixes. Beside each raw photo lies a small `.xmp` file with the film and crop you chose, the brightness of the previews and both lens fixes, which Lightroom reads when you add the photo. The copies themselves are whole. The page then says where each album is, and "Open folder" shows it in Finder. The step gets its tick once every finalized album is in its folder.
 

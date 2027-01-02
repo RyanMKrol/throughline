@@ -65,7 +65,7 @@ function statsOf(db: Db, trip: number, film: string, shots: Shot[]): Stats {
   const lenses = byUse(shots.flatMap((s) => lensWords((db.prepare('SELECT lens FROM photo WHERE id = ?').get(s.lead) as { lens: string | null }).lens ?? '') || []));
   const at = new Map(readOutings(db, trip).flatMap((o) => o.shots.map((s) => [s, o.name.split(',').at(-1)!.trim()] as const))), towns = byUse(shots.flatMap((s) => at.get(s.id) || [])), months = monthWords(shots.map((s) => s.taken));
   return {
-    ...(film && { film: `Film look: ${filmWords(film)}` }), ...(lenses.length && { lens: `${lenses.length > 1 ? 'Lenses' : 'Lens'}: ${lenses.join(', ')}` }),
+    ...(film && { film: `Film: ${filmWords(film)}` }), ...(lenses.length && { lens: `${lenses.length > 1 ? 'Lenses' : 'Lens'}: ${lenses.join(', ')}` }),
     ...(towns.length && { where: `Where: ${towns.join(', ')}` }), ...(months && { when: `When: ${months}` }),
   };
 }
